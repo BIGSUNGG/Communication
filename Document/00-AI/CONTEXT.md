@@ -39,10 +39,10 @@ updated: 2026-09-13
 
 | 패키지 | 설명 |
 | -------- | ------ |
-| `Communication.Shared` | Session·Channel·Framing·Pipeline·`SendOptions`·`DisconnectReason` (2.7.0 배포) |
-| `Communication.Network.TCP.Shared` | TcpSession·StreamByteChannel·TcpTransportOptions (2.7.0 배포) |
-| `Communication.Network.TCP.Server` | TcpListener 수락 루프 (2.7.0 배포) |
-| `Communication.Network.TCP.Client` | TcpConnector 연결 (2.7.0 배포) |
+| `Communication.Shared` | Session·Channel·Framing·Pipeline·`SendOptions`·`DisconnectReason` (2.7.1 배포) |
+| `Communication.Network.TCP.Shared` | TcpSession·StreamByteChannel·TcpTransportOptions (2.7.1 배포) |
+| `Communication.Network.TCP.Server` | TcpListener 수락 루프 (2.7.1 배포) |
+| `Communication.Network.TCP.Client` | TcpConnector 연결 (2.7.1 배포) |
 | `Communication.Network.TCP_IOCP` | SocketAsyncEventArgs 기반 Connector·Listener·Session |
 | `Communication.Network.RUDP.Shared` | RudpSession·RudpMessageChannel·RudpSendOptions/RudpDeliveryMethod·RudpTransportOptions·내부 RudpNetHost (LiteNetLib 2.1.4) |
 | `Communication.Network.RUDP.Server` | RudpListener 수락 (호스트당 폴링 스레드 1개) |

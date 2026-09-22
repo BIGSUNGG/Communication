@@ -3,12 +3,19 @@ project: DS_Communication
 type: overview
 status: draft
 tags: [meta, changelog]
-updated: 2026-09-14
+updated: 2026-09-22
 ---
 
 # Changelog
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
+
+## 2026-09-22 (코드 주석·예외 메시지 전면 영어화)
+
+- Source/(35개 파일)·Test/(14개 파일)의 한글 주석(/// XML 문서 + // 인라인)과 한글 문자열 리터럴(예외·Trace 메시지)을 영어로 재작성 — 라이브러리 소비자 관점의 계약형 주석(동작 보장·스레드 안전성·예외·단위) 기준으로 번역+보강. 식별자·로직·API 시그니처 무변경(주석·문자열만 수정 — 주석·문자열 제거 후 골격 비교 스캔으로 49개 파일 전수 검증), Legacy/ 제외
+- 예외·Trace 메시지 영어화는 런타임 관측 동작 변경에 해당 — 테스트 단언(Assert.Contains 문구) 5건도 영어 문구로 동기 갱신. 빌드 0오류·테스트 154/154
+- reviewer 서브에이전트 2라운드 검토 — 1라운드 [권장] 2건(TcpTlsOptions·PooledBufferWriter 주석 영어 가독성) 수용 수정 + 형제 문서 RudpTlsOptions 일관 수정, 2라운드 CLEAN
+- **2.7.1 배포** — 전 패키지 통일 버전(주석·메시지 영어화 릴리스), 태그 `v2.7.1`·`tcp/v2.7.1`·`rudp/v2.7.1`
 
 ## 2026-09-14 (하네스 전환 — UniNet PI 하네스 도입)
 
