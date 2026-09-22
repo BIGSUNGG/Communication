@@ -8,19 +8,19 @@ using Communication.Shared.Channels;
 namespace Communication.Network.TCP;
 
 /// <summary>
-/// <see cref="TcpClient"/>/<see cref="NetworkStream"/>을 <see cref="IByteChannel"/>로 어댑팅한다.
-/// 채널이 연결 리소스를 소유하며 Dispose에서 닫는다. TLS 경로는 인증이 완료된
-/// <see cref="Stream"/>(<c>SslStream</c>)과 원본 소켓을 직접 감싼다.
+/// Adapts a <see cref="TcpClient"/>/<see cref="NetworkStream"/> to <see cref="IByteChannel"/>.
+/// The channel owns the connection resources and closes them on Dispose. The TLS path wraps
+/// an authenticated <see cref="Stream"/> (<c>SslStream</c>) and the raw socket directly.
 /// </summary>
 public sealed class StreamByteChannel : IByteChannel
 {
-    private readonly TcpClient? _client; // TcpClient 기반 경로에서만 설정
+    private readonly TcpClient? _client; // set only on the TcpClient-based path
     private readonly Stream _stream;
     private readonly Socket _socket;
     private readonly Action? _onDispose;
     private volatile bool _disposed;
 
-    /// <summary>TCP 클라이언트를 감싼다. Dispose가 <see cref="TcpClient"/>를 닫는다.</summary>
+    /// <summary>Wraps a TCP client. Dispose closes the <see cref="TcpClient"/>.</summary>
     public StreamByteChannel(TcpClient client)
     {
         _client = client ?? throw new ArgumentNullException(nameof(client));
@@ -28,7 +28,7 @@ public sealed class StreamByteChannel : IByteChannel
         _socket = client.Client;
     }
 
-    /// <summary>Dispose 시 추가 정리 훅(수락 리스너의 연결 수 회수용 — 전송 패키지 내부 전용).</summary>
+    /// <summary>Extra cleanup hook invoked on Dispose (reclaims the listener's connection count — transport-package internal).</summary>
     internal StreamByteChannel(TcpClient client, Action onDispose)
         : this(client)
     {
@@ -36,9 +36,9 @@ public sealed class StreamByteChannel : IByteChannel
     }
 
     /// <summary>
-    /// 이미 확립된 스트림(TLS 인증 완료 <c>SslStream</c> 등)을 감싼다.
-    /// Dispose가 스트림을 닫으며 이는 원본 소켓까지 닫는다. <paramref name="socket"/>은
-    /// 연결 상태 조회(<see cref="IsConnected"/>)·소켓 옵션 적용용 원본이다.
+    /// Wraps an already-established stream (e.g. a TLS-authenticated <c>SslStream</c>).
+    /// Dispose closes the stream, which also closes the underlying socket. <paramref name="socket"/>
+    /// is the raw socket used for connection-state queries (<see cref="IsConnected"/>) and socket options.
     /// </summary>
     public StreamByteChannel(Stream stream, Socket socket)
     {
@@ -46,14 +46,14 @@ public sealed class StreamByteChannel : IByteChannel
         _socket = socket ?? throw new ArgumentNullException(nameof(socket));
     }
 
-    /// <summary>Dispose 시 추가 정리 훅(수락 리스너의 연결 수 회수용 — 전송 패키지 내부 전용).</summary>
+    /// <summary>Extra cleanup hook invoked on Dispose (reclaims the listener's connection count — transport-package internal).</summary>
     internal StreamByteChannel(Stream stream, Socket socket, Action onDispose)
         : this(stream, socket)
     {
         _onDispose = onDispose ?? throw new ArgumentNullException(nameof(onDispose));
     }
 
-    /// <summary>keep-alive 등 소켓 옵션 적용에 쓸 원본 소켓.</summary>
+    /// <summary>The raw socket, for applying socket options such as keep-alive.</summary>
     public Socket Socket => _socket;
 
     public bool IsConnected => !_disposed && _socket.Connected;
@@ -74,8 +74,9 @@ public sealed class StreamByteChannel : IByteChannel
         _disposed = true;
         try
         {
-            // TcpClient 경로는 클라이언트(스트림 포함)를, 스트림 경로는 스트림을 닫는다 —
-            // SslStream.Dispose는 내부 NetworkStream→소켓까지 닫는다.
+            // TcpClient path: dispose the client (stream included); stream path: dispose the
+            // stream — SslStream.Dispose closes all the way down through the inner
+            // NetworkStream to the socket.
             if (_client != null)
             {
                 _client.Dispose();
@@ -87,11 +88,11 @@ public sealed class StreamByteChannel : IByteChannel
         }
         catch
         {
-            // 닫기 중 예외가 정리를 막으면 안 된다.
+            // An exception during closing must not block cleanup.
         }
         finally
         {
-            // 훅은 닫기 성공 여부와 무관하게 실행 — 상한 슬롯은 반드시 회수된다.
+            // The hook runs regardless of close success — the connection-cap slot is always reclaimed.
             _onDispose?.Invoke();
         }
     }

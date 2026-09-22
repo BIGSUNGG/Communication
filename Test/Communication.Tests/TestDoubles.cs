@@ -9,7 +9,8 @@ using Communication.Shared.Sessions;
 namespace Communication.Tests;
 
 /// <summary>
-/// 읽기는 공급된 바이트를 1바이트씩 돌려주고(부분 읽기 검증), 쓰기는 기록만 하는 인메모리 채널.
+/// In-memory channel: reads return the fed bytes one byte at a time (validates partial reads);
+/// writes only record.
 /// </summary>
 internal sealed class FakeByteChannel : IByteChannel
 {
@@ -37,21 +38,21 @@ internal sealed class FakeByteChannel : IByteChannel
 
     public void SetConnected(bool value) => _connected = value;
 
-    /// <summary>첫 쓰기가 채널에 진입하면 완료되는 신호.</summary>
+    /// <summary>Signal completed when the first write enters the channel.</summary>
     public Task WriteEntered => _writeEntered.Task;
 
-    /// <summary>쓰기가 기록된 직후 호출되는 훅(테스트용).</summary>
+    /// <summary>Hook invoked right after a write is recorded (test use).</summary>
     public Action? OnWrite { get; set; }
 
-    /// <summary>읽힐 바이트를 공급한다. EOF(<see cref="Complete"/>) 이후 공급은 무시된다 —
-    /// 실제 스트림(FIN 이후 도착)과 달리 끊김 뒤 바이트가 존재할 수 없다.</summary>
+    /// <summary>Supplies bytes to read. Feeds after EOF (<see cref="Complete"/>) are ignored —
+    /// unlike a real stream (where bytes can arrive after FIN), no bytes can exist after the disconnect.</summary>
     public void Feed(ReadOnlySpan<byte> data)
     {
         foreach (byte b in data)
         {
             if (_eof)
             {
-                return; // EOF 래치 이후 잔여 공급 폐기 — 실제 채널 동작과 일치.
+                return; // discard feeds after the EOF latch — matches real channel behavior.
             }
 
             _readQueue.Enqueue(b);
@@ -59,14 +60,14 @@ internal sealed class FakeByteChannel : IByteChannel
         }
     }
 
-    /// <summary>스트림 끝(원격 닫힘)을 알리고 래치한다. 대기 중인 읽기를 세마포어로 풀어 0 반환으로 이끈다.</summary>
+    /// <summary>Signals end of stream (remote close) and latches it. Releases waiting reads via the semaphore so they return 0.</summary>
     public void Complete()
     {
         _eof = true;
         _readAvailable.Release(1024);
     }
 
-    /// <summary>이후 쓰기를 게이트가 풀릴 때까지 막는다.</summary>
+    /// <summary>Blocks subsequent writes until the gate is released.</summary>
     public void BlockWrites()
     {
         lock (_writeLock)
@@ -89,7 +90,7 @@ internal sealed class FakeByteChannel : IByteChannel
 
     public async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
-        // 래치된 EOF 를 이미 드레인했으면 즉시 재전달(실제 스트림의 반복 0 반환과 일치).
+        // If the latched EOF was already drained, return it again immediately (matches a real stream's repeated 0 returns).
         if (_eof && _readQueue.IsEmpty)
         {
             return 0;
@@ -103,7 +104,7 @@ internal sealed class FakeByteChannel : IByteChannel
             return 1;
         }
 
-        return 0; // Complete()로 풀린 경우 — 스트림 끝
+        return 0; // released by Complete() — end of stream
     }
 
     public async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
@@ -132,7 +133,7 @@ internal sealed class FakeByteChannel : IByteChannel
     public void Dispose() => _connected = false;
 }
 
-/// <summary>문자열 ↔ UTF8 변환기.</summary>
+/// <summary>String ↔ UTF8 converter.</summary>
 internal sealed class StringConverter : IMessageConverter
 {
     public void Serialize(object message, IBufferWriter<byte> writer)
@@ -144,7 +145,7 @@ internal sealed class StringConverter : IMessageConverter
     public object Deserialize(ReadOnlySpan<byte> message) => Encoding.UTF8.GetString(message);
 }
 
-/// <summary>지정한 메시지에서만 직렬화 예외를 던지는 변환기(격리 경로 검증용).</summary>
+/// <summary>Converter that throws only on a designated message (validates the isolation path).</summary>
 internal sealed class SelectiveThrowingConverter : IMessageConverter
 {
     private readonly string _throwOn;
@@ -164,7 +165,7 @@ internal sealed class SelectiveThrowingConverter : IMessageConverter
     public object Deserialize(ReadOnlySpan<byte> message) => Encoding.UTF8.GetString(message);
 }
 
-/// <summary>지정한 본문에서만 역직렬화 예외를 던지는 변환기(수신 단절 경로 검증용).</summary>
+/// <summary>Converter that throws only on a designated body (validates the receive-disconnect path).</summary>
 internal sealed class SelectiveThrowingDeserializer : IMessageConverter
 {
     private readonly string _throwOn;
@@ -186,7 +187,7 @@ internal sealed class SelectiveThrowingDeserializer : IMessageConverter
     }
 }
 
-/// <summary>아무것도 쓰지 않는 변환기(빈 페이로드 거부 검증용).</summary>
+/// <summary>Converter that writes nothing (validates empty-payload rejection).</summary>
 internal sealed class EmptyConverter : IMessageConverter
 {
     public void Serialize(object message, IBufferWriter<byte> writer)
@@ -196,13 +197,13 @@ internal sealed class EmptyConverter : IMessageConverter
     public object Deserialize(ReadOnlySpan<byte> message) => Encoding.UTF8.GetString(message);
 }
 
-/// <summary>송신 옵션 전달 검증용 파생 옵션.</summary>
+/// <summary>Derived options for verifying send-option delivery.</summary>
 internal sealed class TestSendOptions : SendOptions
 {
 }
 
 /// <summary>
-/// 메시지 단위 채널 페이크. 송신 페이로드·옵션을 기록하고, 수신을 테스트에서 발생시킨다.
+/// Fake message-oriented channel. Records sent payloads/options; receives are raised from tests.
 /// </summary>
 internal sealed class FakeMessageChannel : IMessageChannel
 {
@@ -215,7 +216,7 @@ internal sealed class FakeMessageChannel : IMessageChannel
 
     public event Action<ReadOnlyMemory<byte>>? MessageReceived;
 
-    /// <summary>기록된 송신 (페이로드 사본, 옵션).</summary>
+    /// <summary>Recorded sends (payload copies, options).</summary>
     public IReadOnlyList<(byte[] Payload, SendOptions? Options)> Sent
     {
         get
@@ -229,13 +230,13 @@ internal sealed class FakeMessageChannel : IMessageChannel
 
     public void SetConnected(bool value) => _connected = value;
 
-    /// <summary>이후 송신을 지정한 예외로 실패시킨다.</summary>
+    /// <summary>Fails subsequent sends with the given exception.</summary>
     public void FailSend(Exception failure) => _sendFailure = failure;
 
-    /// <summary>원격 수신처럼 <see cref="MessageReceived"/>를 발생시킨다.</summary>
+    /// <summary>Raises <see cref="MessageReceived"/> as if from the remote.</summary>
     public void RaiseReceived(ReadOnlyMemory<byte> payload) => MessageReceived?.Invoke(payload);
 
-    /// <summary>송신이 기록된 직후 호출되는 훅(테스트용).</summary>
+    /// <summary>Hook invoked right after a send is recorded (test use).</summary>
     public Action? OnSend { get; set; }
 
     public ValueTask SendAsync(ReadOnlyMemory<byte> payload, SendOptions? options = null, CancellationToken cancellationToken = default)
@@ -258,7 +259,7 @@ internal sealed class FakeMessageChannel : IMessageChannel
     public void Dispose() => _connected = false;
 }
 
-/// <summary>수신 메시지를 기록하는 핸들러. 지정한 메시지에서는 예외를 던진다.</summary>
+/// <summary>Handler that records received messages. Throws on a designated message.</summary>
 internal sealed class RecordingHandler : IMessageHandler
 {
     private readonly string? _throwOn;
@@ -292,7 +293,7 @@ internal sealed class RecordingHandler : IMessageHandler
     }
 }
 
-/// <summary>테스트용 최소 세션.</summary>
+/// <summary>Minimal session for tests.</summary>
 internal sealed class TestSession : Session
 {
     public TestSession(IByteChannel channel, IMessageConverter converter, IMessageHandler handler, MessageQueueOptions? options = null)
@@ -302,7 +303,7 @@ internal sealed class TestSession : Session
     }
 }
 
-/// <summary>파이프라인을 붙이지 않는 세션(미부착 송신 계약 검증용).</summary>
+/// <summary>A session with no pipeline attached (validates the unattached-send contract).</summary>
 internal sealed class UnattachedTestSession : Session
 {
     public UnattachedTestSession(IByteChannel channel)
@@ -311,7 +312,7 @@ internal sealed class UnattachedTestSession : Session
     }
 }
 
-/// <summary>Trace 출력을 수집하는 수신기(시작 경고 검증용) — 추가 후 반드시 제거해야 한다(전역 상태).</summary>
+/// <summary>Trace listener that captures output (validates startup warnings) — must be removed after use (global state).</summary>
 internal sealed class TraceCapture : TraceListener
 {
     private readonly List<string> _messages = new();

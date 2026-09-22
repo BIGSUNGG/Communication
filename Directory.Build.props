@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <!-- Sandbox 및 앱은 패키징 제외. Source/Directory.Build.props에서 IsPackable=true로 덮어씀. -->
+    <!-- Sandbox and apps are excluded from packaging. Source/Directory.Build.props overrides IsPackable=true. -->
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 </Project>

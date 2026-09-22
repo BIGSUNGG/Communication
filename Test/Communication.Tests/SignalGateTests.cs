@@ -6,8 +6,10 @@ using Xunit;
 namespace Communication.Tests;
 
 /// <summary>
-/// <see cref="SignalGate"/> 계약 핀 — 연속 Signal 단일 퍼밋 붕괴, 리셋·재신호 조건, Dispose 해제.
-/// 송신·디스패치 루프의 웨이크업 기반이라 간접 커버만 있던 공개 타입의 직접 계약을 고정한다.
+/// Contract pins for <see cref="SignalGate"/> — consecutive signals collapse to a single
+/// permit, reset/re-signal conditions, Dispose release.
+/// This is the wakeup basis of the send/dispatch loops; fixes the direct contract of a public
+/// type that previously had only indirect coverage.
 /// </summary>
 public class SignalGateTests
 {
@@ -16,7 +18,7 @@ public class SignalGateTests
     {
         using SignalGate gate = new();
         Task wait = gate.WaitAsync(CancellationToken.None);
-        Assert.False(wait.IsCompleted); // 대기 중
+        Assert.False(wait.IsCompleted); // still waiting
 
         gate.Signal();
         await wait.WaitAsync(TimeSpan.FromSeconds(5));
@@ -26,9 +28,9 @@ public class SignalGateTests
     public async Task Signal_BeforeWait_PermitLatches()
     {
         using SignalGate gate = new();
-        gate.Signal(); // 대기자 없이 신호 선행
+        gate.Signal(); // signals before any waiter
 
-        // 세마포어(0,1) 퍼밋은 래치된다 — 이후 대기는 즉시 통과.
+        // The semaphore (0,1) permit latches — the later wait passes immediately.
         await gate.WaitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
     }
 
@@ -40,14 +42,14 @@ public class SignalGateTests
         Task first = gate.WaitAsync(CancellationToken.None);
         gate.Signal();
         gate.Signal();
-        gate.Signal(); // 연속 신호 — 퍼밋은 1개로 붕괴
+        gate.Signal(); // consecutive signals — collapse to one permit
 
         await first.WaitAsync(TimeSpan.FromSeconds(5));
 
         Task second = gate.WaitAsync(CancellationToken.None);
         Assert.NotEqual(
             second,
-            await Task.WhenAny(second, Task.Delay(200))); // 두 번째 대기자는 풀리지 않는다(무손실 증폭 없음)
+            await Task.WhenAny(second, Task.Delay(200))); // the second waiter is not released (no lossless amplification)
     }
 
     [Fact]
@@ -59,7 +61,7 @@ public class SignalGateTests
         gate.Signal();
         await first.WaitAsync(TimeSpan.FromSeconds(5));
 
-        // 조건 참 — pending을 지우고 다시 신호: 다음 대기자가 깬다.
+        // Condition true — clear pending and re-signal: wakes the next waiter.
         gate.ResetPendingAndResignalIf(() => true);
         await gate.WaitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
     }
@@ -77,7 +79,7 @@ public class SignalGateTests
         Task next = gate.WaitAsync(CancellationToken.None);
         Assert.NotEqual(
             next,
-            await Task.WhenAny(next, Task.Delay(200))); // 허위 웨이크업 없음
+            await Task.WhenAny(next, Task.Delay(200))); // no spurious wakeup
     }
 
     [Fact]
@@ -88,7 +90,8 @@ public class SignalGateTests
 
         gate.Dispose();
 
-        // 대기 중이던 호출자는 해제(루프는 탈출), 이후 대기는 즉시 예외 — 루프의 OCE/ODE 캐치 경로 전제.
+        // The in-flight waiter releases (the loop escapes); subsequent waits throw immediately
+        // — the premise of the loops' OCE/ODE catch paths.
         await pending.WaitAsync(TimeSpan.FromSeconds(5));
         await Assert.ThrowsAsync<ObjectDisposedException>(
             () => gate.WaitAsync(CancellationToken.None));

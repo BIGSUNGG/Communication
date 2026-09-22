@@ -8,18 +8,18 @@ using SharedDisconnectReason = Communication.Shared.Connection.DisconnectReason;
 namespace Communication.Network.RUDP;
 
 /// <summary>
-/// peer 1개와 대응하는 메시지 단위 채널. LiteNetLib peer를 감싸며, 전송이 메시지 경계를 제공하므로
-/// 프레이머가 필요 없다. 앱은 이 타입을 직접 만들지 않는다 — <c>RudpConnector.Channel</c> 또는
-/// <c>RudpListener.Accepted</c>로 받는다.
+/// Message-oriented channel for one peer. Wraps a LiteNetLib peer; the transport preserves
+/// message boundaries, so no framer is needed. Apps never construct this type directly —
+/// receive it via <c>RudpConnector.Channel</c> or <c>RudpListener.Accepted</c>.
 /// </summary>
 public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
 {
     private readonly NetPeer _peer;
     private readonly RudpNetHost _host;
-    private readonly bool _ownsHost; // 클라이언트 채널만 true — 호스트(폴링 스레드·NetManager)까지 정리
-    private SharedDisconnectReason _latchedReason; // 세션 생성 전 단절 원인(래치) — 플래그보다 먼저 기록된다
-    private int _latchedDisconnect; // 0 = 없음, 1 = 구독자 없이 단절이 발생했음
-    private int _disposed; // 0 = 사용 가능, 1 = 정리됨
+    private readonly bool _ownsHost; // true only on the client channel — tears down the host (polling thread + NetManager) too
+    private SharedDisconnectReason _latchedReason; // latched disconnect reason from before session creation — written before the flag
+    private int _latchedDisconnect; // 0 = none, 1 = a disconnect happened with no subscriber
+    private int _disposed; // 0 = usable, 1 = disposed
 
     internal RudpMessageChannel(RudpNetHost host, NetPeer peer, bool ownsHost)
     {
@@ -29,40 +29,45 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
     }
 
     /// <summary>
-    /// 전송 계층 관점의 연결 상태. 채널이 정리되지 않았고 peer가 <c>Connected</c>일 때만 <c>true</c>.
+    /// Connection state as seen by the transport. <c>true</c> only when the channel is not
+    /// disposed and the peer is <c>Connected</c>.
     /// </summary>
     public bool IsConnected
         => Volatile.Read(ref _disposed) == 0 && _peer.ConnectionState == ConnectionState.Connected;
 
     /// <summary>
-    /// 수신 메시지 알림. RUDP 호스트의 폴링 스레드에서 발생하며, payload는 콜백 안에서만 유효하다.
+    /// Received-message notification. Raised on the RUDP host's polling thread; the payload is
+    /// valid only inside the callback.
     /// </summary>
     public event Action<ReadOnlyMemory<byte>>? MessageReceived;
 
     /// <summary>
-    /// peer 끊김 통지. <c>RudpSession</c>이 구독해 <c>Session.Disconnected</c>로 이어 붙인다 —
-    /// 메시지 채널 경로에는 수신 루프가 없어 원격 끊김을 이 통지가 대신 전달한다.
+    /// Peer disconnect notification. <c>RudpSession</c> subscribes and forwards it to
+    /// <c>Session.Disconnected</c> — the message-channel path has no receive loop, so this
+    /// notification is what delivers remote disconnects.
     /// </summary>
     internal event Action<SharedDisconnectReason>? TransportDisconnected;
 
-    /// <summary>세션 구독 추가 대행 — <see cref="IRudpTransportEvents"/> 명시 구현.</summary>
+    /// <summary>Proxy for adding a session subscription — explicit <see cref="IRudpTransportEvents"/> implementation.</summary>
     void IRudpTransportEvents.AddTransportDisconnectedHandler(Action<SharedDisconnectReason> handler)
         => TransportDisconnected += handler;
 
     internal int PeerId => _peer.Id;
 
     /// <summary>
-    /// payload 하나를 지정한 전송 방식으로 보낸다. <paramref name="options"/>가 <c>null</c>이거나
-    /// <see cref="RudpSendOptions"/>가 아니면 <see cref="RudpDeliveryMethod.ReliableOrdered"/>로 보낸다.
+    /// Sends a single payload with the given delivery method. When <paramref name="options"/> is
+    /// <c>null</c> or not <see cref="RudpSendOptions"/>, sends as
+    /// <see cref="RudpDeliveryMethod.ReliableOrdered"/>.
     /// </summary>
     /// <exception cref="ArgumentException">
-    /// 분할(fragmentation)이 불가능한 방식(<see cref="RudpDeliveryMethod.Sequenced"/>,
-    /// <see cref="RudpDeliveryMethod.ReliableSequenced"/>, <see cref="RudpDeliveryMethod.Unreliable"/>)으로
-    /// MTU 초과 payload를 보내려 한 경우. 조용한 유실 대신 즉시 실패한다.
+    /// Attempting to send an over-MTU payload with a non-fragmenting method
+    /// (<see cref="RudpDeliveryMethod.Sequenced"/>, <see cref="RudpDeliveryMethod.ReliableSequenced"/>,
+    /// <see cref="RudpDeliveryMethod.Unreliable"/>). Fails immediately instead of silently dropping.
     /// </exception>
     /// <remarks>
-    /// 이 예외는 <c>MessagePipeline</c>의 송신 루프에서 채널 오류로 취급되어 해당 항목의 flush를
-    /// 예외 완료시키고 세션을 <c>Disconnected(Error)</c>로 끊는다(<see cref="Exception"/>에 원인이 보존된다).
+    /// The <c>MessagePipeline</c> send loop treats this exception as a channel error: the item's
+    /// flush is faulted and the session disconnects with <c>Disconnected(Error)</c> (the cause is
+    /// preserved in <see cref="Exception"/>).
     /// </remarks>
     public ValueTask SendAsync(ReadOnlyMemory<byte> payload, SendOptions? options = null, CancellationToken cancellationToken = default)
     {
@@ -73,14 +78,15 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
 
         if (Volatile.Read(ref _disposed) != 0)
         {
-            return Faulted(new InvalidOperationException("채널이 정리되어 송신할 수 없습니다."));
+            return Faulted(new InvalidOperationException("Cannot send: the channel is disposed."));
         }
 
-        // Dispose 전이라도 피어가 이미 끊긴 찰나에는 LiteNetLib Send가 조용히 유실된다 —
-        // 침묵 대신 즉시 실패로 끝내 송신자가 유실을 관측하게 한다(채널 오류 → 세션 단절 경유).
+        // Even before Dispose, in the instant the peer is already gone, the LiteNetLib send
+        // would silently drop — fail fast instead of staying silent so the sender observes the
+        // loss (channel error → session disconnect).
         if (_peer.ConnectionState != ConnectionState.Connected)
         {
-            return Faulted(new InvalidOperationException("피어가 연결되어 있지 않아 송신할 수 없습니다."));
+            return Faulted(new InvalidOperationException("Cannot send: the peer is not connected."));
         }
 
         RudpDeliveryMethod requested = (options as RudpSendOptions)?.DeliveryMethod ?? RudpDeliveryMethod.ReliableOrdered;
@@ -95,15 +101,15 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
             return Faulted(e);
         }
 
-        // 분할 가능한 방식(ReliableOrdered·ReliableUnordered)은 크기 제한을 두지 않는다.
+        // Fragmentable methods (ReliableOrdered/ReliableUnordered) get no size check.
         if (!CanFragment(method))
         {
             int limit = _peer.GetMaxSinglePacketSize(method);
             if (payload.Length > limit)
             {
                 return Faulted(new ArgumentException(
-                    $"전송 방식 {requested}는 분할을 지원하지 않아 payload가 {limit}바이트 이하여야 합니다 (요청 {payload.Length}바이트). " +
-                    $"더 큰 메시지는 {nameof(RudpDeliveryMethod.ReliableOrdered)} 또는 {nameof(RudpDeliveryMethod.ReliableUnordered)}로 보내십시오."));
+                    $"Delivery method {requested} does not support fragmentation; the payload must be at most {limit} bytes (got {payload.Length}). " +
+                    $"Send larger messages with {nameof(RudpDeliveryMethod.ReliableOrdered)} or {nameof(RudpDeliveryMethod.ReliableUnordered)}."));
             }
         }
 
@@ -118,7 +124,7 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
         }
     }
 
-    /// <summary>peer를 끊고 호스트에서 채널을 회수한다. 중복 호출은 무시된다.</summary>
+    /// <summary>Disconnects the peer and reclaims the channel from the host. Repeat calls are ignored.</summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -126,7 +132,8 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
             return;
         }
 
-        // 세션 소유 경로: 세션이 이미 Local로 끊김을 기록했으므로 이 통지는 중복 가드에 걸려 무시된다.
+        // Session-owned path: the session already recorded the Local disconnect, so this
+        // notification hits the exactly-once guard and is ignored.
         _host.ReleaseChannel(this, SharedDisconnectReason.Local);
 
         try
@@ -135,38 +142,38 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
         }
         catch
         {
-            // 끊기 실패가 정리를 막으면 안 된다.
+            // A disconnect failure must not block cleanup.
         }
 
         if (_ownsHost)
         {
-            _host.Dispose(); // NetManager 정지(true)가 끊김 메시지를 내보낸 뒤 스레드를 정리한다.
+            _host.Dispose(); // NetManager.Stop(true) emits the disconnect message, then the thread is torn down
         }
     }
 
-    /// <summary>호스트 폴링 스레드가 수신을 전달한다. 콜백 안에서만 payload가 유효하다.</summary>
+    /// <summary>Delivers a receive from the host's polling thread. The payload is valid only inside the callback.</summary>
     internal void DeliverReceived(ReadOnlyMemory<byte> payload) => MessageReceived?.Invoke(payload);
 
-    /// <summary>호스트가 peer 끊김을 전달한다. 세션당 1회는 <c>Session</c> 쪽 가드가 보장한다.</summary>
+    /// <summary>Delivers a peer disconnect from the host. The <c>Session</c>-side guard ensures once per session.</summary>
     internal void NotifyTransportDisconnected(SharedDisconnectReason reason)
     {
-        _latchedReason = reason; // 구독자가 아직 없어도 소실되지 않게 래치 — 세션 생성 창구 경쟁 대응.
+        _latchedReason = reason; // latch so it isn't lost when no subscriber exists yet — covers the session-creation window race
         Volatile.Write(ref _latchedDisconnect, 1);
         TransportDisconnected?.Invoke(reason);
     }
 
-    /// <summary>구독 직후 호출 — 구독 전 발생한 단절을 회수한다(이벤트·래치 양쪽 경로로 정확히 1회).</summary>
+    /// <summary>Called right after subscribing — consumes a disconnect that happened before subscription (exactly once across the event and latch paths).</summary>
     bool IRudpTransportEvents.TryConsumeLatchedDisconnect(out SharedDisconnectReason reason)
     {
         reason = _latchedReason;
         return Interlocked.Exchange(ref _latchedDisconnect, 0) == 1;
     }
 
-    /// <summary>분할 지원 여부 — LiteNetLib에서 ReliableOrdered·ReliableUnordered만 분할된다.</summary>
+    /// <summary>Whether the method supports fragmentation — in LiteNetLib only ReliableOrdered/ReliableUnordered fragment.</summary>
     private static bool CanFragment(DeliveryMethod method)
         => method is DeliveryMethod.ReliableOrdered or DeliveryMethod.ReliableUnordered;
 
-    // netstandard2.1에는 ValueTask.FromException이 없다(.NET 5+) — Task 경유로 예외 완료 ValueTask를 만든다.
+    // netstandard2.1 lacks ValueTask.FromException (.NET 5+) — build a faulted ValueTask via a Task.
     private static ValueTask Faulted(Exception error) => new(Task.FromException(error));
 
     private static DeliveryMethod ToDeliveryMethod(RudpDeliveryMethod method) => method switch
@@ -176,6 +183,6 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
         RudpDeliveryMethod.ReliableOrdered => DeliveryMethod.ReliableOrdered,
         RudpDeliveryMethod.ReliableSequenced => DeliveryMethod.ReliableSequenced,
         RudpDeliveryMethod.Unreliable => DeliveryMethod.Unreliable,
-        _ => throw new ArgumentOutOfRangeException(nameof(method), method, "알 수 없는 RUDP 전송 방식입니다."),
+        _ => throw new ArgumentOutOfRangeException(nameof(method), method, "Unknown RUDP delivery method."),
     };
 }

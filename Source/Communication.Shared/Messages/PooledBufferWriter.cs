@@ -4,11 +4,11 @@ using System.Buffers;
 namespace Communication.Shared.Messages;
 
 /// <summary>
-/// ArrayPool 기반 성장 <see cref="IBufferWriter{T}"/>. 파이프라인의 직렬화·coalesce 배치용.
+/// ArrayPool-backed growable <see cref="IBufferWriter{T}"/> for pipeline serialization and coalesced batches.
 /// </summary>
 internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
 {
-    // 한 번의 대형 배치로 커진 버퍼를 계속 들고 있지 않는 상한 — 초과 시 Clear에서 기본 크기로 재렌탈.
+    // Cap on retaining a buffer grown by one large batch (256KB) — Clear re-rents at the initial size above this.
     private const int MaxRetainedBytes = 256 * 1024;
 
     private readonly int _initialCapacity;
@@ -21,18 +21,18 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
         _buffer = ArrayPool<byte>.Shared.Rent(_initialCapacity);
     }
 
-    /// <summary>현재까지 쓰인 영역.</summary>
+    /// <summary>The region written so far.</summary>
     public ReadOnlyMemory<byte> WrittenMemory => _buffer.AsMemory(0, _written);
 
-    /// <summary>현재까지 쓰인 영역(스팬).</summary>
+    /// <summary>The region written so far, as a span.</summary>
     public ReadOnlySpan<byte> WrittenSpan => _buffer.AsSpan(0, _written);
 
-    /// <summary>쓰인 영역을 되쓰기용(길이 헤더 기입 등)으로 노출한다. 파이프라인 내부 전용.</summary>
+    /// <summary>Exposes the written region for in-place rewrites (e.g. filling in the length header). Pipeline-internal only.</summary>
     public Span<byte> GetWritableSpan() => _buffer.AsSpan(0, _written);
 
     public int WrittenCount => _written;
 
-    /// <summary>쓰인 위치를 지정한 곳으로 되돌린다(부분 직렬화 프레임 폐기용).</summary>
+    /// <summary>Rolls the write position back (discards a partially serialized frame).</summary>
     public void RewindTo(int count)
     {
         if (count < 0 || count > _written)

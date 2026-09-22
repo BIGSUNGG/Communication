@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Communication.Tests;
 
-/// <summary>실 소켓·타이밍 마감을 쓰는 클래스들은 한 컬렉션으로 묶어 병렬 실행 간섭을 없한다(결정적 테스트).</summary>
+/// <summary>Classes using real sockets and timing deadlines run in one collection to avoid parallel-run interference (deterministic tests).</summary>
 [Collection("network-loopback")]
 public class TcpLoopbackTests
 {
@@ -20,7 +20,7 @@ public class TcpLoopbackTests
         {
             if (DateTime.UtcNow > deadline)
             {
-                throw new TimeoutException("조건이 시간 안에 만족되지 않았습니다.");
+                throw new TimeoutException("The condition was not satisfied in time.");
             }
 
             await Task.Delay(10);
@@ -48,7 +48,7 @@ public class TcpLoopbackTests
             }
         }
 
-        /// <summary>수신 스냅샷 — 내용 검증용(RUDP 쌍둥이와 동일 패턴).</summary>
+        /// <summary>Received snapshot — for content verification (same pattern as the RUDP twin).</summary>
         public IReadOnlyList<object> Messages
         {
             get
@@ -69,7 +69,7 @@ public class TcpLoopbackTests
 
             if (message == "ping")
             {
-                _ = Session.SendAsync("pong"); // 에코
+                _ = Session.SendAsync("pong"); // echo
             }
         }
     }
@@ -103,9 +103,9 @@ public class TcpLoopbackTests
 
         await clientSession.SendAndFlushAsync("ping");
 
-        await WaitUntilAsync(() => serverHandler?.ReceivedCount == 1); // 서버 수신
-        Assert.Equal("ping", Assert.IsType<string>(serverHandler!.Messages[0])); // 내용까지 — 카운트만으로는 왜곡·오수신 미탐(강화)
-        await WaitUntilAsync(() => clientHandler?.ReceivedCount == 1); // 에코 왕복
+        await WaitUntilAsync(() => serverHandler?.ReceivedCount == 1); // server received
+        Assert.Equal("ping", Assert.IsType<string>(serverHandler!.Messages[0])); // content too — a count alone would miss corruption/misdelivery (strengthened)
+        await WaitUntilAsync(() => clientHandler?.ReceivedCount == 1); // echo round-trip
         Assert.Equal("pong", Assert.IsType<string>(clientHandler!.Messages[0]));
 
         DisconnectReason? clientReason = null;
@@ -148,7 +148,8 @@ public class TcpLoopbackTests
 
         bool connected = await connector.ConnectAsync("127.0.0.1", port, options);
         Assert.True(connected);
-        // 배선까지 — KeepAliveApplicator.Apply가 빠지면(유닛 테스트만으론 탐지 불가) 여기서 잡는다(강화).
+        // Wire it up — if KeepAliveApplicator.Apply were dropped (undetectable by unit tests
+        // alone), this catches it (strengthened).
         Assert.Equal(1, (int)((StreamByteChannel)connector.Channel!).Socket.GetSocketOption(
             System.Net.Sockets.SocketOptionLevel.Socket, System.Net.Sockets.SocketOptionName.KeepAlive)!);
 
@@ -174,7 +175,7 @@ public class TcpLoopbackTests
         listener.Start();
         int port = ((IPEndPoint)listener.LocalEndpoint!).Port;
 
-        // 옵션 미지정 → 기본 NoDelay(true)가 연결·수락 양쪽 소켓에 적용.
+        // No options → the default NoDelay (true) applies to both the connecting and accepted sockets.
         var connector = new TcpConnector();
         Assert.True(await connector.ConnectAsync("127.0.0.1", port));
         await WaitUntilAsync(() => accepted.Count == 1);
@@ -185,7 +186,7 @@ public class TcpLoopbackTests
             Assert.True(((StreamByteChannel)accepted[0]).Socket.NoDelay);
         }
 
-        // 명시적 false → Nagle 유지(OS 설정).
+        // Explicit false → Nagle stays (OS setting).
         var nagleConnector = new TcpConnector();
         Assert.True(await nagleConnector.ConnectAsync("127.0.0.1", port, new TcpTransportOptions { NoDelay = false }));
         Assert.False(((StreamByteChannel)nagleConnector.Channel!).Socket.NoDelay);
@@ -208,14 +209,14 @@ public class TcpLoopbackTests
         listener.Start();
         int port = ((IPEndPoint)listener.LocalEndpoint!).Port;
 
-        // Start 이후 구독 — 최신 구독자를 읽어야 채널을 받는다.
+        // Subscribe after Start — reading the latest subscriber is what delivers the channel.
         IByteChannel? acceptedChannel = null;
         listener.Accepted += channel => acceptedChannel = channel;
 
         var connector = new TcpConnector();
         Assert.True(await connector.ConnectAsync("127.0.0.1", port));
 
-        await WaitUntilAsync(() => acceptedChannel != null); // 옛 스냅샷 방식이면 여기서 타임아웃.
+        await WaitUntilAsync(() => acceptedChannel != null); // a stale-snapshot implementation would time out here
 
         connector.Channel!.Dispose();
         acceptedChannel!.Dispose();
@@ -224,9 +225,10 @@ public class TcpLoopbackTests
     [Fact]
     public async Task Connect_ToClosedPort_ReturnsFalse()
     {
-        // 임시 포트를 열었다 닫아 "아무도 안 듣는 포트"를 만든다. 창 안에 다른 프로세스가
-        // 그 포트를 선점해 연결이 성공하면(이론상 가능) 새 포트로 재시도 — false 판정은
-        // 항상 검증된 빈 포트에 대해서만 내린다.
+        // Open an ephemeral port and close it to get a "nobody listening" port. If another
+        // process grabs that port within the window and the connect succeeds (theoretically
+        // possible), retry on a new port — a false verdict is only ever issued for a verified
+        // empty port.
         for (int attempt = 0; attempt < 5; attempt++)
         {
             int closedPort;
@@ -234,7 +236,7 @@ public class TcpLoopbackTests
             {
                 placeholder.Start();
                 closedPort = ((IPEndPoint)placeholder.LocalEndpoint!).Port;
-            } // Dispose가 리스너를 닫는다 — 닫힌 직후 connect해 창 최소화.
+            } // Dispose closes the listener — connect immediately after to minimize the window.
 
             var connector = new TcpConnector();
             if (!await connector.ConnectAsync("127.0.0.1", closedPort))
@@ -243,26 +245,27 @@ public class TcpLoopbackTests
                 return;
             }
 
-            connector.Channel?.Dispose(); // 극히 드문 선점 — 다음 포트로 재시도.
+            connector.Channel?.Dispose(); // extremely rare preemption — retry on another port.
         }
 
-        Assert.Fail("연속 5회 포트 선점 — 빈 포트 확보 실패");
+        Assert.Fail("Failed to secure an empty port after 5 consecutive preemptions");
     }
 
     /// <summary>
-    /// 재시도 후 실패 시 <c>Channel</c>이 이전 연결의 채널로 남지 않는지 검증한다 — 재접속 루프(상용 클라이언트
-    /// 표준 패턴)에서 <c>Channel != null</c>을 근거로 오래된 채널을 재사용하는 앱이 죽은 연결을 붙잡게 되므로,
-    /// 실패 확정 시점에는 반드시 null이어야 한다(문서 계약 "실패 시 null").
+    /// Verifies that a failed retry leaves <c>Channel</c> null — in a reconnection loop (the
+    /// standard commercial client pattern), an app keying off <c>Channel != null</c> would
+    /// otherwise reuse a stale channel and cling to a dead connection, so at the moment of
+    /// definitive failure it must be null (documented contract: "null on failure").
     /// </summary>
     [Fact]
     public async Task Connect_FailedRetry_ClearsStaleChannel()
     {
         var connector = new TcpConnector();
 
-        // 1) 성공 — 채널 확보 후 정리(재접속 루프의 일반적인 흐름).
+        // 1) Success — obtain a channel, then dispose it (the normal reconnection-loop flow).
         using (var listener = new TcpListener(IPAddress.Loopback, 0))
         {
-            listener.Accepted += channel => channel.Dispose(); // 세션 없이 즉시 정리(연결 성립만 확인)
+            listener.Accepted += channel => channel.Dispose(); // disposed immediately without a session (connect establishment only)
             listener.Start();
             int port = ((IPEndPoint)listener.LocalEndpoint!).Port;
 
@@ -271,15 +274,16 @@ public class TcpLoopbackTests
             connector.Channel!.Dispose();
         }
 
-        // 2) 같은 커넥터로 실패하는 재시도 — TEST-NET(비라우팅 예약) 주소 + ConnectTimeout으로 확정 실패.
+        // 2) A failing retry with the same connector — TEST-NET (non-routed reserved) address
+        // + ConnectTimeout for a definitive failure.
         Assert.False(await connector.ConnectAsync("192.0.2.1", 9, new TcpTransportOptions { ConnectTimeout = 1000 }));
-        Assert.Null(connector.Channel); // 이전 연결의 채널이 남아 있으면 안 된다.
+        Assert.Null(connector.Channel); // the previous connection's channel must not linger
     }
 
     [Fact]
     public async Task Connect_NullHost_ThrowsArgumentNullException()
     {
-        // 인자 검증은 조용한 false가 아니라 예외로 — RudpConnector와 동일 계약.
+        // Argument validation throws rather than returning a quiet false — same contract as RudpConnector.
         var connector = new TcpConnector();
         await Assert.ThrowsAsync<ArgumentNullException>(() => connector.ConnectAsync(null!, 9));
         Assert.Null(connector.Channel);
@@ -313,7 +317,7 @@ public class TcpLoopbackTests
         listener.Start(new TcpTransportOptions { MaxConnections = 2 });
         int port = ((IPEndPoint)listener.LocalEndpoint!).Port;
 
-        // 상한(2)까지는 수락된다.
+        // Up to the cap (2), connections are accepted.
         using var c1 = new TcpClient();
         using var c2 = new TcpClient();
         await c1.ConnectAsync(IPAddress.Loopback, port);
@@ -324,16 +328,16 @@ public class TcpLoopbackTests
         });
         Assert.Equal(2, listener.ActiveConnectionCount);
 
-        // 상한 초과 연결 — 수락 직후 서버가 즉시 닫는다(읽기가 0으로 끝남).
+        // Over-cap connection — the server closes it right after accept (the read ends with 0).
         using var c3 = new TcpClient();
         await c3.ConnectAsync(IPAddress.Loopback, port);
         byte[] buffer = new byte[16];
         int read = await c3.GetStream().ReadAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal(0, read); // 서버 측 닫힘 — 연결 거부.
-        Assert.Equal(2, listener.ActiveConnectionCount); // 상한은 그대로.
-        lock (accepted) Assert.Equal(2, accepted.Count); // 거부된 연결은 Accepted 통지를 받지 않는다.
+        Assert.Equal(0, read); // server-side close — connection rejected.
+        Assert.Equal(2, listener.ActiveConnectionCount); // the cap count is unchanged.
+        lock (accepted) Assert.Equal(2, accepted.Count); // rejected connections are never delivered to Accepted.
 
-        // 슬롯 회수 — 채널 Dispose 후엔 다시 수락된다.
+        // Slot reclaim — after a channel Dispose, accepts work again.
         lock (accepted) accepted[0].Dispose();
         await WaitUntilAsync(() => listener.ActiveConnectionCount == 1);
 
@@ -355,9 +359,10 @@ public class TcpLoopbackTests
     }
 
     /// <summary>
-    /// `ConnectTimeout` 상한 — 응답 없는(블랙홀) 호스트에 대한 연결 실패를 OS SYN 재시도 기본
-    /// (Windows 약 21초) 대신 설정 시간 이내로 확정한다. TEST-NET-1(192.0.2.1)은 라우팅이
-    /// 보장되지 않는 문서용 주소라 침묵이 보장된다.
+    /// <c>ConnectTimeout</c> — makes the connect failure against an unresponsive (black-hole)
+    /// host definitive within the configured time instead of the OS SYN-retry default (~21s on
+    /// Windows). TEST-NET-1 (192.0.2.1) is documentation-only with no routing guarantee, so
+    /// silence is assured.
     /// </summary>
     [Fact]
     public async Task ConnectTimeout_SilentHost_FailsFastWithinBound()
@@ -369,13 +374,13 @@ public class TcpLoopbackTests
             .WaitAsync(TimeSpan.FromSeconds(4));
         DateTime finished = DateTime.UtcNow;
 
-        Assert.False(ok); // 침묵 호스트에는 절대 연결되지 않는다.
+        Assert.False(ok); // never connects to a silent host
         Assert.Null(connector.Channel);
         Assert.True(finished - started < TimeSpan.FromSeconds(2.5),
-            $"연결 실패 확정이 {finished - started} 걸림 — ConnectTimeout 미적용(OS 기본 수십 초)");
+            $"Connect failure took {finished - started} to become definitive — ConnectTimeout not applied (OS default takes tens of seconds)");
     }
 
-    /// <summary>상한을 설정해도 정상 경로(빠른 로컬 연결)는 영향받지 않는다.</summary>
+    /// <summary>The timeout must not affect the normal path (fast local connects).</summary>
     [Fact]
     public async Task ConnectTimeout_Set_DoesNotBreakFastLocalConnect()
     {
@@ -389,7 +394,7 @@ public class TcpLoopbackTests
         connector.Channel!.Dispose();
     }
 
-    /// <summary>Stop 후 재시작하면 새 바인딩으로 수락을 재개한다(리스너 재구성 생명주기).</summary>
+    /// <summary>Stop then start resumes accepting on a fresh binding (listener reconfiguration lifecycle).</summary>
     [Fact]
     public async Task Restart_AfterStop_AcceptsOnNewPort()
     {
@@ -419,7 +424,7 @@ public class TcpLoopbackTests
             lock (accepted) accepted[0].Dispose();
 
             listener.Stop();
-            listener.Start(); // 재시작 — 새 바인딩.
+            listener.Start(); // restart — new binding.
 
             int secondPort = ((IPEndPoint)listener.LocalEndpoint!).Port;
             Assert.True(secondPort > 0);

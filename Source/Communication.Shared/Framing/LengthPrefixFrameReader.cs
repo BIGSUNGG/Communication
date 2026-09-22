@@ -9,39 +9,44 @@ using Communication.Shared.Channels;
 namespace Communication.Shared.Framing;
 
 /// <summary>
-/// <see cref="IByteChannel"/>에서 length-prefix 프레임을 읽는다.
-/// 단일 누적 버퍼(ArrayPool)에 부분 읽기를 모으고, 완성된 프레임은 버퍼의 제로카피 슬라이스로 돌려준다.
-/// 버퍼는 선언된 프레임 길이가 아니라 실제 누적된 데이터 기준으로만 성장한다 —
-/// 헤더만으로 거대 버퍼를 선할당하는 메모리 증폭 공격을 막는다.
+/// Reads length-prefix frames from an <see cref="IByteChannel"/>.
+/// Partial reads accumulate into a single pooled buffer (ArrayPool); completed frames are
+/// returned as zero-copy slices of that buffer. The buffer grows based only on data actually
+/// accumulated, never on the declared frame length — defeating memory-amplification attacks
+/// that pre-allocate huge buffers from a header alone.
 /// </summary>
 /// <remarks>
-/// 컴팩트(미처리 데이터를 버퍼 앞으로 당기기)는 **프레임마다가 아니라 읽기 창이 부족할 때만** 수행한다 —
-/// 한 세그먼트에 묶여 도착한 N개 프레임을 프레임마다 당기면 O(N²) 복사가 된다.
+/// Compaction (pulling unprocessed data to the front of the buffer) runs **only when the
+/// read window runs low, not once per frame** — compacting each of N frames arriving bundled
+/// in one segment would degrade to O(N²) copying.
 /// </remarks>
 public sealed class LengthPrefixFrameReader : IDisposable
 {
     private const int DefaultBufferSize = 64 * 1024;
 
-    // 소켓 읽기 창 하한 — 버퍼 뒤의 남은 공간이 이보다 작으면 컴팩트(→그래도 부족하면 성장)한다.
+    // Lower bound for the socket read window — when free space at the tail falls below this,
+    // compact (and grow if still short).
     private const int MinReadWindow = 4096;
 
     private readonly IByteChannel _channel;
     private readonly TimeSpan? _frameTimeout;
     private readonly int _maxFrameLength;
     private byte[] _buffer;
-    private int _offset; // 미처리 데이터 시작 인덱스
-    private int _end;    // 누적된 마지막 바이트의 다음 인덱스
+    private int _offset; // index of the first unprocessed byte
+    private int _end;    // one past the last accumulated byte
     private int _compactionCount;
     private bool _disposed;
 
-    /// <param name="channel">읽을 바이트 채널.</param>
+    /// <param name="channel">The byte channel to read from.</param>
     /// <param name="frameTimeout">
-    /// 프레임 완료 마감. 프레임의 첫 바이트가 도착한 순간 시작되어 이 시간 안에 프레임이 완성되지 않으면
-    /// <see cref="TimeoutException"/>을 던진다. <c>null</c> 또는 0 이하면 비활성화.
+    /// Deadline for completing a frame. Starts when the first byte of a frame arrives; if the
+    /// frame is not complete within this time, throws <see cref="TimeoutException"/>.
+    /// <c>null</c> or a non-positive value disables the deadline.
     /// </param>
     /// <param name="maxFrameLength">
-    /// 허용 프레임 길이 상한. 초과 프레임은 <see cref="System.IO.InvalidDataException"/>으로 거부된다.
-    /// 기본은 절대 상한(<see cref="LengthPrefixFramer.MaxFrameLength"/>) — 파이프라인은 옵션으로 더 낮은 값을 전달한다.
+    /// Maximum accepted frame length. Longer frames are rejected with
+    /// <see cref="System.IO.InvalidDataException"/>. Defaults to the absolute cap
+    /// (<see cref="LengthPrefixFramer.MaxFrameLength"/>) — the pipeline passes a lower value via options.
     /// </param>
     public LengthPrefixFrameReader(IByteChannel channel, TimeSpan? frameTimeout = null, int maxFrameLength = LengthPrefixFramer.MaxFrameLength)
     {
@@ -57,15 +62,15 @@ public sealed class LengthPrefixFrameReader : IDisposable
     }
 
     /// <summary>
-    /// 다음 프레임의 payload를 읽는다.
+    /// Reads the payload of the next frame.
     /// </summary>
     /// <returns>
-    /// 내부 버퍼의 슬라이스 — 다음 호출 전까지 유효하다(버퍼는 재사용된다).
-    /// 빈 메모리 = 프레임 경계에서의 정상적인 스트림 끝(원격 닫힘).
+    /// A slice of the internal buffer — valid only until the next call (the buffer is reused).
+    /// Empty memory = a clean end of stream at a frame boundary (remote close).
     /// </returns>
-    /// <exception cref="EndOfStreamException">프레임 도중에 스트림이 끊긴 경우.</exception>
-    /// <exception cref="InvalidDataException">프레임 길이가 0·음수거나 상한 초과인 경우.</exception>
-    /// <exception cref="TimeoutException">프레임 완료 마감 활성화 시, 마감 안에 프레임이 완성되지 않은 경우.</exception>
+    /// <exception cref="EndOfStreamException">The stream ended in the middle of a frame.</exception>
+    /// <exception cref="InvalidDataException">The frame length is zero, negative, or over the limit.</exception>
+    /// <exception cref="TimeoutException">The frame deadline is enabled and the frame did not complete in time.</exception>
     public async ValueTask<ReadOnlyMemory<byte>> ReadFrameAsync(CancellationToken cancellationToken = default)
     {
         if (_disposed)
@@ -78,31 +83,33 @@ public sealed class LengthPrefixFrameReader : IDisposable
         {
             while (true)
             {
-                int buffered = _end - _offset; // 미처리(아직 소비 안 한) 바이트
+                int buffered = _end - _offset; // unprocessed (not yet consumed) bytes
                 if (buffered >= LengthPrefixFramer.HeaderSize)
                 {
                     int length = BinaryPrimitives.ReadInt32LittleEndian(_buffer.AsSpan(_offset, LengthPrefixFramer.HeaderSize));
                     if (length <= 0)
                     {
-                        throw new InvalidDataException($"잘못된 프레임 길이: {length}");
+                        throw new InvalidDataException($"Invalid frame length: {length}");
                     }
 
                     if (length > _maxFrameLength)
                     {
-                        throw new InvalidDataException($"잘못된 프레임 길이: {length} (상한 {_maxFrameLength})");
+                        throw new InvalidDataException($"Invalid frame length: {length} (limit {_maxFrameLength})");
                     }
 
                     int frameTotal = LengthPrefixFramer.HeaderSize + length;
                     if (buffered >= frameTotal)
                     {
-                        // 프레임 전체가 이미 버퍼에 있음 — 제로카피 슬라이스.
+                        // Whole frame already buffered — zero-copy slice.
                         _offset += frameTotal;
                         return new ReadOnlyMemory<byte>(_buffer, _offset - length, length);
                     }
                 }
 
-                // 읽기 창 확보 — 뒤가 좁으면 컴팩트, 그래도 창이 회복되지 않으면(버퍼가 미처리 데이터로 가득) 성장.
-                // 선언 길이 기준 사전 할당은 하지 않는다(헤더만 보내고 본문을 흘려보내는 느린 증폭 공격 방어).
+                // Secure the read window — compact when the tail is short, grow if compaction
+                // still leaves the window short (buffer full of unprocessed data). Never
+                // pre-allocates from the declared length (defense against slow amplification
+                // attacks that send a header and trickle the body).
                 if (_buffer.Length - _end < MinReadWindow)
                 {
                     Compact();
@@ -112,8 +119,9 @@ public sealed class LengthPrefixFrameReader : IDisposable
                     }
                 }
 
-                // 프레임 마감 — 미처리 바이트가 있는(프레임 진행 중인) 시점부터 한 번만 시작한다.
-                // 바이트가 전혀 없는 완전 유휴 연결은 마감 대상이 아니다(하트비트는 앱 책임).
+                // Frame deadline — armed once, starting when unprocessed bytes exist (a frame
+                // is in flight). A fully idle connection with zero buffered bytes is not subject
+                // to the deadline (keep-alive is the app's responsibility).
                 CancellationToken readToken = cancellationToken;
                 if (_frameTimeout.HasValue && _end - _offset > 0)
                 {
@@ -133,17 +141,17 @@ public sealed class LengthPrefixFrameReader : IDisposable
                 }
                 catch (OperationCanceledException) when (deadlineCts is not null && deadlineCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
                 {
-                    throw new TimeoutException($"프레임 수신이 {_frameTimeout!.Value} 안에 완료되지 않았습니다.");
+                    throw new TimeoutException($"Frame did not complete within {_frameTimeout!.Value}.");
                 }
 
                 if (read <= 0)
                 {
                     if (_end - _offset == 0)
                     {
-                        return ReadOnlyMemory<byte>.Empty; // 프레임 경계 EOF
+                        return ReadOnlyMemory<byte>.Empty; // EOF at a frame boundary
                     }
 
-                    throw new EndOfStreamException("프레임 도중에 스트림이 끝났습니다.");
+                    throw new EndOfStreamException("The stream ended in the middle of a frame.");
                 }
 
                 _end += read;
@@ -155,7 +163,7 @@ public sealed class LengthPrefixFrameReader : IDisposable
         }
     }
 
-    /// <summary>미처리 데이터를 버퍼 앞으로 당긴다. 창이 부족할 때만 호출 — 프레임당 무조건 컴팩트는 O(N²) 복사다.</summary>
+    /// <summary>Pulls unprocessed data to the front of the buffer. Call only when the window is short — compacting every frame is O(N²) copying.</summary>
     private void Compact()
     {
         int remaining = _end - _offset;
@@ -173,7 +181,7 @@ public sealed class LengthPrefixFrameReader : IDisposable
         _end = remaining;
     }
 
-    /// <summary>버퍼를 키운다(2배 성장, ArrayPool 재렌탈). 컴팩트 직후(_offset == 0)에만 호출한다.</summary>
+    /// <summary>Grows the buffer (doubling, ArrayPool re-rent). Call only right after compaction (_offset == 0).</summary>
     private void EnsureCapacity(int required)
     {
         if (_buffer.Length >= required)
@@ -188,13 +196,13 @@ public sealed class LengthPrefixFrameReader : IDisposable
         _buffer = bigger;
     }
 
-    /// <summary>테스트 전용 — 현재 누적 버퍼 용량.</summary>
+    /// <summary>Test hook — current capacity of the accumulation buffer.</summary>
     internal int BufferCapacity => _buffer.Length;
 
-    /// <summary>테스트 전용 — 컴팩트 수행 횟수(프레임당 무조건 컴팩트 회귀 탐지용).</summary>
+    /// <summary>Test hook — number of compactions performed (detects regressions to per-frame compaction).</summary>
     internal int CompactionCount => _compactionCount;
 
-    /// <summary>누적 버퍼를 풀에 반환한다.</summary>
+    /// <summary>Disposes the reader. The accumulation buffer is left to the GC — see the note below.</summary>
     public void Dispose()
     {
         if (_disposed)
@@ -203,8 +211,9 @@ public sealed class LengthPrefixFrameReader : IDisposable
         }
 
         _disposed = true;
-        // 누적 버퍼는 풀에 반납하지 않는다: 수신 루프가 아직 이 버퍼로 ReadAsync 중일 수 있어
-        // (취소는 진행 중 I/O를 즉시 중단시키지 않음) 반납 시 다른 컴포넌트가 같은 배열을 쓸 수 있다. GC에 맡긴다.
+        // Do not return the accumulation buffer to the pool: the receive loop may still be in
+        // ReadAsync on it (cancellation does not abort in-flight I/O immediately), and returning
+        // it could let another component write into the same array. Leave it to the GC.
         _buffer = Array.Empty<byte>();
     }
 }

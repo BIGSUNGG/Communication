@@ -1,8 +1,9 @@
 namespace Communication.Network.RUDP;
 
 /// <summary>
-/// RUDP 패킷 전송 방식. 메시지별로 다르게 지정할 수 있다(<see cref="RudpSendOptions"/>).
-/// 값은 내부적으로 LiteNetLib <c>DeliveryMethod</c>로 1:1 매핑되지만, 이 열거형 자체가 앱 공개면이다.
+/// RUDP packet delivery methods. Specifiable per message (<see cref="RudpSendOptions"/>).
+/// Values map 1:1 to LiteNetLib's internal <c>DeliveryMethod</c>, but this enum itself is the
+/// app-facing surface.
 /// </summary>
 public enum RudpDeliveryMethod
 {

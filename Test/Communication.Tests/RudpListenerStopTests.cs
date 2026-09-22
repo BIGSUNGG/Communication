@@ -8,8 +8,9 @@ using Xunit;
 namespace Communication.Tests;
 
 /// <summary>
-/// 리스너 정지(Stop/Dispose)가 살아있는 서버 세션에 로컬 종료를 통지하는지 —
-/// 폴링 스레드가 멈추면 NetManager 이벤트는 드레인되지 않으므로 호스트가 직접 통지해야 한다.
+/// Whether stopping the listener (Stop/Dispose) notifies live server sessions of a local
+/// shutdown — once the polling thread stops, NetManager events are never drained, so the host
+/// must notify directly.
 /// </summary>
 [Collection("network-loopback")]
 public class RudpListenerStopTests
@@ -45,7 +46,7 @@ public class RudpListenerStopTests
         Assert.NotNull(serverSession);
         Assert.True(serverSession!.IsConnected());
 
-        listener.Stop(); // 호스트 정지 — 서버 세션에 Local 통지가 와야 한다
+        listener.Stop(); // host stopped — the server session must receive a Local notification
 
         DisconnectReason reason = await serverDisconnected.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(DisconnectReason.Local, reason);

@@ -17,7 +17,7 @@ public class MessagePipelineTests
         {
             if (DateTime.UtcNow > deadline)
             {
-                throw new TimeoutException("조건이 시간 안에 만족되지 않았습니다.");
+                throw new TimeoutException("The condition was not satisfied in time.");
             }
 
             await Task.Delay(10);
@@ -55,14 +55,15 @@ public class MessagePipelineTests
         var handler = new RecordingHandler();
         using var pipeline = new MessagePipeline(channel, new StringConverter(), handler);
 
-        // 루프 시작 전에 큐잉해 두 메시지가 한 배치로 드레인되게 한다. SendAndFlush 완료는
-        // 쓰기 완료를 의미하므로 완료 후 세는 Writes.Count는 경쟁 없이 결정적이다(부분 쓰기 회귀 감지 강화).
+        // Queue both messages before starting the loop so they drain in one batch.
+        // SendAndFlush completion means the write completed, so counting Writes.Count after
+        // completion is deterministic and race-free (strengthens partial-write regression detection).
         Task first = pipeline.SendAndFlushAsync("a");
         Task second = pipeline.SendAndFlushAsync("b");
         pipeline.Start();
         await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
 
-        byte[] written = Assert.Single(channel.Writes); // 두 프레임이 한 write로 coalesce
+        byte[] written = Assert.Single(channel.Writes); // both frames coalesced into one write
         Assert.Equal(4 + 1 + 4 + 1, written.Length);
     }
 
@@ -78,12 +79,12 @@ public class MessagePipelineTests
 
         Task t1 = pipeline.SendAsync("1");
         Task t2 = pipeline.SendAsync("2");
-        await Task.WhenAll(t1, t2).WaitAsync(TimeSpan.FromSeconds(5)); // 큐(슬롯 2) 진입 완료
+        await Task.WhenAll(t1, t2).WaitAsync(TimeSpan.FromSeconds(5)); // both entered the queue (2 slots)
 
         Task third = pipeline.SendAsync("3");
         await Assert.ThrowsAsync<TimeoutException>(() => third.WaitAsync(TimeSpan.FromMilliseconds(200)));
 
-        channel.ReleaseWrites(); // wire 완료 → 슬롯 해제
+        channel.ReleaseWrites(); // wire completion → slots released
         await third.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
@@ -130,7 +131,7 @@ public class MessagePipelineTests
 
         await WaitUntilAsync(() => reason != null);
         Assert.Equal(DisconnectReason.Remote, reason);
-        await WaitUntilAsync(() => handler.Messages.Count == 1); // 끊김 직전 메시지는 전달됨
+        await WaitUntilAsync(() => handler.Messages.Count == 1); // the message from just before the disconnect is still delivered
     }
 
     [Fact]
@@ -150,7 +151,7 @@ public class MessagePipelineTests
         pipeline.Start();
 
         byte[] header = new byte[4];
-        BinaryPrimitives.WriteInt32LittleEndian(header, 999); // 본문 없이 긴 길이
+        BinaryPrimitives.WriteInt32LittleEndian(header, 999); // huge length with no body
         channel.Feed(header);
         channel.Complete();
 
@@ -175,13 +176,14 @@ public class MessagePipelineTests
         };
         pipeline.Start();
 
-        // 역직렬화 실패는 격리 대상이 아니라 단절 대상 — 실패 폐쇄 계약(손상 세션 유지 금지).
+        // Deserialization failure is a disconnect trigger, not an isolation case — fail-closed
+        // contract (never keep a corrupted session alive).
         FeedFrame(channel, "bad");
 
         await WaitUntilAsync(() => reason != null);
         Assert.Equal(DisconnectReason.Error, reason);
         Assert.NotNull(error);
-        Assert.Empty(handler.Messages); // 실패한 프레임의 메시지는 핸들러에 도달하지 않는다.
+        Assert.Empty(handler.Messages); // the failed frame's message never reaches the handler
     }
 
     [Fact]
@@ -217,7 +219,7 @@ public class MessagePipelineTests
         FeedFrame(channel, "good");
 
         await WaitUntilAsync(() => handler.Messages.Count == 2);
-        Assert.Equal(new object[] { "bad", "good" }, handler.Messages); // 예외 후에도 수신 계속
+        Assert.Equal(new object[] { "bad", "good" }, handler.Messages); // receiving continues after the exception
     }
 
     [Fact]
@@ -241,16 +243,18 @@ public class MessagePipelineTests
         pipeline.Disconnected += (r, e) => reason = r;
         pipeline.Start();
 
-        // 직렬화 예외 → 해당 항목의 flush만 fault, 연결은 유지.
+        // Serialization exception → only that item's flush faults; the connection stays up.
         await Assert.ThrowsAsync<InvalidOperationException>(() => pipeline.SendAndFlushAsync("bad"));
 
-        await pipeline.SendAndFlushAsync("good"); // 이후 메시지는 정상 송신.
+        await pipeline.SendAndFlushAsync("good"); // the next message sends normally
 
-        // 끊김 부재는 결정적: 격리 경로는 fault 관측 전 동기 확정되고, "good" 송신 완료 자체가
-        // 파이프라인 생존 증명(정지 시 fault)이다. 잠자는 수신 루프 외 비동기 끊김원이 없다.
-        Assert.Null(reason); // 직렬화 실패는 끊김으로 격상되지 않는다.
-        byte[] write = Assert.Single(channel.Writes); // 실패한 항목의 바이트는 와이어에 없음.
-        Assert.Equal("good", Encoding.UTF8.GetString(write.AsSpan(4))); // 4바이트 길이 헤더 이후.
+        // The absence of a disconnect is deterministic: the isolation decision is settled
+        // synchronously before the fault is observed, and completing the "good" send is itself
+        // proof the pipeline survived (it would fault if stopped). Apart from the dormant
+        // receive loop, there is no async disconnect source.
+        Assert.Null(reason); // serialization failure is not escalated to a disconnect
+        byte[] write = Assert.Single(channel.Writes); // the failed item's bytes never hit the wire
+        Assert.Equal("good", Encoding.UTF8.GetString(write.AsSpan(4))); // after the 4-byte length header
     }
 
     [Fact]
@@ -260,16 +264,18 @@ public class MessagePipelineTests
         var handler = new RecordingHandler();
         using var pipeline = new MessagePipeline(channel, new SelectiveThrowingConverter(throwOn: "bad"), handler);
 
-        // Start 전에 큐잉해 세 항목이 단일 코얼리스 배치로 드레인 — "bad"는 배치 중간(frameStart > 0)에서 실패.
+        // Queue all three before Start so they drain as a single coalesced batch — "bad" fails
+        // mid-batch (frameStart > 0).
         Task good = pipeline.SendAndFlushAsync("good");
         Task bad = pipeline.SendAndFlushAsync("bad");
         Task good2 = pipeline.SendAndFlushAsync("good2");
         pipeline.Start();
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => bad.WaitAsync(TimeSpan.FromSeconds(5)));
-        await Task.WhenAll(good, good2).WaitAsync(TimeSpan.FromSeconds(5)); // 앞뒤 항목 flush는 정상 완료
+        await Task.WhenAll(good, good2).WaitAsync(TimeSpan.FromSeconds(5)); // the surrounding items' flushes complete normally
 
-        // 실패 프레임만 부분 되감기 — 단일 write에 "bad" 앞뒤 프레임이 순서대로 정확히 담긴다.
+        // Only the failed frame rewinds — the single write contains the frames around "bad",
+        // in order, exactly.
         byte[] written = Assert.Single(channel.Writes);
         int firstLength = BinaryPrimitives.ReadInt32LittleEndian(written);
         Assert.Equal("good", Encoding.UTF8.GetString(written, 4, firstLength));
@@ -283,10 +289,11 @@ public class MessagePipelineTests
         var channel = new FakeByteChannel();
         var handler = new RecordingHandler();
         using var pipeline = new MessagePipeline(channel, new StringConverter(), handler);
-        channel.OnWrite = () => pipeline.Dispose(); // 쓰기 직후·슬롯 해제 전 Dispose 경쟁 창 재현
+        channel.OnWrite = () => pipeline.Dispose(); // reproduces the Dispose race window: right after the write, before the slot release
         pipeline.Start();
 
-        // Flush 완료가 슬롯 해제보다 먼저라, Dispose가 슬롯을 정리해도 호출자는 hang하지 않는다.
+        // Flush completes before the slot release, so the caller never hangs even if Dispose
+        // disposes the slot.
         await pipeline.SendAndFlushAsync("hello").WaitAsync(TimeSpan.FromSeconds(5));
     }
 
@@ -296,7 +303,7 @@ public class MessagePipelineTests
         var channel = new FakeMessageChannel();
         var handler = new RecordingHandler();
         using var pipeline = new MessagePipeline(channel, new StringConverter(), handler);
-        channel.OnSend = () => pipeline.Dispose(); // 송신 직후·슬롯 해제 전 Dispose 경쟁 창 재현
+        channel.OnSend = () => pipeline.Dispose(); // reproduces the Dispose race window: right after the send, before the slot release
         pipeline.Start();
 
         await pipeline.SendAndFlushAsync("hello").WaitAsync(TimeSpan.FromSeconds(5));
@@ -318,8 +325,9 @@ public class MessagePipelineTests
         };
         pipeline.Start();
 
-        // 채널 오류(와이어 실패)는 직렬화 실패와 달리 항목 격리 대상이 아니다 —
-        // flush는 원래 예외로 끝나고 세션은 Error로 단절된다(ADR 0007 잔존 계약).
+        // A channel error (wire failure), unlike a serialization failure, is not an isolation
+        // case — the flush ends with the original exception and the session disconnects with
+        // Error (the ADR 0007 residual contract).
         var failure = new IOException("wire exploded");
         channel.FailSend(failure);
 
@@ -327,7 +335,7 @@ public class MessagePipelineTests
 
         await WaitUntilAsync(() => reason != null);
         Assert.Equal(DisconnectReason.Error, reason);
-        Assert.Same(failure, error); // 원래 예외가 보존된다.
+        Assert.Same(failure, error); // the original exception is preserved
     }
 
     [Fact]
@@ -342,10 +350,11 @@ public class MessagePipelineTests
         pipeline.Start();
 
         await Assert.ThrowsAsync<ArgumentException>(() => pipeline.SendAndFlushAsync("x"));
-        await Assert.ThrowsAsync<ArgumentException>(() => pipeline.SendAndFlushAsync("y")); // 루프 생존 — 다음 항목도 처리됨.
+        await Assert.ThrowsAsync<ArgumentException>(() => pipeline.SendAndFlushAsync("y")); // loop survival — the next item is processed too
 
-        // 두 번째 fault 관측은 송신 루프가 x·y 모두를 지나쳤음의 결정적 증명 —
-        // 끊김이었으면 flush fault 전에 동기 통지됐다. 잠자는 수신 루프 외 비동기 끊김원 없음.
+        // Observing the second fault is deterministic proof the send loop passed both x and y —
+        // a disconnect would have been notified synchronously before the flush fault. Apart
+        // from the dormant receive loop, there is no async disconnect source.
         Assert.Null(reason);
         Assert.Empty(channel.Writes);
     }
@@ -360,7 +369,7 @@ public class MessagePipelineTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => pipeline.SendAndFlushAsync("bad"));
 
-        // 격리된 항목의 슬롯이 반환되어야 다음 큐잉이 완료된다 (미반환 시 타임아웃).
+        // The next enqueue completes only if the isolated item's slot was returned (timeout otherwise).
         Task second = pipeline.SendAsync("good");
         await WaitUntilAsync(() => second.IsCompleted);
     }
@@ -380,8 +389,10 @@ public class MessagePipelineTests
 
         await pipeline.SendAndFlushAsync("good");
 
-        // 결정적 부재 증명: "good" 완송 완료 = 파이프라인 생존(정지 시 fault),
-        // 격리 결정은 fault 관측 전 동기 확정. 비동기 끊김원은 잠자는 수신 콜백 외 없다.
+        // Deterministic absence proof: completing the "good" send-and-flush = pipeline survival
+        // (it would fault if stopped); the isolation decision is settled synchronously before
+        // the fault is observed. Apart from the dormant receive callback, there is no async
+        // disconnect source.
         Assert.Null(reason);
         (byte[] Payload, SendOptions? Options) sent = Assert.Single(channel.Sent);
         Assert.Equal("good", Encoding.UTF8.GetString(sent.Payload));
@@ -399,11 +410,11 @@ public class MessagePipelineTests
         pipeline.Start();
 
         await Assert.ThrowsAsync<ArgumentException>(() => pipeline.SendAndFlushAsync("x"));
-        await Assert.ThrowsAsync<ArgumentException>(() => pipeline.SendAndFlushAsync("y")); // 루프 생존.
+        await Assert.ThrowsAsync<ArgumentException>(() => pipeline.SendAndFlushAsync("y")); // loop survival.
 
-        // 두 번째 fault 관측 = 루프가 두 항목 모두 통과의 결정적 증명.
+        // Observing the second fault = deterministic proof the loop passed both items.
         Assert.Null(reason);
-        Assert.Empty(channel.Sent); // 빈 페이로드는 채널까지 가지 않는다.
+        Assert.Empty(channel.Sent); // empty payloads never reach the channel
     }
 
     [Fact]
@@ -416,8 +427,8 @@ public class MessagePipelineTests
         pipeline.Start();
 
         Task flush = pipeline.SendAndFlushAsync("x");
-        await channel.WriteEntered.WaitAsync(TimeSpan.FromSeconds(5)); // 쓰기가 게이트에 막힌 상태 확정
-        pipeline.Dispose(); // Cancel → 쓰기가 취소되며 배치 전체의 flush가 fault
+        await channel.WriteEntered.WaitAsync(TimeSpan.FromSeconds(5)); // the write is confirmed stuck on the gate
+        pipeline.Dispose(); // Cancel → the write cancels and the whole batch's flush faults
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => flush);
     }
@@ -449,14 +460,14 @@ public class MessagePipelineTests
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
-        // 이미 취소된 토큰 — 큐잉 없이 즉시 취소 완료.
+        // Already-canceled token — returns canceled immediately, without enqueueing.
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => pipeline.SendAndFlushAsync("x", cancellationToken: cts.Token));
 
-        await Task.Delay(50); // 큐에 들어갔다면 송신 루프가 기록했을 시간.
+        await Task.Delay(50); // if it had been enqueued, the send loop would have written it by now
         Assert.Empty(channel.Writes);
 
-        // 큐에 잔류하지 않음 — 이후 정상 송신 하나가 유일한 기록으로 남는다.
+        // Nothing left in the queue — a later normal send is the only write on record.
         await pipeline.SendAndFlushAsync("y");
         byte[] write = Assert.Single(channel.Writes);
         Assert.Equal("y", Encoding.UTF8.GetString(write.AsSpan(4)));
@@ -478,7 +489,7 @@ public class MessagePipelineTests
         };
         pipeline.Start();
 
-        channel.Feed(new byte[] { 0x00, 0x00, 0x00, 0x00 }); // 길이 0 프레임 = 프로토콜 위반
+        channel.Feed(new byte[] { 0x00, 0x00, 0x00, 0x00 }); // zero-length frame = protocol violation
 
         await WaitUntilAsync(() => reason != null);
         Assert.Equal(DisconnectReason.Error, reason);
@@ -496,10 +507,10 @@ public class MessagePipelineTests
         pipeline.Disconnected += (r, e) => reason = r;
         pipeline.Start();
 
-        channel.Complete(); // Remote EOF → 통지 후 파이프라인 자체 정지
+        channel.Complete(); // remote EOF → the pipeline stops itself after notifying
         await WaitUntilAsync(() => reason != null);
 
-        await WaitUntilAsync(() => pipeline.SendAsync("x").IsFaulted); // 정지 후 송신은 fault(완료 태스크)
+        await WaitUntilAsync(() => pipeline.SendAsync("x").IsFaulted); // sends after stopping return faulted tasks
     }
 
     [Fact]
@@ -515,7 +526,7 @@ public class MessagePipelineTests
 
         (byte[] Payload, SendOptions? Options) sent = Assert.Single(channel.Sent);
         Assert.Equal("hello", Encoding.UTF8.GetString(sent.Payload));
-        Assert.Same(options, sent.Options); // 옵션이 채널까지 그대로 전달됨
+        Assert.Same(options, sent.Options); // the options reach the channel unchanged
     }
 
     [Fact]
@@ -530,7 +541,7 @@ public class MessagePipelineTests
         pipeline.Disconnected += (r, e) => reason = r;
         pipeline.Start();
 
-        await pipeline.SendAsync("x"); // 송신 루프에서 실패 → Error 끊김
+        await pipeline.SendAsync("x"); // fails in the send loop → Error disconnect
 
         await WaitUntilAsync(() => reason != null);
         Assert.Equal(DisconnectReason.Error, reason);
@@ -557,7 +568,8 @@ public class MessagePipelineTests
     [Fact]
     public async Task DripFeed_SlowBytes_DisconnectsWithTimeoutReason()
     {
-        // 드립 공급(끊임없이 조금씩 바이트)이라도 프레임이 마감 안에 완성되지 않으면 단절된다.
+        // Even a drip feed (bytes trickling in forever) disconnects if the frame does not
+        // complete within the deadline.
         var channel = new FakeByteChannel();
         var handler = new RecordingHandler();
         var options = new MessageQueueOptions { FrameTimeout = TimeSpan.FromMilliseconds(200) };
@@ -572,7 +584,7 @@ public class MessagePipelineTests
         };
         pipeline.Start();
 
-        // 완성되지 않을 프레임 선언 후 50ms마다 1바이트씩 드립.
+        // Declare an uncompletable frame, then drip one byte every 50ms.
         byte[] header = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(header, 1000);
         channel.Feed(header);
@@ -603,7 +615,7 @@ public class MessagePipelineTests
     [Fact]
     public async Task Receive_OverDefaultMaxFrameLength_Disconnects()
     {
-        // 옵션 미지정 — 새 기본 상한(4MB)이 파이프라인에 적용된다.
+        // No options — the default cap (4MB) applies in the pipeline.
         var channel = new FakeByteChannel();
         var handler = new RecordingHandler();
         using var pipeline = new MessagePipeline(channel, new StringConverter(), handler);
@@ -623,7 +635,7 @@ public class MessagePipelineTests
     [Fact]
     public async Task Receive_OverCustomMaxFrameLength_Disconnects()
     {
-        // 커스텀 상한 초과 프레임은 거부되고 세션이 단절된다.
+        // Frames over the custom cap are rejected and the session disconnects.
         var channel = new FakeByteChannel();
         var handler = new RecordingHandler();
         var options = new MessageQueueOptions { MaxFrameLength = 64 };
@@ -644,7 +656,8 @@ public class MessagePipelineTests
     [Fact]
     public async Task Send_OverCustomMaxFrameLength_IsIsolated()
     {
-        // 커스텀 상한 초과 송신은 해당 항목만 격리 — 세션은 유지되고 다음 메시지는 전달된다.
+        // Over-cap sends isolate only the item — the session survives and the next message is
+        // delivered.
         var channel = new FakeByteChannel();
         var handler = new RecordingHandler();
         var options = new MessageQueueOptions { MaxFrameLength = 8 };
@@ -652,12 +665,12 @@ public class MessagePipelineTests
         pipeline.Start();
 
         await Assert.ThrowsAsync<ArgumentException>(
-            () => pipeline.SendAndFlushAsync("0123456789AB")); // 12바이트 > 상한 8
+            () => pipeline.SendAndFlushAsync("0123456789AB")); // 12 bytes > cap 8
 
         await pipeline.SendAndFlushAsync("ok").WaitAsync(TimeSpan.FromSeconds(5));
 
         await WaitUntilAsync(() => channel.Writes.Count >= 1);
-        byte[] written = Assert.Single(channel.Writes); // 격리된 항목은 와이어에 없다.
+        byte[] written = Assert.Single(channel.Writes); // the isolated item never hit the wire
         Assert.Equal("ok", Encoding.UTF8.GetString(written, 4, written.Length - 4));
     }
 }

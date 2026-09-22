@@ -18,7 +18,7 @@ jobs:
         # actions/checkout v6.1.0
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          persist-credentials: false # zizmor:artipacked — 이 잡은 git 자격증명을 쓰지 않는다
+          persist-credentials: false # zizmor:artipacked — this job does not use git credentials
 
       - name: Setup .NET
         # actions/setup-dotnet v5.4.0
@@ -48,7 +48,7 @@ jobs:
         # actions/checkout v6.1.0
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          persist-credentials: false # zizmor:artipacked — 이 잡은 git 자격증명을 쓰지 않는다
+          persist-credentials: false # zizmor:artipacked — this job does not use git credentials
 
       - name: Setup .NET
         # actions/setup-dotnet v5.4.0
@@ -65,7 +65,7 @@ jobs:
           echo "Publishing version: $VERSION (tag: $TAG)"
 
       - name: Pack (Source libraries only)
-        env: # zizmor:template-injection — run 확장 대신 env 경유
+        env: # zizmor:template-injection — pass values via env instead of run interpolation
           OUT_DIR: ${{ github.workspace }}/artifacts
           VER: ${{ steps.ver.outputs.version }}
         run: |
@@ -120,7 +120,7 @@ jobs:
           echo "Publishing version: $VERSION (tag: $TAG)"
 
       - name: Pack (TCP libraries only)
-        env: # zizmor:template-injection — run 확장 대신 env 경유
+        env: # zizmor:template-injection — pass values via env instead of run interpolation
           OUT_DIR: ${{ github.workspace }}/artifacts
           VER: ${{ steps.ver.outputs.version }}
         run: |
@@ -177,7 +177,7 @@ jobs:
           echo "Publishing version: $VERSION (tag: $TAG)"
 
       - name: Pack (RUDP libraries only)
-        env: # zizmor:template-injection — run 확장 대신 env 경유
+        env: # zizmor:template-injection — pass values via env instead of run interpolation
           OUT_DIR: ${{ github.workspace }}/artifacts
           VER: ${{ steps.ver.outputs.version }}
         run: |

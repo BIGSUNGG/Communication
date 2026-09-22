@@ -14,21 +14,24 @@ using SharedDisconnectReason = Communication.Shared.Connection.DisconnectReason;
 namespace Communication.Network.RUDP;
 
 /// <summary>
-/// LiteNetLib <c>NetManager</c> 소유자 — 전용 폴링 루프 1개, peer ↔ 채널 등록부, 접속 수락 정책.
-/// <c>RudpListener</c>·<c>RudpConnector</c>가 공용으로 쓰는 내부 호스트이며,
-/// LiteNetLib 타입은 이 타입과 <see cref="RudpMessageChannel"/> 안에서만 등장한다.
+/// Owner of the LiteNetLib <c>NetManager</c> — one dedicated polling loop, a peer ↔ channel
+/// registry, and the accept policy. Internal host shared by <c>RudpListener</c> and
+/// <c>RudpConnector</c>; LiteNetLib types appear only inside this type and
+/// <see cref="RudpMessageChannel"/>.
 /// </summary>
 /// <remarks>
-/// <b>병목 구조</b>: 소켓 수신은 LiteNetLib 내부 스레드가 담당하고, 이 호스트는
-/// <b>클라이언트 수와 무관하게 폴링 스레드 1개</b>만 돌려 이벤트를 드레인한다.
-/// 수신 payload는 채널 → <c>MessagePipeline</c>의 세션별 디스패치 큐로 넘어가므로
-/// 앱 핸들러는 폴링 스레드에서 실행되지 않는다 — 느린 클라이언트 1개가 다른 접속을 막지 못한다.
+/// <b>Throughput shape</b>: the socket receive is handled by LiteNetLib's internal thread;
+/// this host drains events with a <b>single polling thread regardless of client count</b>.
+/// Received payloads go from the channel into per-session dispatch queues in
+/// <c>MessagePipeline</c>, so app handlers never run on the polling thread — one slow client
+/// cannot block other connections.
 /// </remarks>
 internal sealed class RudpNetHost : INetEventListener, IDisposable
 {
-    // ponytail: 접속 중엝 1ms 고정 폴링(게임 트래픽 지연 최소). 접속 0개일 때만 15ms 백오프로
-    //            빈 서버의 idle CPU를 낯춘다 — 연결 요청 수뜽 지연 ≤15ms는 핸드셰이크 RTT 대비 무시 가능.
-    //            idle에서도 낮은 지연이 필요해지면 RudpTransportOptions로 노출한다.
+    // ponytail: fixed 1ms polling while any connection exists (minimizes game-traffic latency).
+    //            Back off to 15ms only with zero connections to cut idle CPU on an empty server —
+    //            ≤15ms extra delay for connect requests is negligible vs handshake RTT.
+    //            Expose via RudpTransportOptions if low idle latency is ever needed.
     private const int ActivePollIntervalMs = 1;
     private const int IdlePollIntervalMs = 15;
 
@@ -40,10 +43,10 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     private Thread? _pollThread;
     private volatile bool _running;
     private bool _isServer;
-    private int _connectionCount; // 수락 예약 후 미회수 slot — MaxConnections 강제 기준
+    private int _connectionCount; // slots reserved on accept but not yet reclaimed — basis for MaxConnections enforcement
     private int _disposed;
-    private long _lastPollErrorTick; // 반복 폴링 오류 로그 플러드 방지(초당 1회 기록)
-    private long _lastNetworkErrorTick; // 소켓 오류(ICMP unreachable 폭풍 등) 로그 플러드 방지(초당 1회 기록)
+    private long _lastPollErrorTick; // throttles repeated polling-error logs (once per second)
+    private long _lastNetworkErrorTick; // throttles socket-error logs (ICMP unreachable storms etc.) to once per second
 
     internal RudpNetHost(RudpTransportOptions? options)
     {
@@ -56,8 +59,9 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
             IPv6Enabled = options?.IPv6 ?? false,
         };
 
-        // 연결 시도 상한: 침묵 호스트(블랙홀)에 대한 실패를 설정된 시간 이내로 끌어당긴다.
-        // LiteNetLib 기본은 500ms × 10회 ≈ 5초 고정 — 재전송 간격 100ms로 환산해 횟수 상한을 건다.
+        // Connect attempt cap: pulls failure against a silent host (black hole) within the
+        // configured time. The LiteNetLib default is 500ms × 10 ≈ 5s fixed — converted to an
+        // attempt cap at a 100ms retry interval.
         if (options?.ConnectTimeout is { } connectTimeoutMs)
         {
             _manager.ReconnectDelay = 100;
@@ -65,19 +69,19 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         }
     }
 
-    /// <summary>바인딩된 실제 포트. 포트 0(임시 포트) 수락·연결 시 테스트·등록에 사용한다.</summary>
+    /// <summary>The actual bound port. Used for tests/registration when accepting/connecting on port 0 (ephemeral port).</summary>
     internal int LocalPort => _manager.LocalPort;
 
-    /// <summary>수락됐으나 아직 회수되지 않은 채널 수. <c>MaxConnections</c> 상한 강제의 기준이다.</summary>
+    /// <summary>Channels accepted but not yet reclaimed. The basis for enforcing the <c>MaxConnections</c> cap.</summary>
     internal int ActiveConnectionCount => Volatile.Read(ref _connectionCount);
 
-    /// <summary>연결이 확립된 peer마다 채널을 만들어 통지한다. TLS 설정 시 <b>핸드셰이크 성공 후</b> 랩 채널로 온다.</summary>
+    /// <summary>Creates and announces a channel per established peer. With TLS set, arrives as the wrapped channel <b>after a successful handshake</b>.</summary>
     internal Action<IMessageChannel>? PeerAccepted { get; set; }
 
-    /// <summary>채널로 등록되기 전에 peer가 끊긴 경우 통지 — 클라이언트 연결 실패 판정에 쓴다.</summary>
+    /// <summary>Notified when a peer disconnects before becoming a channel — used to decide client connect failure.</summary>
     internal Action? PeerFailed { get; set; }
 
-    /// <summary>서버로 시작한다. 접속 요청은 <c>MaxConnections</c>·연결 키 검사 후 수락한다.</summary>
+    /// <summary>Starts as a server. Connection requests are accepted after <c>MaxConnections</c> and connection-key checks.</summary>
     internal bool StartServer(IPAddress address, int port)
     {
         _isServer = true;
@@ -91,7 +95,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         return true;
     }
 
-    /// <summary>클라이언트로 시작한다(임시 로컬 포트 바인딩). 들어오는 접속 요청은 거부된다.</summary>
+    /// <summary>Starts as a client (binds an ephemeral local port). Incoming connection requests are rejected.</summary>
     internal bool StartClient()
     {
         _isServer = false;
@@ -104,7 +108,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         return true;
     }
 
-    /// <summary>연결 요청을 보낸다. 완료 여부는 <see cref="PeerAccepted"/>·<see cref="PeerFailed"/>로 온다.</summary>
+    /// <summary>Sends a connection request. The outcome arrives via <see cref="PeerAccepted"/>/<see cref="PeerFailed"/>.</summary>
     internal bool RequestConnect(string host, int port)
     {
         try
@@ -114,31 +118,34 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         }
         catch (Exception e)
         {
-            // 호스트 해석 실패·소켓 오류 — 연결 불가로 취급한다.
-            Trace.TraceError($"RUDP 연결 요청 실패 ({host}:{port}): {e}");
+            // Host resolution failure or socket error — treat as unable to connect.
+            Trace.TraceError($"RUDP connect request failed ({host}:{port}): {e}");
             return false;
         }
     }
 
     internal void Stop()
     {
-        // 살아있는 채널에 로컬 종료를 직접 통지한다 — 폴링 스레드가 멈추면 NetManager의 끊김 이벤트는
-        // 드레인되지 않으므로, 여기서 통지하지 않으면 세션이 끊김을 영원히 모른다(UDP엔 EOF가 없다)
-        // 송신도 죽은 피어로 조용히 유실된다. 채널 Dispose의 ReleaseChannel은 소유자 확인으로 중복 통지·회수가 없다.
+        // Notify live channels of the local shutdown directly — once the polling thread stops,
+        // NetManager's disconnect events are never drained; without notifying here, sessions
+        // would never learn of the disconnect (UDP has no EOF) and sends would quietly vanish
+        // toward the dead peer. ReleaseChannel (from channel Dispose) has an owner check, so
+        // there is no duplicate notification or reclaim.
         foreach (RudpMessageChannel channel in _channels.Values)
         {
             ReleaseChannel(channel, SharedDisconnectReason.Local);
         }
 
-        // NetManager를 먼저 정지시킨다 — Stop(true)가 접속 중인 peer에 끊김 메시지를 보내 상대가
-        // 타임아웃이 아니라 RemoteConnectionClose로 끊김을 본다. 이후 폴링 스레드 정리는 무해하다.
+        // Stop NetManager first — Stop(true) sends a disconnect message to connected peers, so
+        // they observe the disconnect as RemoteConnectionClose rather than a timeout. Tearing
+        // down the polling thread afterwards is harmless.
         try
         {
             _manager.Stop(true);
         }
         catch (Exception e)
         {
-            Trace.TraceError($"RUDP NetManager 정지 실패 — 무시: {e}");
+            Trace.TraceError($"RUDP NetManager stop failed — ignoring: {e}");
         }
 
         _running = false;
@@ -148,7 +155,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         if (pollThread != null && pollThread != Thread.CurrentThread)
         {
             pollThread.Interrupt();
-            pollThread.Join(500); // 폴링 간격이 최대 15ms라 정상적으로는 즉시 끝난다.
+            pollThread.Join(500); // the polling interval is at most 15ms, so normally this returns immediately
         }
     }
 
@@ -164,15 +171,17 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     }
 
     /// <summary>
-    /// 채널을 등록부에서 회수하고 세션에 끊김을 통지한다.
-    /// <c>TryRemove</c>가 정확히 1회 가드 — 로컬 Dispose와 원격 끊김이 경쟁해도 카운트·통지는 한 번만 일어난다.
+    /// Reclaims the channel from the registry and notifies the session of the disconnect.
+    /// The <c>TryRemove</c> is the exactly-once guard — even when local Dispose and remote
+    /// disconnect race, the count and notification happen only once.
     /// </summary>
     internal void ReleaseChannel(RudpMessageChannel channel, SharedDisconnectReason reason)
     {
-        // peer id는 회수 후 재사용된다(GetNextPeerId 풀). 소유자 확인 없이 id로만 지우면
-        // 늦게 도착한 이전 채널의 Dispose가 새 세션의 등록부 항목을 잘못 걷어낸다 —
-        // 슬롯 카운트 조기 반환(상한 강제 무너짐)과 새 채널의 고아화가 동시에 일어난다.
-        // 현재 소유자가 이 채널일 때만 회수한다.
+        // Peer ids are reused after reclaim (GetNextPeerId pool). Removing by id alone,
+        // without an owner check, would let a late Dispose from a previous channel wrongly
+        // remove the new session's registry entry — prematurely returning the slot count
+        // (breaking cap enforcement) and orphaning the new channel at once. Reclaim only if
+        // the current owner is this channel.
         if (!_channels.TryGetValue(channel.PeerId, out RudpMessageChannel? current) || !ReferenceEquals(current, channel))
         {
             return;
@@ -180,7 +189,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
 
         if (!_channels.TryRemove(channel.PeerId, out _))
         {
-            return; // 사이에 다른 스레드가 회수 — 카운트·통지는 그쪽이 담당.
+            return; // another thread reclaimed it in between — that side owns the count and notification
         }
 
         if (_isServer)
@@ -202,7 +211,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         _pollThread.Start();
     }
 
-    /// <summary>전용 폴링 스레드 — 이 루프가 호스트당 하나뿐이라 스레드 수가 접속 수를 따라 늘지 않는다.</summary>
+    /// <summary>The dedicated polling thread — one loop per host, so thread count does not grow with connections.</summary>
     private void PollLoop()
     {
         while (_running)
@@ -213,39 +222,41 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
             }
             catch (Exception e)
             {
-                // 폴링 예외가 스레드를 죽이면 모든 접속의 수신이 멈춘다 — 격리 후 계속.
-                // 반복 실패(1ms 재시도)가 로그를 도배하지 않도록 동일 오류는 초당 1회만 기록한다.
+                // A polling exception that kills the thread would stall receiving for every
+                // connection — isolate and continue. To keep repeated failures (1ms retries)
+                // from flooding the log, the same error is logged at most once per second.
                 long now = DateTime.UtcNow.Ticks;
                 long last = Interlocked.Read(ref _lastPollErrorTick);
                 if (now - last >= TimeSpan.TicksPerSecond && Interlocked.CompareExchange(ref _lastPollErrorTick, now, last) == last)
                 {
-                    Trace.TraceError($"RUDP 폴링 예외 — 격리 후 계속: {e}");
+                    Trace.TraceError($"RUDP polling exception — isolated, continuing: {e}");
                 }
             }
 
             try
             {
-                // 접속이 하나라도 있으면 항상 1ms(트래픽 지연 없음) — 백오프는 접속 0개(빈 호스트)에만.
+                // With at least one connection, always poll at 1ms (no traffic latency) —
+                // the backoff applies only with zero connections (empty host).
                 Thread.Sleep(_channels.IsEmpty ? IdlePollIntervalMs : ActivePollIntervalMs);
             }
             catch (ThreadInterruptedException)
             {
-                return; // Stop()이 깨움 — 탈출.
+                return; // woken by Stop() — exit
             }
         }
     }
 
-    // ---- INetEventListener (폴링 스레드에서 호출됨) ----
+    // ---- INetEventListener (called on the polling thread) ----
 
     public void OnConnectionRequest(ConnectionRequest request)
     {
         if (!_isServer)
         {
-            request.Reject(); // 클라이언트는 들어오는 접속을 받지 않는다 — 임시 포트 보호.
+            request.Reject(); // clients don't take incoming connections — protects the ephemeral port
             return;
         }
 
-        // 수락 전에 슬롯을 예약한다 — 같은 폴링 배치의 여러 요청이 상한을 함께 넘는 경쟁을 막는다.
+        // Reserve a slot before accepting — prevents several requests in the same polling batch from racing past the cap together.
         int active = Interlocked.Increment(ref _connectionCount);
         if (_maxConnections is { } max && active > max)
         {
@@ -256,33 +267,34 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
 
         if (request.AcceptIfKey(_connectionKey) is null)
         {
-            Interlocked.Decrement(ref _connectionCount); // 키 불일치 — 수락되지 않았으므로 슬롯 반환.
+            Interlocked.Decrement(ref _connectionCount); // key mismatch — not accepted, so the slot is returned
         }
     }
 
     public void OnPeerConnected(NetPeer peer)
     {
-        // 클라이언트 호스트는 peer가 하나뿐이라 채널이 호스트(폴링 스레드·NetManager)까지 소유한다 —
-        // 앱이 세션/채널만 정리해도 남는 자원이 없다. 서버는 여러 peer가 한 호스트를 공유하므로 소유하지 않는다.
+        // The client host has exactly one peer, so the channel owns the host (polling thread +
+        // NetManager) too — disposing just the session/channel leaves nothing behind. A server
+        // shares one host across many peers, so it does not take ownership.
         RudpMessageChannel channel = new(this, peer, ownsHost: !_isServer);
         _channels[peer.Id] = channel;
 
         if (_tls is not null)
         {
-            StartTlsHandshake(channel); // 핸드셰이크를 폴링 스레드에서 돌리면 전체 이벤트 드레인이 멈춘다 — 전용 태스크로.
+            StartTlsHandshake(channel); // running the handshake on the polling thread would stall the whole event drain — dedicated task
             return;
         }
 
         DeliverAccepted(channel);
     }
 
-    /// <summary>구독자에게 채널을 전달한다 — 수락마다 최신 구독자를 읽는다(Start 이후 구독자도 받는다, TcpListener와 동일 계약).</summary>
+    /// <summary>Delivers the channel to the subscriber — reads the latest subscriber per accept (subscribers added after Start still receive; same contract as TcpListener).</summary>
     private void DeliverAccepted(IMessageChannel channel)
     {
         Action<IMessageChannel>? accepted = PeerAccepted;
         if (accepted is null)
         {
-            channel.Dispose(); // 구독자 없음 — 연결이 새지 않도록 정리.
+            channel.Dispose(); // no subscriber — dispose so the connection doesn't leak
             return;
         }
 
@@ -292,14 +304,15 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         }
         catch (Exception e)
         {
-            Trace.TraceError($"RUDP 수락 핸들러 예외 — 채널 정리 후 계속: {e}");
+            Trace.TraceError($"RUDP accept handler exception — disposed the channel, continuing: {e}");
             channel.Dispose();
         }
     }
 
     /// <summary>
-    /// TLS 켠 연결의 핸드셰이크 게이트 — 성공 시 랩 채널을 <see cref="PeerAccepted"/>로 넘기고,
-    /// 실패·상한 초과는 채널을 폐기한다(서버: ReleaseChannel → 슬롯 회수, 클라: 호스트까지 정리 + 연결 실패 확정).
+    /// Handshake gate for TLS-enabled connections — on success, hands the wrapped channel to
+    /// <see cref="PeerAccepted"/>; on failure/timeout the channel is discarded (server:
+    /// ReleaseChannel → slot reclaim; client: teardown down to the host + definitive connect failure).
     /// </summary>
     private void StartTlsHandshake(RudpMessageChannel channel)
     {
@@ -315,19 +328,20 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
             }
             catch (Exception e)
             {
-                Trace.TraceError($"RUDP TLS 핸드셰이크 실패 — 연결 정리: {e}");
+                Trace.TraceError($"RUDP TLS handshake failed — tearing down the connection: {e}");
                 transport.Close();
-                transport.Dispose(); // 대기 세마포어까지 폐기(펌프는 아직 시작 전 — 추가 대기자 없음).
+                transport.Dispose(); // disposes the wait semaphore too (the pump hasn't started — no other waiters)
                 if (!_isServer)
                 {
-                    PeerFailed?.Invoke(); // 클라: 연결 실패 확정(커넥터 completion).
+                    PeerFailed?.Invoke(); // client: definitive connect failure (completes the connector)
                 }
 
                 channel.Dispose();
                 return;
             }
 
-            // 성공 — Stop 등으로 채널이 이미 회수됐어도 세션 생성 창구의 래치 회수가 단절을 전달한다.
+            // Success — even if the channel was already reclaimed (e.g. by Stop), the latch
+            // reclaim at the session-creation window reports the disconnect.
             DeliverAccepted(new RudpTlsChannel(channel, transport, dtls));
         });
     }
@@ -340,7 +354,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
             return;
         }
 
-        PeerFailed?.Invoke(); // 채널이 되기 전 끊김 — 클라이언트 연결 실패.
+        PeerFailed?.Invoke(); // disconnected before becoming a channel — client connect failure
     }
 
     public void OnNetworkReceive(NetPeer peer, NetPacketReader reader, byte channelNumber, DeliveryMethod deliveryMethod)
@@ -349,29 +363,31 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         {
             if (_channels.TryGetValue(peer.Id, out RudpMessageChannel? channel))
             {
-                // payload는 콜백 안에서만 유효하다(IMessageChannel 계약) — 파이프라인이 여기서 역직렬화해 복사한다.
+                // The payload is valid only inside the callback (IMessageChannel contract) —
+                // the pipeline deserializes (copies) right here.
                 channel.DeliverReceived(reader.GetRemainingBytesMemory());
             }
         }
         catch (Exception e)
         {
-            Trace.TraceError($"RUDP 수신 처리 예외 — 격리 후 계속: {e}");
+            Trace.TraceError($"RUDP receive processing exception — isolated, continuing: {e}");
         }
         finally
         {
-            reader.Recycle(); // AutoRecycle=false — 호출자가 풀에 반환해야 한다.
+            reader.Recycle(); // AutoRecycle=false — the caller must return it to the pool
         }
     }
 
     public void OnNetworkError(IPEndPoint endPoint, SocketError socketError)
     {
-        // 대량 클라이언트 사멸 뒤 ICMP unreachable 폭풍이 로그를 도배하지 않도록 초당 1회만 기록한다
-        // (폴링 예외 제한과 동일 관례 — 드롭된 것은 기록으로만 남는다).
+        // Log at most once per second so an ICMP-unreachable storm after mass client death
+        // doesn't flood the log (same convention as the polling-exception throttle — what was
+        // dropped is left only as a record).
         long now = DateTime.UtcNow.Ticks;
         long last = Interlocked.Read(ref _lastNetworkErrorTick);
         if (now - last >= TimeSpan.TicksPerSecond && Interlocked.CompareExchange(ref _lastNetworkErrorTick, now, last) == last)
         {
-            Trace.TraceError($"RUDP 소켓 오류 ({endPoint}): {socketError}");
+            Trace.TraceError($"RUDP socket error ({endPoint}): {socketError}");
         }
     }
 
@@ -380,7 +396,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     }
 
     public void OnNetworkReceiveUnconnected(IPEndPoint remoteEndPoint, NetPacketReader reader, UnconnectedMessageType messageType)
-        => reader.Recycle(); // 연결 없는 메시지는 받지 않는다 — 풀 반환만.
+        => reader.Recycle(); // not accepting unconnected messages — just recycle to the pool
 
     public void OnMessageDelivered(NetPeer peer, object userData)
     {
@@ -399,6 +415,6 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         DisconnectReason.Timeout => SharedDisconnectReason.Timeout,
         DisconnectReason.RemoteConnectionClose => SharedDisconnectReason.Remote,
         DisconnectReason.DisconnectPeerCalled => SharedDisconnectReason.Local,
-        _ => SharedDisconnectReason.Error, // ConnectionFailed·HostUnreachable·InvalidProtocol·UnknownHost 등
+        _ => SharedDisconnectReason.Error, // ConnectionFailed, HostUnreachable, InvalidProtocol, UnknownHost, etc.
     };
 }

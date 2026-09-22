@@ -9,34 +9,38 @@ using Communication.Shared.Channels;
 namespace Communication.Network.TCP;
 
 /// <summary>
-/// TCP 클라이언트 연결. 연결만 열고, 세션 생성은 앱이 한다.
-/// 성공 후 <see cref="Channel"/>을 노출한다.
-/// <c>TcpTransportOptions.Tls</c> 설정 시 연결 후 TLS 핸드셰이크까지 완료한 뒤 채널을 노출한다.
+/// TCP client connection. Opens the connection only; the app creates the session.
+/// On success, exposes <see cref="Channel"/>.
+/// With <c>TcpTransportOptions.Tls</c> set, completes the TLS handshake after connecting
+/// before exposing the channel.
 /// </summary>
 /// <remarks>
-/// 커넥터 인스턴스당 <b>한 번에 하나의 <see cref="ConnectAsync"/>만</b> 진행한다(단일 비행) —
-/// 동시 호출은 보호되지 않는다. 재접속 루프는 시도를 순차적으로 하거나 인스턴스를 새로 만든다.
+/// <b>At most one <see cref="ConnectAsync"/> at a time per connector instance</b> (single
+/// flight) — concurrent calls are not protected. A reconnection loop should await each
+/// attempt sequentially or create a fresh instance.
 /// </remarks>
 public sealed class TcpConnector
 {
-    /// <summary>연결 성공 후 사용 가능한 채널. 실패 시 <c>null</c>.</summary>
+    /// <summary>The channel, available after a successful connect. <c>null</c> on failure.</summary>
     public IByteChannel? Channel { get; private set; }
 
-    /// <returns>연결 성공 여부. 취소 시에는 <see cref="OperationCanceledException"/>.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="host"/>가 <c>null</c>인 경우.</exception>
+    /// <returns>Whether the connection succeeded. Cancellation throws <see cref="OperationCanceledException"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="host"/> is <c>null</c>.</exception>
     public async Task<bool> ConnectAsync(string host, int port, TcpTransportOptions? options = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (host is null) throw new ArgumentNullException(nameof(host));
 
-        // 재시도(재접속 루프)에서 이전 연결의 채널이 남아 있으면 실패 후에도 오래된(이미 정리된) 채널이
-        // 노출된다 — 문서 계약("실패 시 null")대로 시도 시작 시점에 비운다.
+        // If a previous attempt's channel were left in place, a failed retry would still
+        // expose a stale (already disposed) channel — cleared at attempt start to honor the
+        // documented contract ("null on failure").
         Channel = null;
 
         TcpClient client = new();
         try
         {
-            // netstandard2.1 TcpClient.ConnectAsync는 취소를 직접 지원하지 않아 취소 시 클라이언트를 닫아 끊는다.
+            // netstandard2.1 TcpClient.ConnectAsync has no cancellation support — on cancel,
+            // dispose the client to sever it.
             using CancellationTokenRegistration registration = cancellationToken.Register(() =>
             {
                 try
@@ -50,9 +54,11 @@ public sealed class TcpConnector
 
             Task connectTask = client.ConnectAsync(host, port);
 
-            // 반개방 호스트(침묵 경로)는 OS SYN 재시도가 수십 초까지 끌 수 있다 — 상한이 먼저
-            // 걸리면 연결 실패(false)로 확정하고, 진행 중 연결의 최종 예외는 관찰만 한다(미관찰 방지).
-            // 사용자 취소는 위 등록부가 클라이언트를 닫아 connectTask를 즉시 실패시키므로 여기로 오지 않는다.
+            // Against a half-open host (silent path), OS SYN retries can stretch to tens of
+            // seconds — if the timeout fires first, definitively fail the connect (false) and
+            // only observe the in-flight connect's eventual exception (avoiding an unobserved
+            // exception). User cancellation never reaches here: the registration above
+            // disposes the client, failing connectTask immediately.
             if (options?.ConnectTimeout is { } connectTimeoutMs)
             {
                 Task timeoutTask = Task.Delay(connectTimeoutMs, CancellationToken.None);
@@ -85,9 +91,10 @@ public sealed class TcpConnector
         StreamByteChannel channel;
         if (options?.Tls is { } tls)
         {
-            // TLS 핸드셰이크 — 실패(인증서 거부·프로토콜 위반·상한 초과)는 연결 실패(false)로 확정한다.
-            // 스트림 생성(GetStream·SslStream ctor)까지 실패 범위에 넣는다 — 밖에서 던지면
-            // 클라이언트가 정리되지 않고 예외가 호출자에게 그대로 방출된다.
+            // TLS handshake — failures (certificate rejection, protocol violation, timeout)
+            // definitively fail the connect (false). Stream creation (GetStream / SslStream
+            // ctor) is inside the try — thrown outside, it would leak the client and blast
+            // the exception at the caller.
             SslStream? ssl = null;
             try
             {
@@ -96,12 +103,12 @@ public sealed class TcpConnector
                     tls.TargetHost ?? host, clientCertificates: null, enabledSslProtocols: SslProtocols.None, checkCertificateRevocation: false);
                 if (!await TlsHandshake.AwaitAsync(ssl, handshake, tls.HandshakeTimeout).ConfigureAwait(false))
                 {
-                    throw new TimeoutException($"TLS 핸드셰이크가 {tls.HandshakeTimeout}ms 안에 완료되지 않았습니다.");
+                    throw new TimeoutException($"The TLS handshake did not complete within {tls.HandshakeTimeout}ms.");
                 }
             }
             catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
-                // 취소 등록부가 클라이언트를 닫아 핸드셰이크가 실패한 경우 — 취소로 보고한다.
+                // The cancellation registration disposed the client, failing the handshake — report as cancellation.
                 client.Dispose();
                 throw new OperationCanceledException(cancellationToken);
             }
@@ -113,7 +120,7 @@ public sealed class TcpConnector
                 }
                 catch
                 {
-                    // 닫기 실패가 정리를 막으면 안 된다.
+                    // A close failure must not block cleanup.
                 }
 
                 client.Dispose();
@@ -124,8 +131,9 @@ public sealed class TcpConnector
         }
         else
         {
-            // GetStream 실패(Mono 계열 런타임의 관측 단절 소켓)도 연결 실패(false)로 확정한다 —
-            // 예외 방출·클라이언트 누수 없이(TLS 경로와 동일 계약).
+            // GetStream failure (a visibly dead socket on Mono-family runtimes) also
+            // definitively fails the connect (false) — no thrown exception, no leaked client
+            // (same contract as the TLS path).
             try
             {
                 channel = new StreamByteChannel(client);
@@ -137,8 +145,9 @@ public sealed class TcpConnector
             }
         }
 
-        // 소켓 옵션은 원본 소켓에 적용한다(TLS 스트림 아래 공유 소켓). 연결 확립 직후 끊김
-        // 경합으로 적용이 실패하면 연결 실패(false)로 확정한다 — 예외 방출·리소스 누수 없이.
+        // Socket options apply to the raw socket (shared beneath the TLS stream). If the
+        // apply loses a race with a disconnect right after establishment, definitively fail
+        // the connect (false) — no thrown exception, no leaked resources.
         try
         {
             channel.Socket.NoDelay = options?.NoDelay ?? true;

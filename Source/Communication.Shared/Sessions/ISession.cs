@@ -7,25 +7,26 @@ using Communication.Shared.Connection;
 namespace Communication.Shared.Sessions;
 
 /// <summary>
-/// 연결형 메시지 세션의 공개 계약. 앱이 생성하고, 끊김 관측은 <see cref="Disconnected"/> 이벤트만 사용한다.
+/// Public contract of a connection-oriented message session. Created by the app; observe
+/// disconnects exclusively via the <see cref="Disconnected"/> event.
 /// </summary>
 public interface ISession : IDisposable
 {
-    /// <summary>메시지를 송신 큐에 넣는다. 큐잉만 완료되면 반환되는 fire-and-forget 경로.</summary>
+    /// <summary>Enqueues a message. Fire-and-forget: returns as soon as the message is queued.</summary>
     Task SendAsync(object message);
 
-    /// <summary>메시지를 송신 큐에 넣는다. <paramref name="options"/>는 전송 구현이 해석한다.</summary>
+    /// <summary>Enqueues a message. <paramref name="options"/> are interpreted by the transport implementation.</summary>
     Task SendAsync(object message, SendOptions? options);
 
-    /// <summary>큐잉 후 와이어 기록 완료까지 기다린다.</summary>
+    /// <summary>Enqueues the message and waits until it has been written to the wire.</summary>
     Task SendAndFlushAsync(object message, SendOptions? options = null, CancellationToken cancellationToken = default);
 
-    /// <summary>로컬 주도로 끊는다. <c>Disconnected(Local)</c>이 1회 통지된다.</summary>
+    /// <summary>Disconnects locally. <c>Disconnected(Local)</c> is raised exactly once.</summary>
     void Disconnect();
 
-    /// <summary>로컬 끊김 플래그와 전송 상태를 함께 본 연결 여부.</summary>
+    /// <summary>Whether the session is connected, considering both the local disconnect flag and the transport state.</summary>
     bool IsConnected();
 
-    /// <summary>끊김 통지. 원인(<see cref="DisconnectReason"/>)과 함께 세션당 1회만 발생한다. 재접속 이벤트는 없다.</summary>
+    /// <summary>Disconnect notification. Raised once per session with the cause (<see cref="DisconnectReason"/>). There is no reconnection event.</summary>
     event EventHandler<DisconnectedEventArgs>? Disconnected;
 }

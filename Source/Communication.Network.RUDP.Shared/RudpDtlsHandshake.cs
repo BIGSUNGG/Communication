@@ -13,10 +13,11 @@ using BcCertificateRequest = Org.BouncyCastle.Tls.CertificateRequest;
 namespace Communication.Network.RUDP;
 
 /// <summary>
-/// DTLS 1.2 핸드셰이크 실행기 — 연결 확립된 채널 위에서 <c>DtlsClientProtocol</c>/<c>DtlsServerProtocol</c>을
-/// 돌리고 성공 시 <c>DtlsTransport</c>(레코드 암호화 송수신)를 돌려준다.
-/// 상한 초과는 전송 폐쇄로 진행 중 핸드셰이크를 즉시 중단한다(TCP <c>TlsHandshake.AwaitAsync</c>와 같은 방식).
-/// 폴링 스레드가 아니라 전용 태스크에서 호출된다.
+/// DTLS 1.2 handshake runner — drives <c>DtlsClientProtocol</c>/<c>DtlsServerProtocol</c> over
+/// the established channel and, on success, returns the <c>DtlsTransport</c> (encrypted record
+/// send/receive). A timeout closes the transport, aborting the in-flight handshake immediately
+/// (same approach as TCP's <c>TlsHandshake.AwaitAsync</c>). Called on a dedicated task, never
+/// the polling thread.
 /// </summary>
 internal static class RudpDtlsHandshake
 {
@@ -29,15 +30,15 @@ internal static class RudpDtlsHandshake
         Task timeout = Task.Delay(options.HandshakeTimeout);
         if (await Task.WhenAny(handshake, timeout).ConfigureAwait(false) == timeout)
         {
-            transport.Close(); // 대기 중 Receive를 즉시 실패시켜 핸드셰이크를 중단한다.
-            _ = handshake.ContinueWith(static t => { _ = t.Exception; }, TaskScheduler.Default); // 중단된 핸드셰이크의 예외를 관찰 — 미관찰 예외 방지.
-            throw new TimeoutException($"RUDP TLS 핸드셰이크가 {options.HandshakeTimeout}ms 안에 완료되지 않았습니다.");
+            transport.Close(); // fails the pending Receive immediately, aborting the handshake
+            _ = handshake.ContinueWith(static t => { _ = t.Exception; }, TaskScheduler.Default); // observe the aborted handshake's exception — prevents an unobserved exception
+            throw new TimeoutException($"The RUDP TLS handshake did not complete within {options.HandshakeTimeout}ms.");
         }
 
-        return await handshake.ConfigureAwait(false); // 실패(핀닝 거절·프로토콜 오류 등) 예외 전파
+        return await handshake.ConfigureAwait(false); // propagate failure exceptions (pinning rejection, protocol errors, etc.)
     }
 
-    /// <summary>서버 peer — 인증서 키 종류(RSA/ECDSA)에 맞는 ECDHE + AES-GCM 스위트만 제공한다.</summary>
+    /// <summary>Server peer — offers only ECDHE + AES-GCM suites matching the certificate key type (RSA/ECDSA).</summary>
     private sealed class RudpDtlsServer : DefaultTlsServer
     {
         private readonly byte[] _certificateDer;
@@ -50,7 +51,7 @@ internal static class RudpDtlsHandshake
             X509Certificate2? certificate = options.ServerCertificate;
             if (certificate is null)
             {
-                throw new InvalidOperationException("서버는 RudpTlsOptions.ServerCertificate(개인 키 포함 X509Certificate2)가 필요합니다.");
+                throw new InvalidOperationException("The server requires RudpTlsOptions.ServerCertificate (an X509Certificate2 with private key).");
             }
 
             _certificateDer = certificate.GetRawCertData();
@@ -71,7 +72,7 @@ internal static class RudpDtlsHandshake
                 return;
             }
 
-            throw new NotSupportedException("서버 인증서 개인 키는 RSA 또는 ECDSA여야 합니다.");
+            throw new NotSupportedException("The server certificate private key must be RSA or ECDSA.");
         }
 
         protected override int[] GetSupportedCipherSuites() => _isRsa
@@ -79,7 +80,7 @@ internal static class RudpDtlsHandshake
             : new[] { CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 };
 
         protected override ProtocolVersion[] GetSupportedVersions()
-            => new[] { ProtocolVersion.DTLSv12 }; // 미지정 시 서버가 협상에 쓸 버전이 없다(protocol_version 알림으로 실패)
+            => new[] { ProtocolVersion.DTLSv12 }; // without this, the server has no version to negotiate (fails with a protocol_version alert)
 
         protected override TlsCredentialedSigner GetRsaSignerCredentials() => CreateSigner(isRsa: true);
 
@@ -89,14 +90,15 @@ internal static class RudpDtlsHandshake
         {
             if (_isRsa != isRsa)
             {
-                // 인증서 키가 아닌 쪽 스위트는 GetSupportedCipherSuites에서도 제외했다 — 여기로 오는 일은 없다.
+                // Suites for the other key type are already excluded in GetSupportedCipherSuites —
+                // this path is unreachable.
                 return null!;
             }
 
             BcTlsCertificate leaf = new((BcTlsCrypto)Crypto, _certificateDer);
             Certificate chain = new(new Org.BouncyCastle.Tls.Crypto.TlsCertificate[] { leaf });
             return new BcDefaultTlsCredentialedSigner(
-                new Org.BouncyCastle.Tls.Crypto.TlsCryptoParameters(m_context), // 'Crypto'는 상속 속성과 이름이 겹친다 — 완전 한정
+                new Org.BouncyCastle.Tls.Crypto.TlsCryptoParameters(m_context), // 'Crypto' collides with an inherited property — fully qualified
                 (BcTlsCrypto)Crypto,
                 _privateKey,
                 chain,
@@ -106,7 +108,7 @@ internal static class RudpDtlsHandshake
         }
     }
 
-    /// <summary>클라이언트 peer — DTLS 1.2 고정, 서버 인증서 검증은 <see cref="RudpDtlsAuthentication"/>으로 위임.</summary>
+    /// <summary>Client peer — pinned to DTLS 1.2; server certificate validation is delegated to <see cref="RudpDtlsAuthentication"/>.</summary>
     private sealed class RudpDtlsClient : DefaultTlsClient
     {
         private readonly RudpTlsOptions _options;
@@ -132,8 +134,9 @@ internal static class RudpDtlsHandshake
     }
 
     /// <summary>
-    /// 클라이언트 인증 — 핀닝 콜백 → TargetHost(이름 일치 — 옵트인 필요 + 유효기간 강제) → 기본 거부(fail-closed).
-    /// OS 인증서 스토어 검증 계약이 없는 DTLS에서 무검증 수용은 중간자 공격을 연다.
+    /// Client authentication — pinning callback → TargetHost (name match — opt-in required +
+    /// validity enforced) → reject by default (fail-closed). DTLS has no OS certificate-store
+    /// validation contract, so accepting without validation opens the door to man-in-the-middle attacks.
     /// </summary>
     private sealed class RudpDtlsAuthentication : TlsAuthentication
     {
@@ -145,14 +148,14 @@ internal static class RudpDtlsHandshake
         }
 
         public TlsCredentials GetClientCredentials(BcCertificateRequest certificateRequest)
-            => null!; // 클라이언트 인증서 미지원(v1) — 서버 인증만 한다.
+            => null!; // client certificates unsupported (v1) — server authentication only
 
         public void NotifyServerCertificate(TlsServerCertificate serverCertificate)
         {
             Certificate certificate = serverCertificate.Certificate;
             if (certificate.IsEmpty)
             {
-                throw new TlsFatalAlert(AlertDescription.certificate_unknown, "서버가 인증서를 보내지 않았습니다.");
+                throw new TlsFatalAlert(AlertDescription.certificate_unknown, "The server did not send a certificate.");
             }
 
             byte[] der = certificate.GetCertificateAt(0).GetEncoded();
@@ -161,7 +164,7 @@ internal static class RudpDtlsHandshake
             {
                 if (!validate(der))
                 {
-                    throw new TlsFatalAlert(AlertDescription.certificate_unknown, "서버 인증서가 검증 콜백에서 거부됐습니다(핀닝 불일치 등).");
+                    throw new TlsFatalAlert(AlertDescription.certificate_unknown, "The server certificate was rejected by the validation callback (e.g. pinning mismatch).");
                 }
 
                 return;
@@ -169,14 +172,16 @@ internal static class RudpDtlsHandshake
 
             if (_options.TargetHost is { } targetHost)
             {
-                // 이름 일치는 신뢰 체인 없이 SAN/CN만 비교한다 — 같은 이름의 자체서명 인증서를 제시하는
-                // 중간자가 통과할 수 있어 2.7.0부터 기본 거부(fail-closed)다. 명시적 옵트인이 있어야 수용하며,
-                // 옵트인해도 유효기간 검사는 강제한다(Commercial-Risk-Scan R2 완화).
+                // Name match compares only SAN/CN, with no trust chain — a man-in-the-middle
+                // presenting a self-signed certificate with the same name could pass, so it is
+                // rejected by default (fail-closed) since 2.7.0. Accepted only with an explicit
+                // opt-in, and validity-period checks are enforced even then (Commercial-Risk-Scan
+                // R2 mitigation).
                 if (!_options.AllowNameOnlyCertificateMatch)
                 {
                     throw new TlsFatalAlert(
                         AlertDescription.certificate_unknown,
-                        "TargetHost 이름 일치 검증은 기본 거부됩니다 — RudpTlsOptions.AllowNameOnlyCertificateMatch=true로 명시적으로 동의하거나 RemoteCertificateValidation(핀닝)을 사용하십시오.");
+                        "TargetHost name-match validation is rejected by default — explicitly opt in with RudpTlsOptions.AllowNameOnlyCertificateMatch=true or use RemoteCertificateValidation (pinning).");
                 }
 
                 BcX509Certificate parsed = new Org.BouncyCastle.X509.X509CertificateParser().ReadCertificate(der);
@@ -185,12 +190,12 @@ internal static class RudpDtlsHandshake
                 {
                     throw new TlsFatalAlert(
                         AlertDescription.certificate_expired,
-                        $"서버 인증서가 유효기간({parsed.NotBefore:u} ~ {parsed.NotAfter:u}) 밖입니다.");
+                        $"The server certificate is outside its validity period ({parsed.NotBefore:u} ~ {parsed.NotAfter:u}).");
                 }
 
                 if (!MatchesHost(parsed, targetHost))
                 {
-                    throw new TlsFatalAlert(AlertDescription.bad_certificate, $"인증서 이름이 대상 호스트 '{targetHost}'와 일치하지 않습니다.");
+                    throw new TlsFatalAlert(AlertDescription.bad_certificate, $"The certificate name does not match the target host '{targetHost}'.");
                 }
 
                 return;
@@ -198,10 +203,10 @@ internal static class RudpDtlsHandshake
 
             throw new TlsFatalAlert(
                 AlertDescription.certificate_unknown,
-                "서버 인증서 검증 수단이 없습니다 — RudpTlsOptions.RemoteCertificateValidation(핀닝) 또는 TargetHost를 설정하십시오.");
+                "No server certificate validation is configured — set RudpTlsOptions.RemoteCertificateValidation (pinning) or TargetHost.");
         }
 
-        /// <summary>SAN dNSName(우선)과 CN으로 대상 호스트명 일치 검사 — 대소문자 무시. 파싱은 호출자가 이미 마쳤다.</summary>
+        /// <summary>Matches the target host name against SAN dNSName (preferred) and CN — case-insensitive. Parsing is already done by the caller.</summary>
         private static bool MatchesHost(BcX509Certificate certificate, string targetHost)
         {
             System.Collections.Generic.IList<System.Collections.Generic.IList<object>>? subjectAlternativeNames = certificate.GetSubjectAlternativeNames();

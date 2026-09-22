@@ -10,9 +10,11 @@ using TcpListener = Communication.Network.TCP.TcpListener;
 namespace Communication.Tests;
 
 /// <summary>
-/// 연결 청urn(churn) 소크 회귀 — 지속 반복 접속·왕복·단절에서 리스너 슬롯이 매 라운드 0으로 회복되는지
-/// (누수 탐지기 = ActiveConnectionCount), 라운드 태그 메시지가 세션 간 섞이지 않는지(정합성) 검증한다.
-/// 단발 테스트가 놓치는 누적 경합(확률적 슬롯 누수 등)을 상한이 촘촘한 MaxConnections로 조기 노출시킨다.
+/// Connection-churn soak regression — verifies that listener slots recover to 0 every round
+/// across repeated connect/round-trip/disconnect cycles (leak detector =
+/// ActiveConnectionCount) and that per-round tag messages never mix across sessions
+/// (integrity). The tightly-capped MaxConnections exposes cumulative races early (e.g.
+/// probabilistic slot leaks) that one-shot tests miss.
 /// </summary>
 [Collection("network-loopback")]
 public class ChurnSoakTests
@@ -24,7 +26,7 @@ public class ChurnSoakTests
         {
             if (DateTime.UtcNow > deadline)
             {
-                throw new TimeoutException("조건이 시간 안에 만족되지 않았습니다.");
+                throw new TimeoutException("The condition was not satisfied in time.");
             }
 
             await Task.Delay(10);
@@ -36,7 +38,7 @@ public class ChurnSoakTests
         public TagEchoHandler(ISession session)
             : base(session)
         {
-            Register<string>(m => _ = Session.SendAsync(m)); // 에코 — 라운드 태그 보존
+            Register<string>(m => _ = Session.SendAsync(m)); // echo — preserves the round tag
         }
     }
 
@@ -74,13 +76,13 @@ public class ChurnSoakTests
         const int rounds = 60;
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Accepted += channel => _ = new TcpSession(channel, new StringConverter(), s => new TagEchoHandler(s));
-        listener.Start(new TcpTransportOptions { MaxConnections = 8 }); // 촘촘한 상한 — 누수 시 조기 실패
+        listener.Start(new TcpTransportOptions { MaxConnections = 8 }); // tight cap — fails early on a leak
         int port = ((IPEndPoint)listener.LocalEndpoint!).Port;
 
         for (int i = 0; i < rounds; i++)
         {
             var connector = new TcpConnector();
-            Assert.True(await connector.ConnectAsync("127.0.0.1", port), $"라운드 {i} 연결 실패");
+            Assert.True(await connector.ConnectAsync("127.0.0.1", port), $"Round {i} failed to connect");
             Collector? collector = null;
             using TcpSession session = new(connector.Channel!, new StringConverter(), s =>
             {
@@ -91,10 +93,10 @@ public class ChurnSoakTests
             string tag = $"r{i}";
             await session.SendAndFlushAsync(tag);
             await WaitUntilAsync(() => collector!.Messages.Count > 0);
-            Assert.Equal(new[] { tag }, collector!.Messages); // 태그 단독 — 혼입·중복 없음(이름이 주장하는 바, 강화)
+            Assert.Equal(new[] { tag }, collector!.Messages); // the tag alone — no mixing, no duplicates (what the name claims; strengthened)
 
-            session.Dispose(); // 로컬 단절 → 서버 채널 정리 → 슬롯 회수
-            await WaitUntilAsync(() => listener.ActiveConnectionCount == 0); // 매 라운드 누수 단언
+            session.Dispose(); // local disconnect → server channel disposed → slot reclaimed
+            await WaitUntilAsync(() => listener.ActiveConnectionCount == 0); // per-round leak assertion
         }
 
         Assert.Equal(0, listener.ActiveConnectionCount);
@@ -112,7 +114,7 @@ public class ChurnSoakTests
         for (int i = 0; i < rounds; i++)
         {
             var connector = new Communication.Network.RUDP.RudpConnector();
-            Assert.True(await connector.ConnectAsync("127.0.0.1", port), $"라운드 {i} 연결 실패");
+            Assert.True(await connector.ConnectAsync("127.0.0.1", port), $"Round {i} failed to connect");
             Collector? collector = null;
             using Communication.Network.RUDP.RudpSession session = new(
                 connector.Channel!, new StringConverter(), s =>
@@ -124,7 +126,7 @@ public class ChurnSoakTests
             string tag = $"r{i}";
             await session.SendAndFlushAsync(tag);
             await WaitUntilAsync(() => collector!.Messages.Count > 0);
-            Assert.Equal(new[] { tag }, collector!.Messages); // 태그 단독 — 혼입·중복 없음(이름이 주장하는 바, 강화)
+            Assert.Equal(new[] { tag }, collector!.Messages); // the tag alone — no mixing, no duplicates (what the name claims; strengthened)
 
             session.Dispose();
             await WaitUntilAsync(() => listener.ActiveConnectionCount == 0);
@@ -134,16 +136,19 @@ public class ChurnSoakTests
     }
 
     /// <summary>
-    /// 동시 접속 폭풍 회귀 — 한 wave에 16개 연결이 동시에 열리고 절반은 즉시 이탈(절반은 RST 강제),
-    /// 절반은 왕복 후 정상 정리된다. 매 wave 슬롯 0 회복 + 폭풍 뒤 서버 생존 + 리스너 정지 후
-    /// 같은 포트 재바인딩(서버 선행 종료 소켓이 TIME_WAIT에 남으면 OS가 일시 거부한다 — 15초 한도 내 재시기)을 검증한다.
-    /// 동시 RST 청urn은 수용 직후 끊긴 연결의 소켓 옵션 적용 경합(수용 루프 생존성)을 확률적으로 노출시킨다.
+    /// Concurrent connect-storm regression — one wave opens 16 connections simultaneously;
+    /// half drop immediately (half of those forced RST), half round-trip and clean up
+    /// normally. Verifies per-wave full slot recovery, server survival after the storm, and
+    /// rebinding the same port after the listener stops (if the server-first-closed socket
+    /// lingers in TIME_WAIT, the OS may briefly refuse the rebind — retried within 15s).
+    /// Concurrent RST churn probabilistically exposes the socket-option-apply race for
+    /// connections killed right after accept (accept-loop survivability).
     /// </summary>
     [Fact]
     public async Task Tcp_ConnectStorm_MixedDrops_ServerSurvives_SlotsRecover_PortRebinds()
     {
         const int waves = 3;
-        const int burst = 16; // 상한과 동일 — 거부 모호성 없이 전량 수용
+        const int burst = 16; // equal to the cap — everything accepted, no rejection ambiguity
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Accepted += channel => _ = new TcpSession(channel, new StringConverter(), s => new TagEchoHandler(s));
         listener.Start(new TcpTransportOptions { MaxConnections = burst });
@@ -153,15 +158,16 @@ public class ChurnSoakTests
         {
             Task[] tasks = Enumerable.Range(0, burst).Select(i => RoundAsync(wave, i)).ToArray();
             await Task.WhenAll(tasks);
-            await WaitUntilAsync(() => listener.ActiveConnectionCount == 0, 15000); // 매 wave 완전 회복
+            await WaitUntilAsync(() => listener.ActiveConnectionCount == 0, 15000); // full recovery every wave
         }
 
-        // 폭풍 뒤 생존 — 서버는 계속 수용·왕복해야 한다
+        // Survival after the storm — the server must keep accepting and round-tripping
         await EchoRoundAsync("127.0.0.1", port, "alive", 10000);
 
-        // 포트 재사용 — 리스너를 정지하고 방금 놓은 포트에 재바인딩 후 왕복한다. 서버가 먼저 닫은
-        // 소켓이 TIME_WAIT에 남으면 OS가 재바인딩을 일시 거부한다(SO_REUSEADDR 미설정) —
-        // 15초 한도 내 재시기로 회복을 기다리고, 못 얻으면 실패로 확정한다.
+        // Port reuse — stop the listener, rebind the same port, and round-trip. If the
+        // server-first-closed socket lingers in TIME_WAIT, the OS may briefly refuse the
+        // rebind (no SO_REUSEADDR) — retry within a 15s bound and fail definitively if it
+        // can't be obtained.
         listener.Dispose();
         TcpListener rebinder = StartOnPortWithRetry(IPAddress.Loopback, port, new TcpTransportOptions(), 15000);
         try
@@ -178,11 +184,11 @@ public class ChurnSoakTests
         async Task RoundAsync(int wave, int i)
         {
             var connector = new TcpConnector();
-            Assert.True(await connector.ConnectAsync("127.0.0.1", port), $"wave {wave} 클라 {i} 연결 실패");
+            Assert.True(await connector.ConnectAsync("127.0.0.1", port), $"wave {wave} client {i} failed to connect");
 
             if ((wave + i) % 2 == 0)
             {
-                // 즉시 이탈 — 짝수 인덱스 절반은 RST(abortive), 나머지 절반은 정상 FIN
+                // Immediate drop — even-indexed half RSTs (abortive), the other half a normal FIN
                 if ((wave + i) % 4 == 0)
                 {
                     ((StreamByteChannel)connector.Channel!).Socket.LingerState = new LingerOption(true, 0);
@@ -202,7 +208,7 @@ public class ChurnSoakTests
             string tag = $"w{wave}c{i}";
             await session.SendAndFlushAsync(tag);
             await WaitUntilAsync(() => collector!.Messages.Count > 0);
-            Assert.Equal(new[] { tag }, collector!.Messages); // 세션 간 혼입 없음
+            Assert.Equal(new[] { tag }, collector!.Messages); // no cross-session mixing
         }
 
         static async Task EchoRoundAsync(string host, int targetPort, string tag, int timeoutMs)
@@ -237,7 +243,7 @@ public class ChurnSoakTests
                     candidate.Dispose();
                     if (DateTime.UtcNow > deadline)
                     {
-                        throw new TimeoutException($"포트 {port} 재바인딩이 {timeoutMs}ms 안에 성공하지 못했다(TIME_WAIT 등 소켓 점유).");
+                        throw new TimeoutException($"Rebinding port {port} did not succeed within {timeoutMs}ms (socket still held, e.g. TIME_WAIT).");
                     }
 
                     Thread.Sleep(200);
@@ -247,16 +253,17 @@ public class ChurnSoakTests
     }
 
     /// <summary>
-    /// RUDP 동시 접속 폭풍 + 상한 거부 청urn — 상한(4)보다 많은 동시 요청(10)이 섞이면
-    /// 수용·거부·즉시 이탈·왕복이 뒤섞인다. 모든 결과가 명확히 확정되고(무응답 없음) 슬롯이 매 wave 0으로
-    /// 회복되며, 폭풍 뒤 서버 생존·포트 재바인딩이 되는지 검증한다.
+    /// RUDP concurrent connect storm + cap-rejection churn — concurrent requests (10) exceeding
+    /// the cap (4) mix accepts, rejections, immediate drops, and round-trips. Every outcome must
+    /// resolve clearly (no unanswered connects), slots must recover to 0 every wave, and the
+    /// server must survive the storm and rebind the port.
     /// </summary>
     [Fact]
     public async Task Rudp_ConnectStorm_RejectionsAndChurn_SlotsRecover_PortRebinds()
     {
         const int waves = 3;
         const int burst = 10;
-        const int cap = 4; // burst보다 작게 — 거부 경로 강제
+        const int cap = 4; // smaller than burst — forces the rejection path
         var listener = new Communication.Network.RUDP.RudpListener(IPAddress.Loopback, 0);
         listener.Accepted += channel => _ = new Communication.Network.RUDP.RudpSession(channel, new StringConverter(), s => new TagEchoHandler(s));
         listener.Start(new Communication.Network.RUDP.RudpTransportOptions { MaxConnections = cap });
@@ -270,13 +277,13 @@ public class ChurnSoakTests
             {
                 Task[] tasks = Enumerable.Range(0, burst).Select(i => RoundAsync(wave, i)).ToArray();
                 await Task.WhenAll(tasks);
-                await WaitUntilAsync(() => listener.ActiveConnectionCount == 0, 15000); // 거부·즉시 이탈 섞인 뒤 완전 회복
+                await WaitUntilAsync(() => listener.ActiveConnectionCount == 0, 15000); // full recovery after mixed rejections and immediate drops
             }
 
-            Assert.True(connected > 0, "폭풍 중 수용된 연결이 하나도 없음 — 폭풍 시나리오 오류");
-            Assert.True(rejected > 0, "거부된 연결이 하나도 없음 — 상한 강제가 안 걸림(버스트가 상한을 안 넘음)");
+            Assert.True(connected > 0, "No connection accepted during the storm — storm scenario broken");
+            Assert.True(rejected > 0, "No connection rejected — cap enforcement never engaged (burst didn't exceed the cap)");
 
-            // 폭풍 뒤 생존
+            // Survival after the storm
             await EchoRoundAsync(port, "alive", 15000);
         }
         finally
@@ -284,7 +291,7 @@ public class ChurnSoakTests
             listener.Stop();
         }
 
-        // 포트 재사용 — 방금 놓은 포트에 즉시 재바인딩 후 왕복
+        // Port reuse — rebind the just-released port immediately and round-trip
         var rebinder = new Communication.Network.RUDP.RudpListener(IPAddress.Loopback, port);
         rebinder.Accepted += channel => _ = new Communication.Network.RUDP.RudpSession(channel, new StringConverter(), s => new TagEchoHandler(s));
         rebinder.Start(new Communication.Network.RUDP.RudpTransportOptions());
@@ -305,14 +312,14 @@ public class ChurnSoakTests
             bool ok = await connector.ConnectAsync("127.0.0.1", port);
             if (!ok)
             {
-                Interlocked.Increment(ref rejected); // 상한 초과 거부 — 폭풍 중 정상 결과
+                Interlocked.Increment(ref rejected); // over-cap rejection — a normal outcome mid-storm
                 return;
             }
 
             Interlocked.Increment(ref connected);
             if ((wave + i) % 2 == 0)
             {
-                connector.Channel!.Dispose(); // 즉시 이탈 — 세션 없이 채널 폐기
+                connector.Channel!.Dispose(); // immediate drop — dispose the channel without a session
                 return;
             }
 

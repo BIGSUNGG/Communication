@@ -7,8 +7,9 @@ using Xunit;
 namespace Communication.Tests;
 
 /// <summary>
-/// 공개 옵션 표면의 검증 계약 — 잘못된 값은 설정 시점에 거부되어야 한다.
-/// (회귀 리팩터링이 검증을 조용히 완화하면 계약이 바뀌므로 핀으로 고정한다.)
+/// Validation contract of the public options surface — invalid values must be rejected at set
+/// time. (If a regression refactor quietly loosens validation, the contract changes — pinned
+/// here.)
 /// </summary>
 public class OptionsValidationTests
 {

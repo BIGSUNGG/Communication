@@ -14,7 +14,7 @@ using Xunit;
 
 namespace Communication.Tests;
 
-/// <summary>실 소켓·타이밍 마감을 쓰는 클래스들은 한 컬렉션으로 묶어 병렬 실행 간섭을 없한다(결정적 테스트).</summary>
+/// <summary>Classes using real sockets and timing deadlines run in one collection to avoid parallel-run interference (deterministic tests).</summary>
 [Collection("network-loopback")]
 public class RudpLoopbackTests
 {
@@ -25,7 +25,7 @@ public class RudpLoopbackTests
         {
             if (DateTime.UtcNow > deadline)
             {
-                throw new TimeoutException("조건이 시간 안에 만족되지 않았습니다.");
+                throw new TimeoutException("The condition was not satisfied in time.");
             }
 
             await Task.Delay(10);
@@ -73,7 +73,7 @@ public class RudpLoopbackTests
         }
     }
 
-    /// <summary>연결 → 양방향 송수신 → 끊김 원인(Local/Remote).</summary>
+    /// <summary>Connect → bidirectional send/receive → disconnect cause (Local/Remote).</summary>
     [Fact]
     public async Task Connect_SendBothDirections_Disconnect_RaisesReasons()
     {
@@ -89,7 +89,7 @@ public class RudpLoopbackTests
             });
         listener.Start();
         int port = listener.LocalPort;
-        Assert.True(port > 0, "포트 0 바인딩은 실제 포트를 노출해야 합니다.");
+        Assert.True(port > 0, "Port 0 binding must expose the actual port.");
 
         var connector = new RudpConnector();
         Assert.True(await connector.ConnectAsync("127.0.0.1", port));
@@ -120,10 +120,10 @@ public class RudpLoopbackTests
 
         await WaitUntilAsync(() => clientReason != null && serverReason != null);
         Assert.Equal(DisconnectReason.Local, clientReason);
-        Assert.Equal(DisconnectReason.Remote, serverReason); // 원격 끊김은 peer 끊김 통지가 세션으로 이어붙는다.
+        Assert.Equal(DisconnectReason.Remote, serverReason); // the peer-disconnect notification forwards the remote disconnect into the session
     }
 
-    /// <summary>리스너 1대에 동시 클라이언트 4개 — 전부 접속·왕복하고 접속 수가 정확히 관리된다.</summary>
+    /// <summary>Four concurrent clients on one listener — all connect, round-trip, and the connection count is tracked exactly.</summary>
     [Fact]
     public async Task FourConcurrentClients_OnSingleListener_AllRoundTrip()
     {
@@ -156,7 +156,7 @@ public class RudpLoopbackTests
             for (int i = 0; i < clientCount; i++)
             {
                 var connector = new RudpConnector();
-                Assert.True(await connector.ConnectAsync("127.0.0.1", port), $"클라이언트 {i} 접속 실패");
+                Assert.True(await connector.ConnectAsync("127.0.0.1", port), $"Client {i} failed to connect");
 
                 RudpSession session = new(connector.Channel!, new StringConverter(), s => new CollectHandler(s));
                 clientSessions.Add(session);
@@ -169,7 +169,7 @@ public class RudpLoopbackTests
             });
             Assert.Equal(clientCount, listener.ActiveConnectionCount);
 
-            // 각 클라이언트의 메시지가 서버 쪽 어느 세션에든 전부 도착해야 한다.
+            // Every client's message must arrive in full at whichever server session receives it.
             await WaitUntilAsync(() =>
             {
                 lock (serverHandlers) return serverHandlers.Sum(h => h.ReceivedCount) == clientCount;
@@ -187,7 +187,7 @@ public class RudpLoopbackTests
             received.Sort(StringComparer.Ordinal);
             Assert.Equal(Enumerable.Range(0, clientCount).Select(i => $"hello-{i}").ToArray(), received);
 
-            // 채널 회수 → 접속 수 감소.
+            // channel disposal → connection count drops
             clientSessions[0].Dispose();
             await WaitUntilAsync(() => listener.ActiveConnectionCount == clientCount - 1);
         }
@@ -208,7 +208,7 @@ public class RudpLoopbackTests
         }
     }
 
-    /// <summary>메시지별로 다른 전송 방식을 지정해 전부 왕복한다 — 5개 방식 각각 메시지 1개씩.</summary>
+    /// <summary>Sends with a different delivery method per message — all five methods round-trip one message each.</summary>
     [Fact]
     public async Task SendMessage_PerMessageDeliveryMethod_AllRoundTrip()
     {
@@ -239,7 +239,7 @@ public class RudpLoopbackTests
             RudpDeliveryMethod.Unreliable,
         };
 
-        // 한 번에 하나씩 보내고 도착을 확인한다 — Sequenced의 순서 유실 경쟁을 제거.
+        // Send one at a time and confirm arrival — removes Sequenced's ordering-loss race.
         for (int i = 0; i < methods.Length; i++)
         {
             await clientSession.SendAndFlushAsync($"msg-{methods[i]}", new RudpSendOptions(methods[i]));
@@ -251,14 +251,15 @@ public class RudpLoopbackTests
         Assert.True(clientSession.IsConnected());
         Assert.True(serverSession!.IsConnected());
 
-        // 공용 인스턴스도 같은 방식으로 동작한다(송신 경로 할당 0).
+        // The shared instances behave the same way (zero allocation on the send path).
         await clientSession.SendAndFlushAsync("via-static", RudpSendOptions.Unreliable);
         await WaitUntilAsync(() => serverHandler.ReceivedCount == methods.Length + 1);
     }
 
     /// <summary>
-    /// 분할 불가 방식(Sequenced·ReliableSequenced·Unreliable)으로 MTU 초과 payload를 보내면 ArgumentException,
-    /// 분할 가능 방식(ReliableOrdered)은 같은 크기가 실제로 도착한다.
+    /// Sending an over-MTU payload with a non-fragmentable method (Sequenced/ReliableSequenced/
+    /// Unreliable) throws ArgumentException; the same size actually arrives with the fragmentable
+    /// method (ReliableOrdered).
     /// </summary>
     [Fact]
     public async Task Send_OversizePayload_NonFragmentableMethod_ThrowsArgumentException()
@@ -280,7 +281,7 @@ public class RudpLoopbackTests
         IMessageChannel clientChannel = connector.Channel!;
         await WaitUntilAsync(() => serverChannel != null);
 
-        byte[] oversize = new byte[8192]; // loopback 초기 MTU(1024) 기준 단일 패킷 상한을 넉넉히 넘김.
+        byte[] oversize = new byte[8192]; // comfortably exceeds the single-packet cap at loopback's initial MTU (1024)
 
         RudpSendOptions[] nonFragmentable =
         {
@@ -293,23 +294,23 @@ public class RudpLoopbackTests
         {
             ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(
                 () => clientChannel.SendAsync(oversize, options).AsTask());
-            Assert.Contains("분할", error.Message); // LiteNetLib 내부 예외가 아니라 채널의 사전 검사여야 한다.
+            Assert.Contains("fragmentation", error.Message); // must be the channel's own pre-check, not a LiteNetLib internal exception.
         }
 
-        Assert.Empty(receivedLengths); // 거부된 payload는 와이어에 나가지 않는다.
+        Assert.Empty(receivedLengths); // rejected payloads never hit the wire
 
         await clientChannel.SendAsync(oversize, RudpSendOptions.ReliableOrdered);
         await WaitUntilAsync(() => !receivedLengths.IsEmpty);
         Assert.True(receivedLengths.TryDequeue(out int length));
-        Assert.Equal(oversize.Length, length); // 분할 → 재조립.
+        Assert.Equal(oversize.Length, length); // fragmentation → reassembly
 
-        Assert.True(clientChannel.IsConnected); // 채널 단위 검증 — 세션 끊김으로 격상되지 않는다.
+        Assert.True(clientChannel.IsConnected); // channel-level check — not escalated to a session disconnect
 
         clientChannel.Dispose();
         serverChannel!.Dispose();
     }
 
-    /// <summary>MaxConnections 상한 초과 접속 요청은 즉시 거부되고 Accepted로 통지되지 않으며, 슬롯은 회수된다.</summary>
+    /// <summary>Connection requests over the MaxConnections cap are rejected immediately, never delivered to Accepted, and the slot is reclaimed.</summary>
     [Fact]
     public async Task MaxConnections_OverLimitRequest_IsRejected()
     {
@@ -342,15 +343,16 @@ public class RudpLoopbackTests
             });
             Assert.Equal(2, listener.ActiveConnectionCount);
 
-            // 상한 초과 — 접속 요청은 거부되고 Accepted 통지도 없다.
-            // 거부는 재시도 소진을 기다리지 않고 클라이언트에 바로 전달돼 ConnectAsync가 false로 끝난다.
+            // Over the cap — the request is rejected and Accepted is not raised.
+            // The rejection reaches the client immediately, without waiting for retries to
+            // exhaust, so ConnectAsync ends false.
             var rejected = new RudpConnector();
             Assert.False(await rejected.ConnectAsync("127.0.0.1", port).WaitAsync(TimeSpan.FromSeconds(10)));
             Assert.Null(rejected.Channel);
             Assert.Equal(2, listener.ActiveConnectionCount);
             lock (accepted) Assert.Equal(2, accepted.Count);
 
-            // 슬롯 회수 후 재수락.
+            // after slot reclaim, a new accept succeeds
             lock (accepted) accepted[0].Dispose();
             await WaitUntilAsync(() => listener.ActiveConnectionCount == 1);
 
@@ -381,9 +383,9 @@ public class RudpLoopbackTests
     }
 
     /// <summary>
-    /// <c>InlineDispatch=true</c>를 요청해도 메시지 단위 채널(RUDP)은 큐 디스패치를 강제한다 —
-    /// 폴링 스레드는 세션 간 공유라 느린 핸들러 하나가 세션 A의 디스패치를 점유해도
-    /// 세션 B의 왕복이 막히면 안 된다.
+    /// Even when <c>InlineDispatch=true</c> is requested, the message channel (RUDP) forces
+    /// queued dispatch — the polling thread is shared across sessions, so session B's
+    /// round-trip must not stall because session A's dispatch is occupied by a slow handler.
     /// </summary>
     [Fact]
     public async Task InlineDispatchOnRUDP_ForcesQueuedDispatch_OtherSessionsUnstalled()
@@ -428,26 +430,28 @@ public class RudpLoopbackTests
         Assert.NotNull(stalling);
         Assert.NotNull(collecting);
 
-        // A 핸들러를 3초 점유시킨다.
+        // Occupy session A's handler for 3 seconds.
         await clientA.SendAndFlushAsync("block");
         await WaitUntilAsync(() => stalling!.Entered);
 
-        // B 왕복은 점유와 무관해야 한다(큐 강제).
+        // B's round-trip must be unaffected by the occupation (forced queueing).
         Stopwatch stopwatch = Stopwatch.StartNew();
         await clientB.SendAndFlushAsync("ping");
         await WaitUntilAsync(() => collecting!.ReceivedCount == 1);
         stopwatch.Stop();
         Assert.True(stopwatch.Elapsed < TimeSpan.FromMilliseconds(1500),
-            $"B 수신이 {stopwatch.Elapsed} 걸림 — 공유 폴링 스레드가 점유됨");
+            $"B's receive took {stopwatch.Elapsed} — the shared polling thread was occupied");
 
-        // A의 블로킹 메시지도 결국 처리된다.
+        // A's blocking message is eventually processed too.
         await WaitUntilAsync(() => stalling!.Completed == 1);
     }
 
     /// <summary>
-    /// 핸들러가 밀리면 메시지 단위 채널(RUDP)은 상대방을 늦출 수 없다 — `MaxPendingMessages`를
-    /// 슬롯 대기(메시지 보유)까지 포함해 강제하고, 초과 시 흐름 제어 단절(FlowControl)로 실패 폐쇄한다.
-    /// 바로 전의 InlineDispatch 강제(큐 디스패치)와 합쳐져 수신 메모리 누적이 상한 안에 묶인다.
+    /// When the handler falls behind, the message channel (RUDP) cannot slow the peer down —
+    /// <c>MaxPendingMessages</c> is enforced including messages held waiting for slots, and
+    /// exceeding it fails closed with a flow-control disconnect (FlowControl). Combined with
+    /// the preceding InlineDispatch forcing (queued dispatch), receive memory accumulation
+    /// stays bounded.
     /// </summary>
     [Fact]
     public async Task ReceiveOverflow_OnMessageChannel_DisconnectsFailClosed()
@@ -484,8 +488,9 @@ public class RudpLoopbackTests
             lock (serverSessions) return serverSessions.Count == 1;
         });
 
-        // 원시 채널로 폭주 — 클라이언트 파이프라인의 백프레셔를 우회해 서버 디스패치를 압도한다.
-        // 서버 핸들러는 메시지당 100ms 점유라 상한(8)을 훨씬 넘는 미처리가 쌓인다.
+        // Flood over the raw channel — bypass the client pipeline's backpressure and
+        // overwhelm server dispatch. The server handler holds 100ms per message, so
+        // unprocessed messages pile up far past the cap (8).
         try
         {
             for (int i = 0; i < 200; i++)
@@ -497,14 +502,15 @@ public class RudpLoopbackTests
         }
         catch
         {
-            // 단절 이후의 송신 실패는 검증 대상이 아니다.
+            // Send failures after the disconnect are not under test.
         }
 
-        // 흐름 제어 단절 — 무제한 누적 대신 선언된 상한 안에서 FlowControl로 끝나야 한다.
+        // Flow-control disconnect — must end with FlowControl within the declared bound, not
+        // unbounded accumulation.
         await WaitUntilAsync(() => serverReason != null, timeoutMs: 10000);
         Assert.Equal(DisconnectReason.FlowControl, serverReason);
         Assert.NotNull(serverError);
-        Assert.Contains("흐름 제어", serverError!.Message);
+        Assert.Contains("flow control", serverError!.Message);
 
         lock (serverSessions)
         {
@@ -513,9 +519,10 @@ public class RudpLoopbackTests
     }
 
     /// <summary>
-    /// 메시지 단위 채널(RUDP)도 `MaxFrameLength`가 적용된다 — LiteNetLib은 재조립에 자체 상한이
-    /// 없으므로(MaxFragmentsCount ≒ 90MB) 상한 초과 payload는 역직렬화 전에 거부하고
-    /// 세션을 Error로 단절한다(바이트 경로 프레이머와 동일한 계약, 실패 폐쇄).
+    /// <c>MaxFrameLength</c> applies to the message channel (RUDP) too — LiteNetLib has no
+    /// useful reassembly cap of its own (MaxFragmentsCount ≈ 90MB), so over-limit payloads are
+    /// rejected before deserialization and the session disconnects with Error (same contract
+    /// as the byte-path framer, fail-closed).
     /// </summary>
     [Fact]
     public async Task OversizeMessage_OnMessageChannel_DisconnectsFailClosed()
@@ -553,7 +560,7 @@ public class RudpLoopbackTests
             lock (serverSessions) return serverSessions.Count == 1;
         });
 
-        // 상한(256)을 넘는 payload — 분할(ReliableOrdered)로 전달돼도 도달 시점에 거부된다.
+        // Over-cap (256) payload — even delivered fragmented (ReliableOrdered), rejected on arrival.
         await channel.SendAsync(new byte[1024], default, CancellationToken.None)
             .AsTask()
             .WaitAsync(TimeSpan.FromSeconds(5));
@@ -561,8 +568,8 @@ public class RudpLoopbackTests
         await WaitUntilAsync(() => serverReason != null, timeoutMs: 10000);
         Assert.Equal(DisconnectReason.Error, serverReason);
         Assert.NotNull(serverError);
-        Assert.Contains("상한", serverError!.Message);
-        Assert.Equal(0, serverHandler?.ReceivedCount ?? 0); // 거부된 payload는 핸들러에 도달하지 않는다.
+        Assert.Contains("limit", serverError!.Message);
+        Assert.Equal(0, serverHandler?.ReceivedCount ?? 0); // rejected payloads never reach the handler
 
         lock (serverSessions)
         {
@@ -571,9 +578,10 @@ public class RudpLoopbackTests
     }
 
     /// <summary>
-    /// 메시지 채널(RUDP) 송신도 `MaxFrameLength`를 보내기 전에 검사해 항목만 격리한다 —
-    /// 초과 메시지를 보내면 수신 측(동일 상한)이 세션을 끊으므로, 와이어에 내보내기 전에
-    /// 로컬 실패(flush 예외)로 끝내고 세션은 유지한다(바이트 경로와 동일 계약).
+    /// Message-channel (RUDP) sends also check <c>MaxFrameLength</c> before sending and isolate
+    /// only the item — the receiver (same cap) would disconnect on an over-limit message, so
+    /// the send fails locally (flush exception) before hitting the wire and the session stays
+    /// connected (same contract as the byte path).
     /// </summary>
     [Fact]
     public async Task OversizeSend_OnMessageChannel_Isolated_SessionStaysConnected()
@@ -606,17 +614,18 @@ public class RudpLoopbackTests
             lock (serverSessions) return serverSessions.Count == 1;
         });
 
-        // 상한 초과 송신 — flush가 로컬에서 ArgumentException으로 끝나야 한다(통합 검증 문구 — 양측 경로 동일).
+        // Over-cap send — the flush must end locally with ArgumentException (integration-check
+        // phrase — identical on both paths).
         string oversize = new string('x', 1024);
         ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(
             () => clientSession.SendAndFlushAsync(oversize));
-        Assert.Contains("0보다 크고 256 이하여야 합니다", error.Message);
+        Assert.Contains("greater than 0 and at most 256", error.Message);
 
-        // 세션은 살아 있고, 거부된 메시지는 와이어에 나가지 않는다.
+        // The session stays alive, and the rejected message never hits the wire.
         Assert.True(clientSession.IsConnected());
         Assert.Equal(0, serverHandler?.ReceivedCount ?? 0);
 
-        // 이후 정상 송신은 왕복한다.
+        // A subsequent normal send round-trips.
         await clientSession.SendAndFlushAsync("ok");
         await WaitUntilAsync(() => serverHandler?.ReceivedCount == 1);
         Assert.Equal("ok", serverHandler!.Messages[0]);
@@ -629,15 +638,16 @@ public class RudpLoopbackTests
     }
 
     /// <summary>
-    /// `ConnectTimeout` 상한 — 응답 없는(블랙홀) 호스트에 대한 연결 실패를 설정 시간 이내로 확정한다.
-    /// LiteNetLib 기본은 재전송 소진까지 약 5초(500ms × 10회) 고정이므로, 로컬 드롭 소켓 대상
-    /// 연결이 상한(400ms) 이내에 false로 끝나는지 검증한다.
+    /// <c>ConnectTimeout</c> — makes the connect failure against an unresponsive (black-hole)
+    /// host definitive within the configured time. The LiteNetLib default is fixed at ~5s of
+    /// retransmission exhaustion (500ms × 10), so verify a connect to a local drop socket ends
+    /// false within the bound (400ms).
     /// </summary>
     [Fact]
     public async Task ConnectTimeout_SilentHost_FailsFastWithinBound()
     {
-        // 블랙홀 — 요청을 받아 조용히 버리는 로컬 UDP 소켓. 응답이 없으므로 연결 시도는
-        // 재전송 소진으로만 끝난다.
+        // Black hole — a local UDP socket that receives requests and silently discards them.
+        // With no response, the connect attempt can only end by retransmission exhaustion.
         using var blackhole = new UdpClient();
         blackhole.Client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
         int port = ((IPEndPoint)blackhole.Client.LocalEndPoint!).Port;
@@ -648,11 +658,11 @@ public class RudpLoopbackTests
             {
                 try
                 {
-                    await blackhole.ReceiveAsync(); // 수신 즉시 폐기 — 응답 없음 유지.
+                    await blackhole.ReceiveAsync(); // discard on receipt — keep giving no response
                 }
                 catch
                 {
-                    return; // 소켓 닫힘 — 테스트 종료.
+                    return; // socket closed — test ending
                 }
             }
         });
@@ -663,22 +673,23 @@ public class RudpLoopbackTests
             .WaitAsync(TimeSpan.FromSeconds(4));
         stopwatch.Stop();
 
-        Assert.False(ok); // 블랙홀에는 절대 연결되지 않는다.
+        Assert.False(ok); // never connects to a black hole
         Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(2.5),
-            $"연결 실패 확정이 {stopwatch.Elapsed} 걸림 — ConnectTimeout이 적용되지 않음(기본 ≈5초)");
+            $"Connect failure took {stopwatch.Elapsed} to become definitive — ConnectTimeout not applied (default ≈5s)");
     }
 
     /// <summary>
-    /// 재시도 후 <c>Channel</c>이 이전 연결의 채널로 남지 않는지·살아 있는 서버로의 재시도가 새 채널을
-    /// 돌려주는지 검증한다(TCP 쌍둥이와 동일 계약) — 재접속 루프에서 <c>Channel != null</c>을 근거로
-    /// 오래된 채널을 재사용하는 앱이 죽은 연결을 붙잡게 된다.
+    /// Verifies that after a failed retry, <c>Channel</c> is not left holding the previous
+    /// connection's channel, and a retry against a live server returns a fresh channel (same
+    /// contract as the TCP twin) — otherwise a reconnection loop keying off
+    /// <c>Channel != null</c> would reuse a stale channel and cling to a dead connection.
     /// </summary>
     [Fact]
     public async Task Connect_FailedRetry_ClearsStaleChannel()
     {
         var connector = new RudpConnector();
 
-        // 1) 성공 — 채널 확보 후 정리(재접속 루프의 일반적인 흐름).
+        // 1) Success — obtain a channel, then dispose it (the normal reconnection-loop flow).
         using (var listener = new RudpListener(IPAddress.Loopback, 0))
         {
             var serverSessions = new List<RudpSession>();
@@ -692,17 +703,19 @@ public class RudpLoopbackTests
             Assert.True(await connector.ConnectAsync("127.0.0.1", listener.LocalPort));
             Assert.NotNull(connector.Channel);
             IMessageChannel firstChannel = connector.Channel!;
-            firstChannel.Dispose(); // 클라이언트 채널은 내부 호스트까지 정리한다.
+            firstChannel.Dispose(); // the client channel tears down the internal host too
 
-            // 2) 같은 커넥터로 살아 있는 서버에 재시도 성공 — 시도 시작 시점 비움이 없으면 PeerAccepted의
-            // “Channel이 이미 있다” 가드가 오래된 채널을 보고 **새 채널을 폐기**해 재시도가 완료되지
-            // 않는다(실제 재접속 루프 결함). 계약대로면 새 연결의 새 채널을 얻는다.
+            // 2) Retry against the live server with the same connector — without clearing at
+            // attempt start, PeerAccepted's "channel already present" guard would see the stale
+            // channel and **discard the new channel**, so the retry never completes (a real
+            // reconnection-loop defect). Per the contract, we get the new connection's new channel.
             Assert.True(await connector.ConnectAsync("127.0.0.1", listener.LocalPort)
                 .WaitAsync(TimeSpan.FromSeconds(4)));
             Assert.NotNull(connector.Channel);
-            Assert.NotSame(firstChannel, connector.Channel); // 새 채널이어야 한다(오래된 채널 재사용 아님).
+            Assert.NotSame(firstChannel, connector.Channel); // must be a new channel (not the stale one reused)
 
-            // 3) 블랙홀(응답 없는 UDP 소켓) + ConnectTimeout — 재시도 소진(PeerFailed) 경로에서도 같은 계약.
+            // 3) Black hole (unresponsive UDP socket) + ConnectTimeout — same contract on the
+            // retry-exhaustion (PeerFailed) path.
             using var blackhole = new UdpClient();
             blackhole.Client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
             int blackholePort = ((IPEndPoint)blackhole.Client.LocalEndPoint!).Port;
@@ -710,7 +723,7 @@ public class RudpLoopbackTests
             Assert.False(await connector
                 .ConnectAsync("127.0.0.1", blackholePort, new RudpTransportOptions { ConnectTimeout = 400 })
                 .WaitAsync(TimeSpan.FromSeconds(4)));
-            Assert.Null(connector.Channel); // 이전 연결의 채널이 남아 있으면 안 된다.
+            Assert.Null(connector.Channel); // the previous connection's channel must not linger
 
             lock (serverSessions)
             {
@@ -725,16 +738,18 @@ public class RudpLoopbackTests
     [Fact]
     public async Task Connect_NullHost_ThrowsArgumentNullException()
     {
-        // 인자 검증은 조용한 false가 아니라 예외로 — TcpConnector와 동일 계약(2026-09-13 통일).
+        // Argument validation throws rather than returning a quiet false — same contract as
+        // TcpConnector (unified 2026-09-13).
         var connector = new RudpConnector();
         await Assert.ThrowsAsync<ArgumentNullException>(() => connector.ConnectAsync(null!, 9));
         Assert.Null(connector.Channel);
     }
 
     /// <summary>
-    /// peer id는 회수 후 재사용된다(LiteNetLib id 풀). 끊긴 세션의 **늦은** Dispose가
-    /// 같은 id를 물려받은 새 세션의 등록부 항목을 잘못 걷어내면 슬롯이 조기 반환돼
-    /// MaxConnections 상한 강제가 무너진다 — 소유자 확인 회수가 이를 막는지 검증한다.
+    /// Peer ids are reused after reclaim (LiteNetLib id pool). If the <b>late</b> Dispose of a
+    /// disconnected session wrongly removed the registry entry of a new session that inherited
+    /// the same id, the slot would be returned early and MaxConnections enforcement would
+    /// break — verifies the owner-checked reclaim prevents this.
     /// </summary>
     [Fact]
     public async Task LateDispose_AfterPeerIdReuse_DoesNotCorruptNewSession()
@@ -752,7 +767,7 @@ public class RudpLoopbackTests
         listener.Start(new RudpTransportOptions { MaxConnections = 1, DisconnectTimeout = 300 });
         int port = listener.LocalPort;
 
-        // 1) A 접속 — 채널 정리는 나중으로 미룬다(늦은 정리 시나리오).
+        // 1) A connects — defer its channel disposal (late-disposal scenario).
         var connectorA = new RudpConnector();
         Assert.True(await connectorA.ConnectAsync("127.0.0.1", port, new RudpTransportOptions { DisconnectTimeout = 300 }));
         IMessageChannel channelA = connectorA.Channel!;
@@ -761,24 +776,27 @@ public class RudpLoopbackTests
             lock (accepted) return accepted.Count == 1;
         });
 
-        // 2) A의 peer가 침묵으로 타임아웃 → 서버 회수, peer id가 풀로 반환된다.
+        // 2) A's peer times out silently → server reclaims; the peer id returns to the pool.
         await WaitUntilAsync(() => listener.ActiveConnectionCount == 0);
         lock (accepted) Assert.Single(accepted);
 
-        // 3) B 접속 — 동시 연결이 1개뿐이라 풀에서 A의 peer id를 그대로 물려받는다(결정적).
+        // 3) B connects — with only one concurrent connection, it inherits A's peer id from
+        // the pool (deterministic).
         var connectorB = new RudpConnector();
         Assert.True(await connectorB.ConnectAsync("127.0.0.1", port));
         IMessageChannel channelB = connectorB.Channel!;
-        // 슬롯 예약(OnConnectionRequest)과 Accepted 통지(OnPeerConnected)는 다른 폴링 순간이라
-        // 카운트만으로 기다리면 통지 도착 전에 검증이 달릴 수 있다 — 둘 다 기다린다.
+        // Slot reservation (OnConnectionRequest) and the Accepted notification (OnPeerConnected)
+        // happen at different polling moments; waiting on the count alone could run the
+        // assertion before the notification arrives — wait for both.
         await WaitUntilAsync(() =>
         {
             lock (accepted) return accepted.Count == 2;
         });
         Assert.Equal(1, listener.ActiveConnectionCount);
 
-        // B를 살려 둔다 — 리스너의 DisconnectTimeout(300ms)은 B에도 적용되므로, 침묵하면
-        // B도 타임아웃돼 시나리오가 성립하지 않는다(슬롯은 B가 점유한 채여야 한다).
+        // Keep B alive — the listener's DisconnectTimeout (300ms) applies to B as well; if B
+        // went silent it would time out too and the scenario wouldn't hold (the slot must
+        // remain held by B).
         using var keepaliveCts = new CancellationTokenSource();
         _ = Task.Run(async () =>
         {
@@ -792,22 +810,23 @@ public class RudpLoopbackTests
             }
             catch
             {
-                // 테스트 종료·단절 — 무시.
+                // test ending or disconnect — ignore
             }
         });
 
-        // 4) A의 늦은 Dispose — 서버 쪽 A 채널(accepted 목록의 첫 항목)이다. 같은 id를 물려받은
-        //    B의 등록부 항목을 건드리면 안 된다. (클라이언트 쪽 채널의 Dispose는 서버 등록부와 무관하다.)
+        // 4) A's late Dispose — this is the server-side A channel (first item in the accepted
+        //    list). It must not touch B's registry entry (B inherited the same id). (The
+        //    client-side channel's Dispose is unrelated to the server registry.)
         IMessageChannel serverChannelA;
         lock (accepted)
         {
             serverChannelA = accepted[0];
         }
         serverChannelA.Dispose();
-        await Task.Delay(300); // (버그로) 회수 경로가 동작했다면 반영될 시간.
+        await Task.Delay(300); // time for the (buggy) reclaim path to take effect, if it did
 
-        // 5) 결정적 판별: 상한(1)은 B가 계속 점유하므로 C는 거부되어야 한다.
-        //    (버그 상태에서는 A의 Dispose가 B의 슬롯까지 반환해 C가 수락된다.)
+        // 5) Deterministic verdict: the cap (1) stays held by B, so C must be rejected.
+        //    (In the buggy state, A's Dispose would return B's slot too and C would be accepted.)
         var connectorC = new RudpConnector();
         Assert.False(await connectorC.ConnectAsync("127.0.0.1", port).WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal(1, listener.ActiveConnectionCount);
@@ -821,7 +840,7 @@ public class RudpLoopbackTests
         }
     }
 
-    /// <summary>Stop 후 재시작하면 새 바인딩으로 수락을 재개한다(리스너 재구성 생명주기).</summary>
+    /// <summary>Stop then start resumes accepting on a fresh binding (listener reconfiguration lifecycle).</summary>
     [Fact]
     public async Task Restart_AfterStop_AcceptsOnNewPort()
     {
@@ -852,7 +871,7 @@ public class RudpLoopbackTests
             connector1.Channel!.Dispose();
 
             listener.Stop();
-            listener.Start(); // 재시작 — 새 호스트·바인딩.
+            listener.Start(); // restart — new host and binding
 
             int secondPort = listener.LocalPort;
             Assert.True(secondPort > 0);
@@ -879,7 +898,7 @@ public class RudpLoopbackTests
         }
     }
 
-    /// <summary>느린 핸들러 — 메시지마다 100ms 점유로 수신 디스패치를 압도한다.</summary>
+    /// <summary>Slow handler — holds 100ms per message to overwhelm receive dispatch.</summary>
     private sealed class SlowHandler : MessageHandler
     {
         public SlowHandler(ISession session)
@@ -912,15 +931,17 @@ public class RudpLoopbackTests
             }
 
             Volatile.Write(ref _entered, 1);
-            Thread.Sleep(3000); // 디스패치 점유 — 공유 폴링 스레드였다면 다른 세션이 막힌다.
+            Thread.Sleep(3000); // occupies dispatch — on a shared polling thread this would block other sessions
             Volatile.Write(ref _completed, 1);
         }
     }
 
     /// <summary>
-    /// 검증 키로 접속 요청만 보내고 침묵하는 공격자(핸드셰이크 미완성)도 슬롯을 영구 점유하지 않는다 —
-    /// DisconnectTimeout 후 슬롯이 회수되고 정상 클라이언트는 계속 수락된다.
-    /// 접속 요청 패킷은 LiteNetLib 2.1.4 와이어 형식을 직접 구성한다(프로토콜 ID 13, ConnectRequest=6).
+    /// An attacker that sends only a keyed connection request and then stays silent
+    /// (incomplete handshake) must not hold a slot forever — the slot is reclaimed after
+    /// DisconnectTimeout and normal clients keep being accepted.
+    /// The connection-request packet is built directly in LiteNetLib 2.1.4 wire format
+    /// (protocol id 13, ConnectRequest=6).
     /// </summary>
     [Fact]
     public async Task HostileStalledHandshake_ReturnsSlotAfterTimeout()
@@ -938,32 +959,36 @@ public class RudpLoopbackTests
         listener.Start(new RudpTransportOptions { MaxConnections = 1, DisconnectTimeout = 1000 });
         int port = listener.LocalPort;
 
-        // 검증 키로 접속 요청만 보내고 응답하지 않는다 — 핸드셰이크를 완성하지 않는 고갈 공격 시나리오.
+        // Send only a keyed connection request, then never respond — an exhaustion attack that
+        // never completes the handshake.
         using var attacker = new UdpClient();
-        attacker.Connect(IPAddress.Loopback, port); // 기본 원격 지정 — 바인드·SendAsync가 여기서 결정된다.
+        attacker.Connect(IPAddress.Loopback, port); // sets the default remote — bind and SendAsync are decided here
         IPEndPoint attackerEndpoint = (IPEndPoint)attacker.Client.LocalEndPoint!;
 
         byte[] request = BuildConnectRequest(RudpTransportOptions.DefaultConnectionKey, attackerEndpoint);
         await attacker.SendAsync(request, request.Length);
 
-        // 1단계: 공격자의 수락 예약이 슬롯을 잡는다.
+        // Step 1: the attacker's accept reservation takes the slot.
         await WaitUntilAsync(() => listener.ActiveConnectionCount == 1);
 
-        // 2단계: 슬롯이 잡힌 동안 정상 클라이언트는 상한 초과로 거부된다(고갈 방어가 살아 있다).
+        // Step 2: while the slot is held, a normal client is rejected as over-cap (the
+        // exhaustion defense is alive).
         var blocked = new RudpConnector();
         Assert.False(await blocked.ConnectAsync("127.0.0.1", port).WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal(1, listener.ActiveConnectionCount);
 
-        // 3단계: 공격자가 침묵하면 DisconnectTimeout 후 슬롯이 돌아온다.
+        // Step 3: with the attacker silent, the slot returns after DisconnectTimeout.
         await WaitUntilAsync(() => listener.ActiveConnectionCount == 0, timeoutMs: 10000);
 
-        // 4단계: 슬롯이 진짜로 비었는지 — 정상 클라이언트가 접속하고 왕복할 수 있어야 한다.
+        // Step 4: prove the slot is truly free — a normal client must be able to connect and
+        // round-trip.
         var connector = new RudpConnector();
         Assert.True(await connector.ConnectAsync("127.0.0.1", port));
         using var session = new RudpSession(connector.Channel!, new StringConverter(), s => new CollectHandler(s));
         Assert.True(session.IsConnected());
 
-        // 공격자 연결이 Accepted로 전달됐다면 세션 미생성 상태로 남는다 — 정리하고 수락 경로에 남기지 않는다.
+        // If the attacker's connection was delivered to Accepted, it lingers without a session —
+        // dispose it so it doesn't stay on the accept path.
         lock (accepted)
         {
             foreach (IMessageChannel channel in accepted)
@@ -976,8 +1001,9 @@ public class RudpLoopbackTests
     }
 
     /// <summary>
-    /// 잘못된 키 접속 폭주(거절 재시도 포함)도 슬롯 파편을 남기지 않는다 —
-    /// ActiveConnectionCount는 항상 0으로 복귀하고, 이후 정상 수락이 가능해야 한다.
+    /// Flooding connections with wrong keys (including rejected retries) leaves no slot
+    /// residue — ActiveConnectionCount must always return to 0 and normal accepts must still
+    /// work afterwards.
     /// </summary>
     [Fact]
     public async Task WrongKeyFlood_LeavesNoSlotResidue()
@@ -995,7 +1021,8 @@ public class RudpLoopbackTests
         listener.Start(new RudpTransportOptions { MaxConnections = 1, ConnectionKey = "secret" });
         int port = listener.LocalPort;
 
-        // 틀린 키로 여러 번 접속 시도 — 전부 거절되어야 하고 슬롯에 파편을 남기지 않아야 한다.
+        // Try connecting several times with wrong keys — all must be rejected and leave no
+        // slot residue.
         for (int i = 0; i < 4; i++)
         {
             var bad = new RudpConnector();
@@ -1005,10 +1032,10 @@ public class RudpLoopbackTests
             }).WaitAsync(TimeSpan.FromSeconds(10)));
         }
 
-        // 거절된 시도가 슬롯에 흔적을 남겼다면 여기서 걸린다.
+        // If rejected attempts left residue on the slots, this fails here.
         await WaitUntilAsync(() => listener.ActiveConnectionCount == 0);
 
-        // 올바른 키로는 여전히 접속된다.
+        // With the correct key, connecting still works.
         var good = new RudpConnector();
         Assert.True(await good.ConnectAsync("127.0.0.1", port, new RudpTransportOptions { ConnectionKey = "secret" }));
         using var session = new RudpSession(good.Channel!, new StringConverter(), s => new CollectHandler(s));
@@ -1022,7 +1049,7 @@ public class RudpLoopbackTests
         lock (accepted) Assert.Single(accepted);
     }
 
-    /// <summary>CRC32c 레이어를 켠 양단은 정상적으로 연결·양방향 왕복한다(와이어 +4바이트 경로).</summary>
+    /// <summary>Both ends with the CRC32c layer enabled connect and round-trip both ways normally (the +4-byte wire path).</summary>
     [Fact]
     public async Task Crc32c_Enabled_RoundTrip()
     {
@@ -1062,8 +1089,9 @@ public class RudpLoopbackTests
     }
 
     /// <summary>
-    /// CRC32c를 켠 서버는 체크섬 없는(위반) 접속 요청 패킷을 **프로토콜 처리 전에** 폐기한다 —
-    /// 슬롯 예약이 일어나지 않으므로 고갈 없이 즉시 정상 접속이 가능하다.
+    /// A CRC32c-enabled server discards checksum-violating connection-request packets **before
+    /// protocol processing** — no slot is reserved, so a normal client can connect immediately
+    /// with no exhaustion.
     /// </summary>
     [Fact]
     public async Task Crc32c_PacketWithoutChecksum_DroppedBeforeSlotReservation()
@@ -1076,18 +1104,18 @@ public class RudpLoopbackTests
         listener.Start(new RudpTransportOptions { MaxConnections = 1, Crc32cEnabled = true });
         int port = listener.LocalPort;
 
-        // 수동 구성 패킷(체크섬 없음) — 손상·위조 패킷과 같은 위치에 놓인다.
+        // Hand-built packet (no checksum) — sits in the same position as a corrupted/tampered packet.
         using var attacker = new UdpClient();
         attacker.Connect(IPAddress.Loopback, port);
         IPEndPoint attackerEndpoint = (IPEndPoint)attacker.Client.LocalEndPoint!;
         byte[] request = BuildConnectRequest(RudpTransportOptions.DefaultConnectionKey, attackerEndpoint);
         await attacker.SendAsync(request, request.Length);
 
-        // 폴링 주기(1ms)보다 넉넉히 — 슬롯 예약이 일어났다면 CRC가 무시된 것이다.
+        // Generously beyond the polling period (1ms) — if a slot had been reserved, CRC was ignored.
         await Task.Delay(400);
         Assert.Equal(0, listener.ActiveConnectionCount);
 
-        // 정상(CRC 켠) 클라이언트는 즉시 접속 가능 — 고갈이 없다.
+        // A normal (CRC-enabled) client can connect immediately — no exhaustion.
         var connector = new RudpConnector();
         Assert.True(await connector.ConnectAsync("127.0.0.1", port, new RudpTransportOptions { Crc32cEnabled = true }));
         await WaitUntilAsync(() => serverSession != null);
@@ -1097,8 +1125,9 @@ public class RudpLoopbackTests
     }
 
     /// <summary>
-    /// 기본 연결 키로 서버를 시작하면 시작 경고가 Trace에 남는다(공개 상수 — 교체 유도).
-    /// 커스텀 키로는 경고가 없고, 경로 어디에도 키 값 자체는 노출되지 않는다(시크릿 처리).
+    /// Starting a server with the default connection key leaves a startup warning in Trace
+    /// (public constant — nudges replacement). A custom key produces no warning, and the key
+    /// value itself never appears anywhere on the path (secret handling).
     /// </summary>
     [Fact]
     public void DefaultConnectionKey_WarnsAtListenerStart_WithoutLeakingKey()
@@ -1109,7 +1138,7 @@ public class RudpLoopbackTests
         {
             using (var defaultListener = new RudpListener(IPAddress.Loopback, 0))
             {
-                defaultListener.Start(); // 기본 키
+                defaultListener.Start(); // default key
             }
 
             using (var customListener = new RudpListener(IPAddress.Loopback, 0))
@@ -1117,18 +1146,19 @@ public class RudpLoopbackTests
                 customListener.Start(new RudpTransportOptions { ConnectionKey = "app-secret-1" });
             }
 
-            Assert.Contains(capture.Messages, m => m.Contains("공개 기본값"));
-            Assert.DoesNotContain(capture.Messages, m => m.Contains("app-secret-1")); // 키 값 노출 금지
+            Assert.Contains(capture.Messages, m => m.Contains("public default"));
+            Assert.DoesNotContain(capture.Messages, m => m.Contains("app-secret-1")); // the key value must never be exposed
         }
         finally
         {
-            Trace.Listeners.Remove(capture); // 전역 리스너 — 반드시 회수
+            Trace.Listeners.Remove(capture); // global listener — must be removed
         }
     }
 
     /// <summary>
-    /// 수용(Accepted)→세션 생성 창구에 단절이 끼어들면 이벤트로는 오지 않는다 — 채널 래치가 회수하고
-    /// Session 재생 보장으로 늦은 앱 구독자에게 정확히 1회 전달된다(리뷰 P3 ① 폐쇄 검증).
+    /// A disconnect landing in the accept(Accepted)→session-creation window never arrives as an
+    /// event — the channel latch consumes it and the Session replay guarantee delivers it
+    /// exactly once to late app subscribers (review P3 ① closure check).
     /// </summary>
     [Fact]
     public async Task TransportDisconnectBeforeSessionCreation_LatchedAndReplayed()
@@ -1136,7 +1166,7 @@ public class RudpLoopbackTests
         using var listener = new RudpListener(IPAddress.Loopback, 0);
 
         RudpMessageChannel? captured = null;
-        listener.Accepted += channel => captured = channel as RudpMessageChannel; // 세션 미생성 — 창구 재현
+        listener.Accepted += channel => captured = channel as RudpMessageChannel; // no session created — reproduces the window
         listener.Start();
         int port = listener.LocalPort;
 
@@ -1144,11 +1174,12 @@ public class RudpLoopbackTests
         Assert.True(await connector.ConnectAsync("127.0.0.1", port));
         await WaitUntilAsync(() => captured is not null);
 
-        // 구독자 없는 채널에 단절 발생 — 세션 생성 전 경쟁 창구 시뮬레이션(내부 통지 경로).
+        // Disconnect on a channel with no subscriber — simulates the pre-session-creation race
+        // window (internal notification path).
         captured!.NotifyTransportDisconnected(DisconnectReason.Remote);
 
         RudpSession session = new(captured, new StringConverter(), s => new CollectHandler(s));
-        Assert.False(session.IsConnected()); // 래치 회수로 즉시 끊김 상태
+        Assert.False(session.IsConnected()); // latched disconnect consumed — immediately disconnected
 
         int fired = 0;
         DisconnectReason? observed = null;
@@ -1158,14 +1189,15 @@ public class RudpLoopbackTests
             observed = e.Reason;
         };
 
-        Assert.Equal(1, fired); // 늦은 구독 재생 — 원인 보존
+        Assert.Equal(1, fired); // late-subscriber replay — cause preserved
         Assert.Equal(DisconnectReason.Remote, observed);
     }
 
     /// <summary>
-    /// LiteNetLib 2.1.4 접속 요청 패킷 구성: [0]=ConnectRequest(6)·connectNum 0,
-    /// [1..4]=프로토콜 ID 13, [5..12]=connectTime, [13..16]=peerId,
-    /// [17]=주소 크기, [18..]=IPv4 SocketAddress, 뒤에 키 문자열(ushort 길이+1, UTF-8).
+    /// LiteNetLib 2.1.4 connection-request packet layout: [0]=ConnectRequest(6) with connectNum 0,
+    /// [1..4]=protocol id 13, [5..12]=connectTime, [13..16]=peerId,
+    /// [17]=address size, [18..]=IPv4 SocketAddress, followed by the key string
+    /// (ushort length+1, UTF-8).
     /// </summary>
     private static byte[] BuildConnectRequest(string key, IPEndPoint attackerEndpoint)
     {
@@ -1174,10 +1206,10 @@ public class RudpLoopbackTests
 
         int dataOffset = 18 + address.Size;
         byte[] packet = new byte[dataOffset + 2 + keyBytes.Length];
-        packet[0] = 0x06; // PacketProperty.ConnectRequest, 연결 번호 0
+        packet[0] = 0x06; // PacketProperty.ConnectRequest, connection number 0
         BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(1, 4), 13); // NetConstants.ProtocolId
         BinaryPrimitives.WriteInt64LittleEndian(packet.AsSpan(5, 8), DateTime.UtcNow.Ticks);
-        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(13, 4), 0x12345678); // 자기 peer id
+        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(13, 4), 0x12345678); // own peer id
         packet[17] = (byte)address.Size;
         for (int i = 0; i < address.Size; i++)
         {

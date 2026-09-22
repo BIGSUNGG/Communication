@@ -5,9 +5,10 @@ using Xunit;
 namespace Communication.Tests;
 
 /// <summary>
-/// `KeepAliveApplicator` — 소스에서 유일하게 직접 커버리지가 없던 단위.
-/// 플랫폼별 세부 값(IOCTL·raw option)은 검증하지 않고, 계약만 고정한다:
-/// 끄기(null·Enabled=false)는 손대지 않고, 켜기는 소켓 keep-alive 플래그를 세우며 예외를 던지지 않는다.
+/// <c>KeepAliveApplicator</c> — the only unit in the source with no direct coverage before.
+/// Does not verify platform-specific detailed values (IOCTL/raw options); pins the contract
+/// only: disabling (null or Enabled=false) touches nothing, enabling sets the socket keep-alive
+/// flag and never throws.
 /// </summary>
 public class KeepAliveApplicatorTests
 {
@@ -47,7 +48,8 @@ public class KeepAliveApplicatorTests
     {
         using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
 
-        // IdleTime·Interval 기본 0 — '켜기만' 요청은 플래그만 세우고 세부 값은 건드리지 않는다.
+        // IdleTime/Interval default to 0 — an "enable only" request sets just the flag,
+        // leaving the detailed values untouched.
         KeepAliveApplicator.Apply(socket, new SocketKeepAliveOptions { Enabled = true });
 
         Assert.Equal(1, (int)(socket.GetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive) ?? 0));

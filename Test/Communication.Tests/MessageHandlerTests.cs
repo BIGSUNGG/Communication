@@ -12,7 +12,7 @@ public class MessageHandlerTests
         using var session = new UnattachedTestSession(new FakeByteChannel());
         var handler = new TestableMessageHandler(session);
 
-        handler.HandleMessage("unregistered"); // 미등록 — Trace 후 skip, 예외 없음
+        handler.HandleMessage("unregistered"); // unregistered — traced and skipped, no exception
 
         Assert.Empty(handler.Handled);
     }
@@ -25,8 +25,8 @@ public class MessageHandlerTests
         handler.RegisterRecorded<string>();
 
         handler.HandleMessage("one");
-        handler.HandleMessage(42); // int 미등록 상태 — skip
-        handler.RegisterRecorded<int>(); // 지연 등록
+        handler.HandleMessage(42); // int not yet registered — skipped
+        handler.RegisterRecorded<int>(); // late registration
         handler.HandleMessage(7);
 
         Assert.Equal(new object[] { "one", 7 }, handler.Handled);
@@ -45,7 +45,8 @@ public class MessageHandlerTests
             typeof(double), typeof(decimal), typeof(char), typeof(string), typeof(object), typeof(Guid),
         };
 
-        // 지연 등록과 디스패치가 동시 진행 — 예외 없어야 하고 등록이 유실되면 안 된다.
+        // Late registration and dispatch run concurrently — must not throw, and no
+        // registration may be lost.
         Parallel.For(0, carriers.Length, i =>
         {
             Type type = typeof(Envelope<>).MakeGenericType(carriers[i]);
@@ -53,7 +54,8 @@ public class MessageHandlerTests
             handler.HandleMessage(CreateEnvelope(type));
         });
 
-        // 합류 후 전 타입 재디스패치 — 경쟁으로 등록이 사라졌다면 카운트가 부족하다.
+        // After joining, re-dispatch all types — if a registration was lost to the race, the
+        // count falls short.
         foreach (Type carrier in carriers)
         {
             handler.HandleMessage(CreateEnvelope(typeof(Envelope<>).MakeGenericType(carrier)));
@@ -64,12 +66,12 @@ public class MessageHandlerTests
 
     private static object CreateEnvelope(Type constructedType) => Activator.CreateInstance(constructedType)!;
 
-    /// <summary>타입별 디스패치 검증용 캐리어.</summary>
+    /// <summary>Carrier for verifying per-type dispatch.</summary>
     private sealed class Envelope<T>
     {
     }
 
-    // ---- 상속 기반 폴백 검증용 타입 계층 ----
+    // ---- Type hierarchy for validating inheritance-based fallback ----
 
     private abstract class AnimalBase
     {
@@ -83,7 +85,7 @@ public class MessageHandlerTests
     {
     }
 
-    /// <summary>등록한 핸들러에 이름표를 달아 어느 핸들러가 돌았는지 관찰한다.</summary>
+    /// <summary>Tags registered handlers with names to observe which one ran.</summary>
     private sealed class MarkingHandler : MessageHandler
     {
         private readonly List<string> _marks = new();
@@ -120,7 +122,7 @@ public class MessageHandlerTests
         var handler = new MarkingHandler(session);
         handler.RegisterMarked<AnimalBase>("animal");
 
-        handler.HandleMessage(new Cat()); // 정확 타입 미등록 — 등록된 베이스로 분배.
+        handler.HandleMessage(new Cat()); // exact type unregistered — routed to the registered base.
 
         Assert.Equal(new[] { "animal" }, handler.Marks);
     }
@@ -133,7 +135,7 @@ public class MessageHandlerTests
         handler.RegisterMarked<AnimalBase>("animal");
         handler.RegisterMarked<Mammal>("mammal");
 
-        handler.HandleMessage(new Cat()); // 둘 다 대입 가능 — 더 구체적인 Mammal이 분배되어야 한다.
+        handler.HandleMessage(new Cat()); // both match — the more specific Mammal must receive it.
 
         Assert.Equal(new[] { "mammal" }, handler.Marks);
     }
@@ -146,7 +148,7 @@ public class MessageHandlerTests
         handler.RegisterMarked<Cat>("cat");
         handler.RegisterMarked<AnimalBase>("animal");
 
-        handler.HandleMessage(new Cat()); // 정확 타입 등록이 폴백보다 우선.
+        handler.HandleMessage(new Cat()); // exact-type registration beats the fallback.
 
         Assert.Equal(new[] { "cat" }, handler.Marks);
     }
@@ -158,12 +160,12 @@ public class MessageHandlerTests
         var handler = new MarkingHandler(session);
         handler.RegisterMarked<AnimalBase>("animal");
 
-        handler.HandleMessage(42); // 상속 관계 없음 — 폴백 없이 skip, 예외 없음.
+        handler.HandleMessage(42); // no inheritance relation — skipped without fallback, no exception.
 
         Assert.Empty(handler.Marks);
     }
 
-    /// <summary>등록을 공개하는 테스트용 핸들러.</summary>
+    /// <summary>Test handler exposing registrations.</summary>
     private sealed class TestableMessageHandler : MessageHandler
     {
         private readonly object _lock = new();

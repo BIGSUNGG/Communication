@@ -5,19 +5,20 @@ using System.Threading.Tasks;
 namespace Communication.Shared.Channels;
 
 /// <summary>
-/// 메시지 단위 채널. 전송 계층이 메시지 경계를 제공하므로 프레이머가 필요 없다. (예: RUDP)
+/// A message-oriented channel. The transport preserves message boundaries, so no framer is
+/// needed (e.g. RUDP).
 /// </summary>
 public interface IMessageChannel : IDisposable
 {
-    /// <summary>전송 계층 관점의 연결 상태.</summary>
+    /// <summary>Connection state as observed by the transport layer.</summary>
     bool IsConnected { get; }
 
-    /// <summary>payload 하나를 보낸다. <paramref name="options"/>는 구현이 해석한다(예: 신뢰성).</summary>
+    /// <summary>Sends a single payload. <paramref name="options"/> are interpreted by the implementation (e.g. reliability).</summary>
     ValueTask SendAsync(ReadOnlyMemory<byte> payload, SendOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// 수신 메시지 알림. 호출 스레드(콜백/펌프)는 구현이 결정한다.
-    /// 전달되는 payload는 콜백 안에서만 유효하다.
+    /// Received-message notification. The implementation decides the calling thread (callback/pump).
+    /// The delivered payload is valid only inside the callback.
     /// </summary>
     event Action<ReadOnlyMemory<byte>>? MessageReceived;
 }

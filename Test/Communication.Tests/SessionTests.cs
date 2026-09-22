@@ -13,7 +13,7 @@ public class SessionTests
         {
             if (DateTime.UtcNow > deadline)
             {
-                throw new TimeoutException("조건이 시간 안에 만족되지 않았습니다.");
+                throw new TimeoutException("The condition was not satisfied in time.");
             }
 
             await Task.Delay(10);
@@ -29,13 +29,13 @@ public class SessionTests
         Assert.True(session.IsConnected());
     }
 
-    /// <summary>늦은 구독자(이미 끊긴 뒤 구독)에게도 구독 즉시 정확히 1회 재생된다 — 구독 타이밍으로 끊김을 놓치는 부류 차단.</summary>
+    /// <summary>Replayed exactly once, immediately on subscription, even to late subscribers (subscribing after the disconnect) — blocks missing the disconnect due to subscription timing.</summary>
     [Fact]
     public void Disconnected_LateSubscriber_ReceivesOneTimeReplay()
     {
         var channel = new FakeByteChannel();
         var session = new TestSession(channel, new StringConverter(), new RecordingHandler());
-        session.Dispose(); // Local 단절 — 이 시점엔 구독자 없음
+        session.Dispose(); // Local disconnect — no subscriber at this point
 
         int fired = 0;
         DisconnectReason? observed = null;
@@ -45,11 +45,11 @@ public class SessionTests
             observed = e.Reason;
         };
 
-        Assert.Equal(1, fired); // 구독 즉시 재생
+        Assert.Equal(1, fired); // replayed immediately on subscription
         Assert.Equal(DisconnectReason.Local, observed);
     }
 
-    /// <summary>재생은 구독당 1회 — 표준 이벤트 의미론(재구독은 새 구독이라 1회 더 재생)을 그대로 따른다.</summary>
+    /// <summary>The replay happens once per subscription — follows standard event semantics exactly (resubscribing is a new subscription, so it replays once more).</summary>
     [Fact]
     public void Disconnected_ReplayIsOncePerSubscription()
     {
@@ -60,12 +60,12 @@ public class SessionTests
         int fired = 0;
         EventHandler<DisconnectedEventArgs> late = (_, _) => fired++;
         session.Disconnected += late;
-        Assert.Equal(1, fired); // 첫 구독 — 1회 재생
+        Assert.Equal(1, fired); // first subscription — one replay
 
         session.Disconnected -= late;
-        Assert.Equal(1, fired); // 해지는 이미 발생한 재생을 되돌리지 않는다
+        Assert.Equal(1, fired); // unsubscription does not undo an already-fired replay
 
-        session.Disconnected += late; // 재구독 — 새 구독으로 1회 재생
+        session.Disconnected += late; // resubscribe — replays once as a new subscription
         Assert.Equal(2, fired);
     }
 
@@ -83,8 +83,8 @@ public class SessionTests
             reason = e.Reason;
         };
 
+        session.Disconnect(); // duplicate ignored
         session.Disconnect();
-        session.Disconnect(); // 중복 무시
 
         Assert.Equal(1, events);
         Assert.Equal(DisconnectReason.Local, reason);
@@ -132,7 +132,7 @@ public class SessionTests
         var channel = new FakeByteChannel();
         using var session = new UnattachedTestSession(channel);
 
-        // 호출 자체는 던지지 않고, 예외로 완료된 Task를 돌려준다.
+        // The call itself does not throw; it returns a task completed with an exception.
         Task send = session.SendAsync("x");
         await Assert.ThrowsAsync<InvalidOperationException>(() => send);
 
@@ -154,6 +154,6 @@ public class SessionTests
 
         session.Disconnect();
 
-        Assert.True(secondCalled); // 던지는 구독자도 나머지를 건너뛰지 못한다
+        Assert.True(secondCalled); // a throwing subscriber must not skip the rest
     }
 }

@@ -39,14 +39,14 @@ public class FramingTests
         using var reader = new LengthPrefixFrameReader(channel);
         Assert.Equal("one"u8.ToArray(), (await reader.ReadFrameAsync()).ToArray());
         Assert.Equal("two"u8.ToArray(), (await reader.ReadFrameAsync()).ToArray());
-        Assert.True((await reader.ReadFrameAsync()).IsEmpty); // 프레임 경계 EOF
+        Assert.True((await reader.ReadFrameAsync()).IsEmpty); // EOF at a frame boundary
     }
 
     [Fact]
     public async Task FrameLargerThanBuffer_GrowsAndRoundTrips()
     {
         var channel = new FakeByteChannel();
-        byte[] payload = new byte[64 * 1024 + 100]; // 기본 버퍼(64KB) 초과 → 성장 경로
+        byte[] payload = new byte[64 * 1024 + 100]; // over the default buffer (64KB) → the growth path
         new Random(42).NextBytes(payload);
         FeedFrame(channel, payload);
 
@@ -69,7 +69,7 @@ public class FramingTests
     public async Task EofMidHeader_Throws()
     {
         var channel = new FakeByteChannel();
-        channel.Feed(new byte[] { 0x01, 0x00 }); // 헤더 도중 끊김
+        channel.Feed(new byte[] { 0x01, 0x00 }); // EOF mid-header
         channel.Complete();
 
         using var reader = new LengthPrefixFrameReader(channel);
@@ -83,7 +83,7 @@ public class FramingTests
         byte[] header = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(header, 10);
         channel.Feed(header);
-        channel.Feed(new byte[] { 0x01, 0x02 }); // 본문 도중 끊김
+        channel.Feed(new byte[] { 0x01, 0x02 }); // EOF mid-body
         channel.Complete();
 
         using var reader = new LengthPrefixFrameReader(channel);
@@ -127,25 +127,26 @@ public class FramingTests
     [Fact]
     public async Task LargeDeclaredFrame_PartialArrival_BufferStaysNearAccumulated()
     {
-        // 증폭 공격 시나리오: 선언 길이 64MB 헤더만 보내고 본문을 거의 흘려보내지 않는다.
-        // 버퍼는 선언 길이가 아니라 누적량 기준으로만 성장해야 한다.
+        // Amplification-attack scenario: send only a 64MB declared-length header and barely
+        // trickle the body. The buffer must grow based on accumulated data, never the declared
+        // length.
         var channel = new FakeByteChannel();
         byte[] header = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(header, LengthPrefixFramer.MaxFrameLength); // 64MB
         channel.Feed(header);
-        channel.Feed(new byte[] { 0x01, 0x02, 0x03, 0x04 }); // 본문 4바이트만 도착
+        channel.Feed(new byte[] { 0x01, 0x02, 0x03, 0x04 }); // only 4 bytes of the body arrive
 
         using var reader = new LengthPrefixFrameReader(channel);
         ValueTask<ReadOnlyMemory<byte>> pending = reader.ReadFrameAsync();
 
-        // 프레임 미완성 — 읽기는 아직 대기 중이어야 한다.
+        // Frame incomplete — the read should still be waiting.
         await Task.Delay(50);
         Assert.False(pending.IsCompleted);
         Assert.True(
             reader.BufferCapacity < 1024 * 1024,
-            $"버퍼 {reader.BufferCapacity}바이트 — 선언 길이 기준 사전 할당 의심");
+            $"Buffer is {reader.BufferCapacity} bytes — suspicious of declared-length pre-allocation");
 
-        // 스트림 종료로 풀어준다 — 미완성 프레임이므로 EndOfStream.
+        // Release via stream end — an incomplete frame means EndOfStream.
         channel.Complete();
         await Assert.ThrowsAsync<EndOfStreamException>(() => pending.AsTask());
     }
@@ -153,8 +154,8 @@ public class FramingTests
     [Fact]
     public async Task LargeFrame_IncrementalGrowth_StillRoundTrips()
     {
-        // 누적량 기준 성장으로 바꾼 뒤에도 기본 버퍼(64KB)를 여러 배 넘는 프레임이
-        // 성장 경로를 타고 정상 재조립되어야 한다.
+        // Even after the switch to accumulated-size growth, a frame many times larger than
+        // the default buffer (64KB) must reassemble correctly through the growth path.
         var channel = new FakeByteChannel();
         byte[] payload = new byte[512 * 1024];
         new Random(7).NextBytes(payload);
@@ -163,13 +164,13 @@ public class FramingTests
         using var reader = new LengthPrefixFrameReader(channel);
         ReadOnlyMemory<byte> frame = await reader.ReadFrameAsync();
         Assert.Equal(payload, frame.ToArray());
-        Assert.True(reader.BufferCapacity <= 2 * (payload.Length + 4), "누적량 기준 성장 상한(2배) 초과");
+        Assert.True(reader.BufferCapacity <= 2 * (payload.Length + 4), "Exceeded the accumulated-size growth cap (2x)");
     }
 
     [Fact]
     public async Task PartialFrame_ExceedingFrameTimeout_ThrowsTimeout()
     {
-        // 슬로로리스 시나리오: 헤더 + 일부 본문만 보내고 멈춘다.
+        // Slowloris scenario: send the header plus a partial body, then stall.
         var channel = new FakeByteChannel();
         byte[] header = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(header, 100);
@@ -183,12 +184,13 @@ public class FramingTests
     [Fact]
     public async Task IdleConnection_IsNotSubjectToFrameTimeout()
     {
-        // 바이트가 전혀 없는 완전 유휴 연결은 마감 대상이 아니다 — 타임아웃보다 늦게 와도 프레임이 완성된다.
+        // A fully idle connection with no bytes at all is not subject to the deadline — a
+        // frame arriving later than the timeout still completes.
         var channel = new FakeByteChannel();
         using var reader = new LengthPrefixFrameReader(channel, frameTimeout: TimeSpan.FromMilliseconds(150));
 
         Task<ReadOnlyMemory<byte>> pending = reader.ReadFrameAsync().AsTask();
-        await Task.Delay(300); // 마감 시간을 넘긴 유휴 상태 — 아직 끊기지 않아야 한다.
+        await Task.Delay(300); // idle past the deadline — must not be dropped yet.
         Assert.False(pending.IsCompleted);
 
         FeedFrame(channel, "hi"u8.ToArray());
@@ -199,7 +201,7 @@ public class FramingTests
     [Fact]
     public async Task FrameTimeoutDisabled_PartialFrame_EndsOnlyOnStreamClose()
     {
-        // 비활성화(null)면 부분 프레임이 무기한 유지되고, 종료는 스트림 닫힘으로만 일어난다.
+        // Disabled (null) — a partial frame is held indefinitely; ending happens only via stream close.
         var channel = new FakeByteChannel();
         byte[] header = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(header, 10);
@@ -218,7 +220,7 @@ public class FramingTests
     [Fact]
     public async Task CustomMaxFrameLength_OverLimitFrame_IsRejected()
     {
-        // 커스텀 상한 초과 프레임은 즉시 거부된다.
+        // Frames over the custom cap are rejected immediately.
         var channel = new FakeByteChannel();
         byte[] header = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(header, 1025);
@@ -231,7 +233,7 @@ public class FramingTests
     [Fact]
     public async Task CustomMaxFrameLength_AtLimitFrame_RoundTrips()
     {
-        // 상한 경계값 프레임은 정상 통과한다.
+        // A frame exactly at the cap passes normally.
         var channel = new FakeByteChannel();
         byte[] payload = new byte[1024];
         new Random(3).NextBytes(payload);
@@ -245,7 +247,7 @@ public class FramingTests
     [Fact]
     public void MaxFrameLength_DefaultIs4MB_AndRejectsOutOfRange()
     {
-        // 옵션 미지정 시 새 기본 상한(4MB)이 적용된다.
+        // With no options, the default cap (4MB) applies.
         var options = new MessageQueueOptions();
         Assert.Equal(4 * 1024 * 1024, options.MaxFrameLength);
         Assert.Throws<ArgumentOutOfRangeException>(() => { options.MaxFrameLength = 0; });
@@ -282,8 +284,9 @@ public class FramingTests
     }
 
     /// <summary>
-    /// 한 번에 도착한(파이프라인된) N프레임을 프레임마다 컴팩트하지 않고 소비한다 —
-    /// 프레임당 무조건 컴팩트면 세그먼트당 O(N²) 복사가 된다(성능 회귀 탐지 핀).
+    /// Consumes N frames that arrived at once (pipelined) without compacting per frame —
+    /// unconditional per-frame compaction would be O(N²) copying per segment (performance
+    /// regression detection pin).
     /// </summary>
     [Fact]
     public async Task PipelinedFrames_DoNotCompactPerFrame()
@@ -306,7 +309,7 @@ public class FramingTests
             Assert.Equal(payload, frame.ToArray());
         }
 
-        Assert.True((await reader.ReadFrameAsync()).IsEmpty); // 전부 소비 — 프레임 경계 EOF
-        Assert.InRange(reader.CompactionCount, 0, 1); // 창이 부족할 때만 컴팩트 — 프레임당이면 49회
+        Assert.True((await reader.ReadFrameAsync()).IsEmpty); // all consumed — EOF at a frame boundary
+        Assert.InRange(reader.CompactionCount, 0, 1); // compacts only when the window runs short — 49 times if done per frame
     }
 }
