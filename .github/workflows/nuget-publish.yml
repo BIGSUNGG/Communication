@@ -6,6 +6,7 @@ on:
       - "v*"
       - "tcp/v*"
       - "rudp/v*"
+      - "ipc/v*"
 
 permissions:
   contents: read
@@ -18,7 +19,8 @@ jobs:
         # actions/checkout v6.1.0
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          persist-credentials: false # zizmor:artipacked — this job does not use git credentials
+          # zizmor:artipacked — this job does not use git credentials
+          persist-credentials: false
 
       - name: Setup .NET
         # actions/setup-dotnet v5.4.0
@@ -38,6 +40,7 @@ jobs:
         run: |
           dotnet run --project Sandbox/Chat.TCP -c Release -- --selftest
           dotnet run --project Sandbox/Chat.RUDP -c Release -- --selftest
+          dotnet run --project Sandbox/Chat.IPC -c Release -- --selftest
 
   publish-shared:
     needs: verify
@@ -48,7 +51,8 @@ jobs:
         # actions/checkout v6.1.0
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          persist-credentials: false # zizmor:artipacked — this job does not use git credentials
+          # zizmor:artipacked — this job does not use git credentials
+          persist-credentials: false
 
       - name: Setup .NET
         # actions/setup-dotnet v5.4.0
@@ -65,7 +69,9 @@ jobs:
           echo "Publishing version: $VERSION (tag: $TAG)"
 
       - name: Pack (Source libraries only)
-        env: # zizmor:template-injection — pass values via env instead of run interpolation
+        # zizmor:template-injection — pass values via env
+        # instead of run interpolation
+        env:
           OUT_DIR: ${{ github.workspace }}/artifacts
           VER: ${{ steps.ver.outputs.version }}
         run: |
@@ -103,7 +109,8 @@ jobs:
         # actions/checkout v6.1.0
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          persist-credentials: false # zizmor:artipacked
+          # zizmor:artipacked
+          persist-credentials: false
 
       - name: Setup .NET
         # actions/setup-dotnet v5.4.0
@@ -120,7 +127,9 @@ jobs:
           echo "Publishing version: $VERSION (tag: $TAG)"
 
       - name: Pack (TCP libraries only)
-        env: # zizmor:template-injection — pass values via env instead of run interpolation
+        # zizmor:template-injection — pass values via env
+        # instead of run interpolation
+        env:
           OUT_DIR: ${{ github.workspace }}/artifacts
           VER: ${{ steps.ver.outputs.version }}
         run: |
@@ -160,7 +169,8 @@ jobs:
         # actions/checkout v6.1.0
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          persist-credentials: false # zizmor:artipacked
+          # zizmor:artipacked
+          persist-credentials: false
 
       - name: Setup .NET
         # actions/setup-dotnet v5.4.0
@@ -177,7 +187,9 @@ jobs:
           echo "Publishing version: $VERSION (tag: $TAG)"
 
       - name: Pack (RUDP libraries only)
-        env: # zizmor:template-injection — pass values via env instead of run interpolation
+        # zizmor:template-injection — pass values via env
+        # instead of run interpolation
+        env:
           OUT_DIR: ${{ github.workspace }}/artifacts
           VER: ${{ steps.ver.outputs.version }}
         run: |
@@ -204,6 +216,62 @@ jobs:
             exit 1
           fi
           dotnet nuget push "${{ github.workspace }}/artifacts/*.nupkg" \
+            --api-key "$NUGET_API_KEY" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate
+
+  publish-ipc:
+    needs: verify
+    if: ${{ startsWith(github.ref_name, 'ipc/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        # actions/checkout v6.1.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          # zizmor:artipacked
+          persist-credentials: false
+
+      - name: Setup .NET
+        # actions/setup-dotnet v5.4.0
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Resolve version from tag
+        id: ver
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#ipc/v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Publishing version: $VERSION (tag: $TAG)"
+
+      - name: Pack (IPC libraries only)
+        # zizmor:template-injection — pass values via env
+        # instead of run interpolation
+        env:
+          OUT_DIR: ${{ github.workspace }}/artifacts
+          VER: ${{ steps.ver.outputs.version }}
+        run: |
+          mkdir -p "$OUT_DIR"
+          PROJ="Source/Communication.IPC.Stream"
+          dotnet pack "$PROJ/${PROJ##*/}.csproj" \
+            -c Release \
+            -o "$OUT_DIR" \
+            -p:Version="$VER" \
+            -p:PackageVersion="$VER" \
+            --verbosity minimal
+
+      - name: Push to NuGet.org
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          ARTIFACTS: ${{ github.workspace }}/artifacts
+        run: |
+          if [ -z "$NUGET_API_KEY" ]; then
+            echo "NUGET_API_KEY secret is not set."
+            exit 1
+          fi
+          dotnet nuget push "$ARTIFACTS/*.nupkg" \
             --api-key "$NUGET_API_KEY" \
             --source https://api.nuget.org/v3/index.json \
             --skip-duplicate

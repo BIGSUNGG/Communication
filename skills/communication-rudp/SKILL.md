@@ -263,3 +263,4 @@ session.Disconnected += (_, e) =>
 
 - `communication-shared` — sessions, pipeline, converter/handler, framing, tuning, disconnect semantics.
 - `communication-tcp` — reliable stream transport with SslStream TLS.
+- `communication-ipc-stream` — same-machine named-pipe transport with the same session contract.

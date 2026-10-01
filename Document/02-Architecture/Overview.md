@@ -3,7 +3,7 @@ project: DS_Communication
 type: architecture
 status: draft
 tags: [architecture]
-updated: 2026-09-05
+updated: 2026-10-01
 ---
 
 # Architecture Overview
@@ -19,7 +19,7 @@ flowchart TB
   Tcp[Communication.Network.TCP .Shared/.Server/.Client]
   Iocp[Communication.Network.TCP_IOCP]
   Rudp[Communication.Network.RUDP .Shared/.Server/.Client]
-  IpcStream[Communication.IPC.Stream later]
+  IpcStream[Communication.IPC.Stream · Named Pipe 구현 완료 — ADR 0013]
   IpcShm[Communication.IPC.SharedMemory later]
   App --> Tcp
   App --> Iocp
@@ -62,8 +62,9 @@ flowchart TB
 | 1 | Shared + Test ✅ |
 | 2 | Network.TCP + Test + Sandbox 채팅 ✅ |
 | 3 | Network.RUDP (LiteNetLib) + Test + Sandbox ✅ |
-| 4 | Network.TCP_IOCP + Test + Sandbox |
-| 5 | IPC.Stream / SharedMemory; 자체 RUDP는 별 프로젝트 |
+| 4 | Network.RUDP (LiteNetLib) + Test + Sandbox ✅ |
+| 5 | IPC.Stream (Named Pipe) + Test + Sandbox ✅ — [[0013-ipc-stream-named-pipe | ADR 0013]] |
+| 6 | Network.TCP_IOCP — 보류(니즈 확인 전까지). 이후: IPC.SharedMemory·UDS 확장·자체 RUDP는 별 프로젝트 |
 
 결정 근거: [[0001-transport-channel-abstraction]], [[0002-tcp-backend-selection]], [[0003-connection-lifecycle-options]], [[0004-send-options-and-handler-api]], [[0005-rudp-litenetlib-interim]], [[0006-session-ownership-and-converter]], [[0007-rudp-three-way-split-and-polling]]
 

@@ -3,7 +3,7 @@ project: DS_Communication
 type: reference
 status: draft
 tags: [reference, api]
-updated: 2026-09-13
+updated: 2026-10-01
 ---
 
 # Public API
@@ -197,6 +197,51 @@ sealed class RudpMessageChannel : IMessageChannel
 - **자원 소유**: 클라이언트는 peer가 하나뿐이라 `RudpMessageChannel.Dispose()`가 내부 호스트(폴링 스레드·NetManager)까지 정리한다. 서버 채널은 호스트를 소유하지 않으며 `RudpListener.Stop()`이 `NetManager.Stop(true)`로 접속 중 peer에 끊김 메시지를 보낸다.
 - **TLS(DTLS 1.2)**: `Tls` 설정 시 연결 확립 후 신뢰 채널 위에서 핸드셰이크를 완료한 뒤에만 채널 전달(실패·상한 초과는 폐기 + 슬롯 회수). 앱은 `IMessageChannel` 그대로 — BC 타입 비노출, 메시지 경계는 내부 3바이트 봉투+청킹로 보존(16,381B 초과는 `ReliableOrdered`만, 64MB 상한, 위반 수신 fail-closed). 클라 검증 미설정 시 기본 거부 — [[../05-Decisions/0009-rudp-tls-dtls|ADR 0009]].
 - **하트비트·재접속은 앱**. `DisconnectTimeout`(기본 5000ms)이 UDP half-open 감지의 유일한 신호다 — [[0003-connection-lifecycle-options]].
+
+## IPC.Stream (Named Pipe)
+
+```text
+sealed class IpcConnector
+{
+    Task<bool> ConnectAsync(string pipeName, IpcTransportOptions? options = null,
+                            CancellationToken cancellationToken = default);
+    IByteChannel? Channel { get; }              // 성공 후; 실패 시 null(재시도 시작 시 이전 채널 제거)
+                                               // 단일 비행: 인스턴스당 1개 동시 시도만 · pipeName == null → ArgumentNullException
+}
+
+sealed class IpcListener : IDisposable
+{
+    IpcListener(string pipeName);
+    void Start(IpcTransportOptions? options = null);
+    void Stop();                                // 수락 루프 종료까지 bounded(2초) 대기 후 반환 — 인스턴스 제거 경합 차단
+    event Action<IByteChannel> Accepted;        // 세션 생성은 앱이 · 최신 구독자
+    string PipeName { get; }
+    int ActiveConnectionCount { get; }          // MaxConnections 상한 기준
+}
+
+class IpcSession : Session
+{
+    IpcSession(IByteChannel channel, IMessageConverter converter,
+               Func<ISession, IMessageHandler> handlerFactory, MessageQueueOptions? queueOptions = null);
+}
+
+sealed class NamedPipeByteChannel : IByteChannel
+{
+    NamedPipeByteChannel(PipeStream stream);    // Dispose가 파이프를 닫는다(연결 단절)
+    bool IsConnected { get; }                   // 최선 신호 — 실제 감지는 읽기/쓰기 기반(TCP Socket.Connected와 동일 주의)
+}
+
+class IpcTransportOptions
+{
+    int? ConnectTimeout;                        // 클라 연결 상한(ms), null = 무한 대기(플랫폼 기본). 0·음수 거부
+    int? MaxConnections;                        // 리스너 동시 수락 상한, null = 무제한. 0·음수 거부
+}
+```
+
+**IPC 런타임 의미** — 전송이 같은 머신에 한정되므로 keep-alive·TLS 옵션이 없다(신뢰 경계는 OS ACL 기본 same-user). 나머지 공개 계약(연결 실패=`false`·취소=`OperationCanceledException`, 끊긴 세션 송신=faulted Task, `Disconnected` 1회·늦은 구독 재생)은 TCP와 동일.
+
+- **플랫폼 노트**: Windows는 파이프 인스턴스 다중 수락. Unix는 파이프명당 활성 서버 인스턴스 1개(플랫폼 제약) — 활성 연결이 이름을 점유하는 동안 다음 인스턴스 생성을 50ms 백오프로 재시기하고, 연결 종료 시 자동 재개. 다중 연결 Unix IPC는 UDS 후속 전송 과제 ([[../05-Decisions/0013-ipc-stream-named-pipe|ADR 0013]]).
+- **`Stop()` 의미론**: 파이프는 인스턴스별 핸들이라 제거가 비동기면 Stop→재시작 직후 연결이 "폐기 중 인스턴스"에 붙어 connect 성공 직후 단절되는 창구가 생긴다. `Stop()`은 이 창구를 없애기 위해 수락 루프 종료를 bounded 대기한다(TCP의 단일 리스닝 소켓에는 이 창구가 없음).
 
 ## Handler
 

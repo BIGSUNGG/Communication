@@ -3,7 +3,7 @@ project: DS_Communication
 type: architecture
 status: draft
 tags: [architecture, channel]
-updated: 2026-09-05
+updated: 2026-10-01
 ---
 
 # Channel
@@ -26,10 +26,10 @@ Channel = “이 연결에 데이터를 넣고 빼는 구멍”. [[Pipeline]]이
 
 | 항목 | 내용 |
 | ------ | ------ |
-| 사용 | TCP, TCP_IOCP, 후속 IPC.Stream |
+| 사용 | TCP, TCP_IOCP, IPC.Stream(Named Pipe) |
 | 연산 | `ReadAsync(Memory<byte>)`, `WriteAsync(ReadOnlyMemory<byte>)`, 연결 상태 |
 | 메시지 경계 | **없음** — [[Pipeline]] + `LengthPrefixFramer`가 담당 |
-| 구현 예 | `StreamByteChannel` (`NetworkStream`), `IocpByteChannel` (`SocketAsyncEventArgs`) |
+| 구현 예 | `StreamByteChannel` (`NetworkStream`), `NamedPipeByteChannel` (`PipeStream`), `IocpByteChannel` (`SocketAsyncEventArgs`) |
 
 ### `IMessageChannel` (메시지)
 

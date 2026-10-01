@@ -5,7 +5,7 @@ description: Shared layer manual for DS_Communication (Communication.Shared pack
 
 # DS_Communication — Shared Layer (Communication.Shared)
 
-Complete manual for the transport-agnostic layer. Written for an agent consuming this library from another project. The TCP and RUDP transports are covered by the sibling skills `communication-tcp` and `communication-rudp`; this file covers everything that is identical across transports.
+Complete manual for the transport-agnostic layer. Written for an agent consuming this library from another project. The transport-specific skills are `communication-tcp`, `communication-rudp`, and `communication-ipc-stream`; this file covers everything that is identical across transports.
 
 ## Overview
 
@@ -229,7 +229,7 @@ Transport-specific triggers and mappings live in the sibling skills.
 
 ### Authoring a custom transport
 
-Everything above the channel is transport-agnostic. To add a medium (named pipe, in-proc, memory):
+Everything above the channel is transport-agnostic. To add a medium beyond the shipped transports (TCP, RUDP, named-pipe IPC — e.g. in-proc or memory):
 
 1. Implement **`IByteChannel`** (stream semantics: `ReadAsync(Memory<byte>)`, `WriteAsync(ReadOnlyMemory<byte>)`, `IsConnected`, `Dispose`) — the pipeline then handles all framing — or **`IMessageChannel`** (boundary-preserving: payload `SendAsync` with `SendOptions`, receive callback, `IsConnected`, `Dispose`).
 2. Construct `MessagePipeline(channel, converter, handler, options)` and call **`Start()` exactly once** (sessions do this via their constructor; a never-started pipeline silently moves no messages, a twice-started one throws).
@@ -289,3 +289,4 @@ Heartbeat = an ordinary app message on an app timer; on ping-timeout call `sessi
 
 - `communication-tcp` — `TcpConnector`/`TcpListener`/`TcpSession`, TCP options and TLS.
 - `communication-rudp` — `RudpConnector`/`RudpListener`/`RudpSession`, delivery methods, DTLS, CRC32c.
+- `communication-ipc-stream` — same-machine named-pipe transport (`IpcConnector`/`IpcListener`/`IpcSession`), platform matrix, Stop semantics.

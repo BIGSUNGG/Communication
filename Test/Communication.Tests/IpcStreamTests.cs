@@ -1,0 +1,368 @@
+using System.Runtime.InteropServices;
+using Communication.IPC.Stream;
+using Communication.Shared.Channels;
+using Communication.Shared.Connection;
+using Communication.Shared.Messages;
+using Communication.Shared.Sessions;
+using Xunit;
+
+namespace Communication.Tests;
+
+/// <summary>
+/// Named-pipe loopback tests. Same collection as the other real-I/O tests to avoid
+/// parallel-run interference. Multi-connection behaviors are Windows-guarded: Unix
+/// System.IO.Pipes allows one active server instance per pipe name (documented platform note).
+/// </summary>
+[Collection("network-loopback")]
+public class IpcStreamTests
+{
+    private static string NewPipeName() => $"ds-ipc-test-{Guid.NewGuid():N}";
+
+    private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan? timeout = null)
+    {
+        DateTime deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(10));
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline)
+            {
+                throw new TimeoutException("The condition was not satisfied in time.");
+            }
+
+            await Task.Delay(10);
+        }
+    }
+
+    private sealed class EchoHandler : MessageHandler
+    {
+        private readonly List<object> _received = new();
+
+        public EchoHandler(ISession session)
+            : base(session)
+        {
+            Register<string>(OnMessage);
+        }
+
+        public int ReceivedCount
+        {
+            get
+            {
+                lock (_received)
+                {
+                    return _received.Count;
+                }
+            }
+        }
+
+        public IReadOnlyList<object> Messages
+        {
+            get
+            {
+                lock (_received)
+                {
+                    return _received.ToList();
+                }
+            }
+        }
+
+        private void OnMessage(string message)
+        {
+            lock (_received)
+            {
+                _received.Add(message);
+            }
+
+            if (message == "ping")
+            {
+                _ = Session.SendAsync("pong"); // echo
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Connect_SendEcho_Disconnect_RaisesReasons()
+    {
+        string pipeName = NewPipeName();
+        using var listener = new IpcListener(pipeName);
+
+        IpcSession? serverSession = null;
+        EchoHandler? serverHandler = null;
+        listener.Accepted += channel =>
+            serverSession = new IpcSession(channel, new StringConverter(), session =>
+            {
+                serverHandler = new EchoHandler(session);
+                return serverHandler;
+            });
+        listener.Start();
+
+        var connector = new IpcConnector();
+        bool connected = await connector.ConnectAsync(pipeName, new IpcTransportOptions { ConnectTimeout = 5000 });
+        Assert.True(connected);
+
+        EchoHandler? clientHandler = null;
+        using var clientSession = new IpcSession(connector.Channel!, new StringConverter(), session =>
+        {
+            clientHandler = new EchoHandler(session);
+            return clientHandler;
+        });
+
+        await clientSession.SendAndFlushAsync("ping");
+
+        await WaitUntilAsync(() => serverHandler?.ReceivedCount == 1); // server received
+        Assert.Equal("ping", Assert.IsType<string>(serverHandler!.Messages[0])); // content too — a count alone would miss corruption/misdelivery
+        await WaitUntilAsync(() => clientHandler?.ReceivedCount == 1); // echo round-trip
+        Assert.Equal("pong", Assert.IsType<string>(clientHandler!.Messages[0]));
+
+        DisconnectReason? clientReason = null;
+        DisconnectReason? serverReason = null;
+        clientSession.Disconnected += (_, e) => clientReason = e.Reason;
+        serverSession!.Disconnected += (_, e) => serverReason = e.Reason;
+
+        clientSession.Disconnect();
+
+        await WaitUntilAsync(() => clientReason != null && serverReason != null);
+        Assert.Equal(DisconnectReason.Local, clientReason);
+        Assert.Equal(DisconnectReason.Remote, serverReason);
+    }
+
+    [Fact]
+    public async Task SubscribeAfterStart_ReceivesAcceptedChannels()
+    {
+        string pipeName = NewPipeName();
+        using var listener = new IpcListener(pipeName);
+        listener.Start();
+
+        // Subscribe after Start — reading the latest subscriber is what delivers the channel.
+        IByteChannel? acceptedChannel = null;
+        listener.Accepted += channel => acceptedChannel = channel;
+
+        var connector = new IpcConnector();
+        Assert.True(await connector.ConnectAsync(pipeName, new IpcTransportOptions { ConnectTimeout = 5000 }));
+
+        await WaitUntilAsync(() => acceptedChannel != null); // a stale-snapshot implementation would time out here
+
+        connector.Channel!.Dispose();
+        acceptedChannel!.Dispose();
+    }
+
+    /// <summary>
+    /// A pipe server that does not exist blocks the client until the deadline, then the connect
+    /// definitively fails — false, not an exception (same contract as the TCP connector).
+    /// </summary>
+    [Fact]
+    public async Task Connect_ToNonexistentPipe_ReturnsFalse()
+    {
+        var connector = new IpcConnector();
+        Assert.False(await connector.ConnectAsync(NewPipeName(), new IpcTransportOptions { ConnectTimeout = 500 }));
+        Assert.Null(connector.Channel);
+    }
+
+    /// <summary>
+    /// A failed retry must leave <c>Channel</c> null — a reconnection loop keying off
+    /// <c>Channel != null</c> would otherwise reuse a stale disposed channel (documented contract:
+    /// "null on failure", same as TCP).
+    /// </summary>
+    [Fact]
+    public async Task Connect_FailedRetry_ClearsStaleChannel()
+    {
+        string pipeName = NewPipeName();
+        var connector = new IpcConnector();
+
+        using (var listener = new IpcListener(pipeName))
+        {
+            listener.Accepted += channel => channel.Dispose(); // disposed immediately without a session (connect establishment only)
+            listener.Start();
+
+            Assert.True(await connector.ConnectAsync(pipeName, new IpcTransportOptions { ConnectTimeout = 5000 }));
+            Assert.NotNull(connector.Channel);
+            connector.Channel!.Dispose();
+        }
+
+        // A failing retry with the same connector — no server on a fresh name + a short deadline.
+        Assert.False(await connector.ConnectAsync(NewPipeName(), new IpcTransportOptions { ConnectTimeout = 500 }));
+        Assert.Null(connector.Channel); // the previous connection's channel must not linger
+    }
+
+    [Fact]
+    public async Task Connect_NullPipeName_ThrowsArgumentNullException()
+    {
+        // Argument validation throws rather than returning a quiet false — same contract as TCP/RUDP.
+        var connector = new IpcConnector();
+        await Assert.ThrowsAsync<ArgumentNullException>(() => connector.ConnectAsync(null!));
+        Assert.Null(connector.Channel);
+    }
+
+    [Fact]
+    public async Task Connect_Cancelled_ThrowsOperationCanceled()
+    {
+        var connector = new IpcConnector();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            () => connector.ConnectAsync(NewPipeName(), cancellationToken: cts.Token));
+        Assert.Null(connector.Channel);
+    }
+
+    /// <summary>Option validation is enforced at set time (same contract as the TCP options).</summary>
+    [Fact]
+    public void Options_InvalidValues_ThrowArgumentOutOfRange()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new IpcTransportOptions { ConnectTimeout = 0 });
+        Assert.Throws<ArgumentOutOfRangeException>(() => new IpcTransportOptions { ConnectTimeout = -1 });
+        Assert.Throws<ArgumentOutOfRangeException>(() => new IpcTransportOptions { MaxConnections = 0 });
+        Assert.Throws<ArgumentOutOfRangeException>(() => new IpcTransportOptions { MaxConnections = -5 });
+    }
+
+    /// <summary>
+    /// Stop then start resumes accepting (listener lifecycle). The previous connection's channel
+    /// is disposed first so the test is meaningful on Unix too (single active instance per name).
+    /// </summary>
+    [Fact]
+    public async Task Restart_AfterStop_AcceptsAgain()
+    {
+        string pipeName = NewPipeName();
+        var listener = new IpcListener(pipeName);
+
+        var accepted = new List<IByteChannel>();
+        listener.Accepted += channel =>
+        {
+            lock (accepted)
+            {
+                accepted.Add(channel);
+            }
+        };
+
+        try
+        {
+            listener.Start();
+            Assert.Equal(pipeName, listener.PipeName);
+
+            var c1 = new IpcConnector();
+            Assert.True(await c1.ConnectAsync(pipeName, new IpcTransportOptions { ConnectTimeout = 5000 }));
+            await WaitUntilAsync(() =>
+            {
+                lock (accepted) return accepted.Count == 1;
+            });
+            Assert.Equal(1, listener.ActiveConnectionCount);
+
+            c1.Channel!.Dispose();
+            lock (accepted) accepted[0].Dispose();
+            await WaitUntilAsync(() => listener.ActiveConnectionCount == 0);
+
+            listener.Stop();
+            listener.Start(); // restart — same pipe name, fresh accept loop.
+
+            var c2 = new IpcConnector();
+            Assert.True(await c2.ConnectAsync(pipeName, new IpcTransportOptions { ConnectTimeout = 5000 }));
+            await WaitUntilAsync(() =>
+            {
+                lock (accepted) return accepted.Count == 2;
+            });
+            Assert.Equal(1, listener.ActiveConnectionCount);
+
+            c2.Channel!.Dispose();
+        }
+        finally
+        {
+            lock (accepted)
+            {
+                foreach (IByteChannel channel in accepted)
+                {
+                    channel.Dispose();
+                }
+            }
+
+            listener.Stop();
+        }
+    }
+
+    /// <summary>
+    /// Over-cap connections are closed right after accept and never surface via
+    /// <c>Accepted</c>; a freed slot lets accepting continue. Windows-only: Unix pipes allow
+    /// one active server instance per name, so concurrent accept testing is a Windows capability.
+    /// (Runtime guard instead of Xunit.SkippableFact — the extra package for one test isn't worth it.)
+    /// </summary>
+    [Fact]
+    public async Task MaxConnections_OverLimitConnection_IsRejectedImmediately()
+    {
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            return; // Unix: one active instance per pipe name — multi-connection accept is a Windows capability (documented platform note).
+        }
+
+        string pipeName = NewPipeName();
+        using var listener = new IpcListener(pipeName);
+
+        var accepted = new List<IByteChannel>();
+        listener.Accepted += channel =>
+        {
+            lock (accepted)
+            {
+                accepted.Add(channel);
+            }
+        };
+        listener.Start(new IpcTransportOptions { MaxConnections = 2 });
+
+        // Up to the cap (2), connections are accepted.
+        var c1 = new IpcConnector();
+        var c2 = new IpcConnector();
+        Assert.True(await c1.ConnectAsync(pipeName, new IpcTransportOptions { ConnectTimeout = 5000 }));
+        Assert.True(await c2.ConnectAsync(pipeName, new IpcTransportOptions { ConnectTimeout = 5000 }));
+        await WaitUntilAsync(() =>
+        {
+            lock (accepted) return accepted.Count == 2;
+        });
+        Assert.Equal(2, listener.ActiveConnectionCount);
+
+        // Over-cap connection — the server closes it right after accept (the read ends with 0).
+        var c3 = new IpcConnector();
+        Assert.True(await c3.ConnectAsync(pipeName, new IpcTransportOptions { ConnectTimeout = 5000 }));
+        byte[] buffer = new byte[16];
+        int read = await c3.Channel!.ReadAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(0, read); // server-side close — connection rejected.
+        Assert.Equal(2, listener.ActiveConnectionCount); // the cap count is unchanged.
+        lock (accepted) Assert.Equal(2, accepted.Count); // rejected connections are never delivered to Accepted.
+
+        // Slot reclaim — after a channel Dispose, accepts work again.
+        lock (accepted) accepted[0].Dispose();
+        await WaitUntilAsync(() => listener.ActiveConnectionCount == 1);
+
+        var c4 = new IpcConnector();
+        Assert.True(await c4.ConnectAsync(pipeName, new IpcTransportOptions { ConnectTimeout = 5000 }));
+        await WaitUntilAsync(() =>
+        {
+            lock (accepted) return accepted.Count == 3;
+        });
+        Assert.Equal(2, listener.ActiveConnectionCount);
+
+        c1.Channel?.Dispose();
+        c2.Channel?.Dispose();
+        c3.Channel?.Dispose();
+        c4.Channel?.Dispose();
+        lock (accepted)
+        {
+            foreach (IByteChannel channel in accepted)
+            {
+                channel.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Starting twice fails loudly (same contract as the TCP listener).</summary>
+    [Fact]
+    public void StartTwice_ThrowsInvalidOperationException()
+    {
+        string pipeName = NewPipeName();
+        using var listener = new IpcListener(pipeName);
+        listener.Start();
+        Assert.Throws<InvalidOperationException>(() => listener.Start());
+    }
+
+    /// <summary>A listener constructor takes the pipe name; null is rejected.</summary>
+    [Fact]
+    public void Listener_NullPipeName_ThrowsArgumentNullException()
+    {
+        Assert.Throws<ArgumentNullException>(() => new IpcListener(null!));
+    }
+
+}

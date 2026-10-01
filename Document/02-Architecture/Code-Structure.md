@@ -3,7 +3,7 @@ project: DS_Communication
 type: architecture
 status: draft
 tags: [architecture, structure]
-updated: 2026-09-05
+updated: 2026-10-01
 ---
 
 # Code Structure
@@ -26,18 +26,19 @@ DS_Communication/
 │   ├── Communication.Network.RUDP.Shared/
 │   ├── Communication.Network.RUDP.Server/
 │   ├── Communication.Network.RUDP.Client/
-│   ├── Communication.IPC.Stream/      # 후속
+│   ├── Communication.IPC.Stream/      # 구현 완료 (Named Pipe — ADR 0013)
 │   └── Communication.IPC.SharedMemory/ # 후속
 ├── Test/
-│   └── Communication.Tests/           # Shared + TCP + RUDP 테스트 (xUnit)
+│   └── Communication.Tests/           # Shared + TCP + RUDP + IPC.Stream 테스트 (xUnit)
 ├── Sandbox/
 │   ├── Chat.TCP/                      # TCP 수동 검증 채팅 샘플
-│   └── Chat.RUDP/                     # RUDP 수동 검증 채팅 샘플 (--selftest 포함)
+│   ├── Chat.RUDP/                     # RUDP 수동 검증 채팅 샘플 (--selftest 포함)
+│   └── Chat.IPC/                      # IPC.Stream 수동 검증 채팅 샘플 (--selftest 포함)
 ├── Document/                          # 이 vault
 └── Legacy/                            # 아카이브 (수정·확장 대상 아님)
 ```
 
-현재 활성: Shared + TCP(Shared/Server/Client 3분할) + RUDP(Shared/Server/Client 3분할) 구현 완료, Test·Sandbox 운영 중. TCP_IOCP 미착수.
+현재 활성: Shared + TCP(Shared/Server/Client 3분할) + RUDP(Shared/Server/Client 3분할) + IPC.Stream(Named Pipe) 구현 완료, Test·Sandbox 운영 중. TCP_IOCP 6단계 보류(니즈 확인 전까지).
 
 ## 패키지 ↔ 폴더
 
@@ -51,7 +52,7 @@ DS_Communication/
 | `Communication.Network.RUDP.Shared` | `Communication.Network.RUDP` | RudpSession, RudpMessageChannel, RudpSendOptions·RudpDeliveryMethod, RudpTransportOptions, 내부 RudpNetHost |
 | `Communication.Network.RUDP.Server` | `Communication.Network.RUDP` | RudpListener |
 | `Communication.Network.RUDP.Client` | `Communication.Network.RUDP` | RudpConnector |
-| `Communication.IPC.Stream` | `Communication.IPC.Stream` | Pipe/UDS Connector·Listener·ByteChannel |
+| `Communication.IPC.Stream` | `Communication.IPC.Stream` | IpcConnector, IpcListener, IpcSession, IpcTransportOptions, NamedPipeByteChannel (UDS는 추후 전송 — ADR 0013) |
 | `Communication.IPC.SharedMemory` | `Communication.IPC.SharedMemory` | SharedMemory channel 어댑터 |
 
 의존: 모든 전송 패키지 → `Communication.Shared`만. 전송 패키지끼리 참조하지 않는다 (같은 스택의 `.Shared` 참조만 예외). LiteNetLib은 **RUDP.Shared만** 참조한다 — Server·Client는 전이 참조로 받고 LiteNetLib 타입을 코드에 등장시키지 않는다.

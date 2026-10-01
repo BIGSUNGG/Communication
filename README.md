@@ -2,10 +2,11 @@
 
 Connection-oriented transport layer library for .NET. It provides **Session**, **Channel**, **Framing**, and **Pipeline**, and leaves serialization entirely to the application via the `IMessageConverter` interface — the library ships no built-in serializer (pair it with [DS_MessageProtocol](https://github.com/BIGSUNGG/DS_MessageProtocol) or any `IBufferWriter<byte>`-based formatter). Targets **.NET Standard 2.1** and is Unity compatible.
 
-Two transports are implemented today:
+Three transports are implemented today:
 
 - **TCP** — `NetworkStream`/`SslStream` byte streams with 4-byte little-endian length-prefix framing. Optional TLS via `SslStream`.
 - **RUDP** — reliable/unordered/sequenced delivery over UDP (LiteNetLib 2.1.4, hidden behind library-owned types). Optional DTLS 1.2 (BouncyCastle) and optional CRC32c packet integrity.
+- **IPC.Stream** — same-machine inter-process messaging over named pipes (`System.IO.Pipes`). Windows serves concurrent connections per pipe name; Unix allows one active instance per name (platform limit).
 
 Sister projects: **DS_MessageProtocol** (serialization) and **DS_RPC** (distributed RPC, built on both).
 
@@ -20,6 +21,7 @@ Sister projects: **DS_MessageProtocol** (serialization) and **DS_RPC** (distribu
 | `Communication.Network.RUDP.Shared` | `RudpSession`, `RudpMessageChannel`, `RudpSendOptions`/`RudpDeliveryMethod`, `RudpTransportOptions`, `RudpTlsOptions` (internal LiteNetLib/BouncyCastle hosts) | Shared, LiteNetLib 2.1.4, BouncyCastle.Cryptography 2.7.0 |
 | `Communication.Network.RUDP.Server` | `RudpListener` accept loop | RUDP.Shared |
 | `Communication.Network.RUDP.Client` | `RudpConnector` connect | RUDP.Shared |
+| `Communication.IPC.Stream` | `IpcConnector`, `IpcListener`, `IpcSession`, `NamedPipeByteChannel`, `IpcTransportOptions` (named pipes; UDS is a possible follow-up transport) | Shared |
 
 ## Installation
 
@@ -29,6 +31,7 @@ dotnet add package Communication.Network.TCP.Server   # TCP server apps
 dotnet add package Communication.Network.TCP.Client   # TCP client apps
 dotnet add package Communication.Network.RUDP.Server  # RUDP server apps
 dotnet add package Communication.Network.RUDP.Client  # RUDP client apps
+dotnet add package Communication.IPC.Stream            # same-machine IPC apps (server or client)
 ```
 
 Install only the side you need; `Server` and `Client` each pull in the matching `.Shared` package transitively. LiteNetLib and BouncyCastle are referenced only by `Communication.Network.RUDP.Shared` and their types never appear in the public API.
@@ -186,19 +189,20 @@ Details: [Document/04-Guides/Security.md](Document/04-Guides/Security.md) · TCP
 | [Document/02-Architecture/Overview.md](Document/02-Architecture/Overview.md) | Architecture — layers, channels, pipeline ([Session](Document/02-Architecture/Session.md), [Pipeline](Document/02-Architecture/Pipeline.md), [Channel](Document/02-Architecture/Channel.md), [Handler](Document/02-Architecture/Handler.md)) |
 | [Document/04-Guides/Getting-Started.md](Document/04-Guides/Getting-Started.md) | More usage patterns (keep-alive, reconnect loop, heartbeat) |
 | [Document/04-Guides/Security.md](Document/04-Guides/Security.md) | Converter safety constraints and production checklist |
-| [Document/05-Decisions/](Document/05-Decisions/) | ADRs 0001–0009 — why the stack is shaped this way |
+| [Document/05-Decisions/](Document/05-Decisions/) | ADRs 0001–0013 — why the stack is shaped this way |
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `Source/` | The 7 library packages |
+| `Source/` | The 8 library packages |
 | `Test/Communication.Tests` | xUnit tests (`dotnet test`) |
 | `Sandbox/Chat.TCP` | TCP chat sample (`--selftest` for in-process verification) |
 | `Sandbox/Chat.RUDP` | RUDP chat sample (`--selftest`, `--tls-selftest`, `--bench`) |
+| `Sandbox/Chat.IPC` | IPC.Stream chat sample (`--selftest` in-process round-trip) |
 | `Document/` | Documentation vault — entry point [Document/01-Overview/Home.md](Document/01-Overview/Home.md) |
 | `Legacy/` | Archive of the previous stack; not maintained |
 
 ## Release
 
-GitHub Actions (`nuget-publish.yml`): a `v*` tag publishes `Communication.Shared`, `tcp/v*` the three TCP packages, `rudp/v*` the three RUDP packages (current version 2.6.0).
+GitHub Actions (`nuget-publish.yml`): a `v*` tag publishes `Communication.Shared`, `tcp/v*` the three TCP packages, `rudp/v*` the three RUDP packages, and `ipc/v*` the IPC.Stream package (current version 2.7.1).

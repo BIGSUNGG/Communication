@@ -3,7 +3,7 @@ project: DS_Communication
 type: overview
 status: draft
 tags: [overview, feature-spec]
-updated: 2026-09-13
+updated: 2026-10-01
 ---
 
 # Feature Spec — 레거시에서 이어받을 기능 명세
@@ -61,7 +61,7 @@ updated: 2026-09-13
 | F4-3 | RUDP 수신 분배 | peer → 채널 등록부(`RudpNetHost`)가 `MessageReceived`로 분배(레거시 `RUDPNetworkReceiveDispatcher` 역할) |
 | F4-4 | RUDP poll | 호스트당 **전용 폴링 스레드 1개**, 간격: 접속 중 1ms·무접속 15ms 백오프(옵션 아님). 스레드 수는 접속 수와 무관 — [[../05-Decisions/0007-rudp-three-way-split-and-polling]] |
 | F4-5 | RUDP MTU 가드 | 분할 불가 방식(`Sequenced`·`ReliableSequenced`·`Unreliable`)으로 MTU 초과 payload 송신 시 `ArgumentException` — 조용한 유실 대신 즉시 실패 (**신규**, 레거시 없음) |
-| F4-6 | 연결 시도 상한 | 침묵 호스트(반개방 경로·블랙홀)에 대한 연결 실패를 선언된 시간 안에 확정 — **TCP**: `TcpTransportOptions.ConnectTimeout`(기본 `null`=OS SYN 재시도 ≈21초), **RUDP**: `RudpTransportOptions.ConnectTimeout`(기본 `null`=LiteNetLib 재전송 ≈5초). 초과 시 `false`, 사용자 취소(`OperationCanceledException`)와는 독립 (**신규**) |
+| F4-6 | 연결 시도 상한 | 침묵 호스트(반개방 경로·블랙홀)에 대한 연결 실패를 선언된 시간 안에 확정 — **TCP**: `TcpTransportOptions.ConnectTimeout`(기본 `null`=OS SYN 재시도 ≈21초), **RUDP**: `RudpTransportOptions.ConnectTimeout`(기본 `null`=LiteNetLib 재전송 ≈5초), **IPC**: `IpcTransportOptions.ConnectTimeout`(기본 `null`=무한 대기 — 서버 부재 시 블록되므로 명시 권장). 초과 시 `false`, 사용자 취소(`OperationCanceledException`)와는 독립 (**신규**) |
 | F4-7 | TCP TLS (SslStream) | `TcpTransportOptions.Tls`(2.1.0+) — 서버는 `ServerCertificate` 설정 시 수락 연결마다 **핸드셰이크 선행 완료**(실패·`HandshakeTimeout` 기본 15초 초과는 폐기 후 수락 계속, 상한 슬롯 회수), 클라이언트는 옵션 설정 시 핸드셰이크 후 채널(실패=`false`). 기본 `null`=평문. TLS 1.3: 클라이언트 검증 거부 후에도 서버 `Accepted` 발생 가능 (ADR [[0008-tcp-tls-sslstream]]) (**신규**) |
 | F4-8 | RUDP 패킷 무결성 | `RudpTransportOptions.Crc32cEnabled`(2.2.0+, 기본 `false`, **양단 같은 설정 필요**) — 체크섬 위반 패킷(손상·위조)을 **프로토콜 처리 전 폐기**(위조 접속 요청은 슬롯 예약 없음). 검출 전용 — 기밀성·인증 없음 (**신규**) |
 | F4-9 | 기본 키 시작 경고 | `RudpListener.Start`가 공개 상수 기본 `ConnectionKey`로 시작되면 Trace 경고(키 값 미노출) — 공개망 교체 유도 (2.3.0+) (**신규**) |
@@ -95,19 +95,20 @@ updated: 2026-09-13
 | 생성자 노출 `pollIntervalMs` | 옵션 아님 — 전용 폴링 스레드(접속 중 1ms·무접속 15ms 백오프) | [[../03-Reference/Configuration]] |
 | 레거시 `ReliableType`(byte enum) | `RudpDeliveryMethod` — LiteNetLib `DeliveryMethod`와 같은 이름·값, 공개면은 자체 enum | [[../05-Decisions/0007-rudp-three-way-split-and-polling]] |
 
-## 구현 상태 (2026-09-05)
+## 구현 상태 (2026-10-01)
 
 | 영역 | 상태 |
 | ---- | ---- |
 | F1-1·F1-2·F1-6 TCP 연결·수락·취소 | 구현 — `TcpConnector`·`TcpListener`, loopback 테스트 통과 |
 | F1-4·F1-5 RUDP 연결·수락 | 구현 — `RudpConnector`·`RudpListener`(연결 키·`MaxConnections` 슬롯 예약), loopback 테스트 통과 |
+| F1 IPC.Stream 연결·수락 | 구현 — `IpcConnector`·`IpcListener`(Named Pipe, Windows 다중/Unix 단일 인스턴스), loopback 테스트 11건 통과 — [[../05-Decisions/0013-ipc-stream-named-pipe | ADR 0013]] |
 | F2 세션 수명·송신 (F2-1~F2-6) | 구현 — 끊김 후 송신 faulted Task 포함. RUDP는 `RudpSession`이 peer 끊김 통지를 `Disconnected`로 이어 붙임 |
 | F3 메시지 파이프라인 (F3-1~F3-10) | 구현 — `IBufferWriter` Converter, 백프레셔 대기, 핸들러 예외 격리, 직렬화 실패 항목 격리. `IMessageChannel` 경로(F3-2 프레이밍 제외) RUDP에서 사용 |
 | F4-1 TCP keep-alive | 구현 — Windows IOControl / Unix 원시 옵션, 미지원 필드 무시 |
 | F4-2~F4-5 RUDP 전송 옵션·분배·poll·MTU 가드 | 구현 — `RudpSendOptions`/`RudpDeliveryMethod` 5방식 왕복 테스트, 폴링 스레드 1개, 분할 불가 방식 MTU 초과 `ArgumentException` 테스트 |
-| F5 플랫폼·패키지 | 구현 — netstandard2.1, TCP·RUDP 3분할, `IByteChannel`+`IMessageChannel` |
-| F6 검증 (Shared·TCP·RUDP 범위) | 충족 — `Test/Communication.Tests` **110건 통과**, `Sandbox/Chat.TCP`·`Sandbox/Chat.RUDP`(`--selftest` 5/5 왕복, exit 0) 실행 확인 |
-| F1-3 (TCP_IOCP), F4-1의 IOCP keep-alive | 미착수 — 로드맵 5단계 |
+| F5 플랫폼·패키지 | 구현 — netstandard2.1, TCP·RUDP 3분할 + IPC.Stream 단일 패키지, `IByteChannel`+`IMessageChannel` |
+| F6 검증 (Shared·TCP·RUDP·IPC.Stream 범위) | 충족 — `Test/Communication.Tests` **165건 통과**, `Sandbox/Chat.TCP`·`Sandbox/Chat.RUDP`·`Sandbox/Chat.IPC`(`--selftest`, exit 0) 실행 확인 |
+| F1-3 (TCP_IOCP), F4-1의 IOCP keep-alive | 미착수 — 로드맵 6단계(보류) |
 
 ## 관련
 

@@ -3,7 +3,7 @@ project: DS_Communication
 type: overview
 status: draft
 tags: [overview, scope]
-updated: 2026-07-11
+updated: 2026-10-01
 ---
 
 # Scope
@@ -14,12 +14,12 @@ updated: 2026-07-11
 - Session·Pipeline·Channel·Framing·`SendOptions`
 - **끊김**: `Disconnected(DisconnectReason)` — [[0003-connection-lifecycle-options]]
 - **TCP keep-alive**: 사용자 설정 (`SocketKeepAliveOptions`) — TCP / TCP_IOCP
-- **스택**: TCP → RUDP(LiteNetLib) → TCP_IOCP — [[Implementation-Roadmap]]
+- **스택**: TCP → RUDP(LiteNetLib) → IPC.Stream(Named Pipe) → TCP_IOCP(보류) — [[Implementation-Roadmap]]·[[../05-Decisions/0013-ipc-stream-named-pipe|ADR 0013]]
 
 ## 제외 (앱 책임)
 
 | 영역 | 담당 |
-|------|------|
+| ------ | ------ |
 | 메시지 스키마·직렬화 | DS_MessageProtocol (`IMessageConverter` 주입) |
 | RPC | DS_RPC |
 | **하트비트 (ping/pong)** | 앱 (일반 메시지) |

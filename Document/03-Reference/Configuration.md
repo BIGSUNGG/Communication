@@ -3,7 +3,7 @@ project: DS_Communication
 type: reference
 status: draft
 tags: [reference, configuration]
-updated: 2026-09-13
+updated: 2026-10-01
 ---
 
 # Configuration
@@ -86,6 +86,17 @@ updated: 2026-09-13
 - `UnsyncedEvents`는 노출하지 않는다(기본 `false` 유지) — `true`면 수신 콜백이 소켓 스레드에서 실행되어 앱 코드가 한 번만 블럭해도 전체 접속의 수신이 멈춘다.
 - LiteNetLib 자체 keep-alive(`DisconnectTimeout`)와 앱 하트비트(ping 메시지)는 별개 — 앱이 조율. 라이브러리 하트비트 없음 ([[0003-connection-lifecycle-options]]).
 - 분할 불가 전송 방식의 MTU 초과 송신은 `ArgumentException`이며 **세션이 `Disconnected(Error)`로 끊긴다** — [[../03-Reference/Public-API|Public-API]] § RUDP 런타임 의미.
+
+## IPC.Stream (Named Pipe)
+
+`IpcTransportOptions` — `IpcListener.Start(options)` · `IpcConnector.ConnectAsync(..., options)`에 전달. 같은 머신 전송이라 keep-alive·TLS·NoDelay 해당 없음(신뢰 경계는 OS ACL 기본 same-user — [[../05-Decisions/0013-ipc-stream-named-pipe|ADR 0013]]).
+
+| 옵션 | 설명 | 기본 |
+| ------ | ------ | ------ |
+| `ConnectTimeout` | 클라 연결 시도 상한(ms). 서버 부재·Unix 무료 인스턴스 부재 시 이 시간 내 실패 확정(`false`). `null`은 무한 대기(플랫폼 기본) — IPC 연결에는 명시 권장. 취소(`OperationCanceledException`)와는 독립. `0`·음수 거부 | `null` |
+| `MaxConnections` | 리스너 동시 수락 상한. 초과 수락 연결은 즉시 닫고 `Accepted` 통지 없이 수락 계속. 채널 Dispose 시 슬롯 회수. Windows 인스턴스 다중 수락 / Unix는 플랫폼이 파이프명당 1개로 제한(상한 강제의 주된 무대는 Windows). `0`·음수 거부 | `null` |
+
+플랫폼 노트: Unix에서 활성 연결이 파이프명을 점유하는 동안 리스너는 다음 인스턴스 생성을 50ms 백오프로 재시기한다(활성 연결 종료 시 자동 재개). `IpcListener.Stop()`은 수락 루프 종료까지 bounded(2초) 대기 후 반환한다.
 
 ## 재접속
 

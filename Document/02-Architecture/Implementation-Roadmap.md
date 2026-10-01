@@ -3,7 +3,7 @@ project: DS_Communication
 type: architecture
 status: draft
 tags: [architecture, roadmap]
-updated: 2026-09-08
+updated: 2026-10-01
 ---
 
 # Implementation Roadmap
@@ -20,13 +20,15 @@ updated: 2026-09-08
 4. Communication.Network.RUDP  (LiteNetLib — [[0005-rudp-litenetlib-interim]],
    Shared/Server/Client 3분할·폴링 스레드 1개 — [[0007-rudp-three-way-split-and-polling]])  ✅
    → Test (RUDP) + Sandbox/Chat.RUDP                           ✅
-5. Communication.Network.TCP_IOCP  ← **보류** (2026-09-08)
+5. Communication.IPC.Stream  (Named Pipe — System.IO.Pipes, [[0013-ipc-stream-named-pipe|ADR 0013]])  ✅
+   → Test (IPC) + Sandbox/Chat.IPC                             ✅
+6. Communication.Network.TCP_IOCP  ← **보류** (2026-09-08 결정, IPC 선행으로 2026-10-01 후순 조정)
    → Test (TCP_IOCP) + Sandbox/Chat.TCP_IOCP
 ```
 
-현재: **1~4단계 완료** (테스트 110 통과). 5단계 TCP_IOCP는 **니즈 확인 전까지 보류**한다(2026-09-08 사용자 결정) — 기존 TCP 스택도 .NET 비동기 소켓(IOCP 기반) 위에서 돌므로 순수 이점이 불명확하다. 실측 니즈·벤치마크 근거가 확보되면 재검토.
+현재: **1~5단계 완료**. TCP_IOCP는 니즈 확인 전까지 보류한다 — 기존 TCP 스택도 .NET 비동기 소켓(IOCP 기반) 위에서 돌므로 순수 이점이 불명확하다. 실측 니즈·벤치마크 근거가 확보되면 재검토.
 
-IPC·자체 RUDP 교체는 이 로드맵 **이후**.
+IPC.SharedMemory·UDS 확장·자체 RUDP 교체는 이 로드맵 **이후** ([[0013-ipc-stream-named-pipe|ADR 0013]] — UDS는 필요 시 추후 전송으로 추가).
 
 ## 단계별 완료 기준
 
@@ -40,7 +42,7 @@ IPC·자체 RUDP 교체는 이 로드맵 **이후**.
 
 ## Sandbox
 
-- 스택마다 **별 채팅 샘플** (`Sandbox/Chat.TCP`, `Sandbox/Chat.RUDP`, `Sandbox/Chat.TCP_IOCP` 등).
+- 스택마다 **별 채팅 샘플** (`Sandbox/Chat.TCP`, `Sandbox/Chat.RUDP`, `Sandbox/Chat.IPC` 등).
 - 목적: “제대로 작동하는지” 빠른 수동 검증. GUI 복잡도보다 연결·메시지·끊김이 우선.
 - 하트비트가 필요하면 **샘플 앱 메시지**로 넣는다 (라이브러리 기능 아님).
 

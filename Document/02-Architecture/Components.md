@@ -3,7 +3,7 @@ project: DS_Communication
 type: architecture
 status: draft
 tags: [architecture, components]
-updated: 2026-09-09
+updated: 2026-10-01
 ---
 
 # Components
@@ -66,7 +66,7 @@ Connector/Listener는 **공용 인터페이스가 없다** — 각 스택 패키
 | `SocketKeepAliveOptions` | OS TCP keep-alive (사용자 설정). |
 | `StreamByteChannel` | `NetworkStream` → `IByteChannel`. Dispose 훅으로 리스너 연결 수 회수. |
 
-## Network.TCP_IOCP (후속 — 로드맵 5단계, 미구현)
+## Network.TCP_IOCP (후속 — 로드맵 6단계 보류, 미구현)
 
 | 타입 | 책임 |
 | ------ | ------ |
@@ -87,11 +87,20 @@ Connector/Listener는 **공용 인터페이스가 없다** — 각 스택 패키
 | `RudpTransportOptions` (`.Shared`) | `MaxConnections`·`DisconnectTimeout`(5000ms)·`ConnectionKey`·`IPv6`. |
 | `RudpNetHost` (`.Shared`, **내부**) | `NetManager` 소유, 폴링 스레드 1개, peer ↔ 채널 등록부, 수락 정책, 수신 `Recycle()`, LiteNetLib → Shared `DisconnectReason` 매핑. LiteNetLib 타입은 이 타입과 `RudpMessageChannel`에만 등장. |
 
-## IPC (후속)
+## IPC.Stream (구현 완료 — ADR 0013)
+
+| 타입 | 책임 |
+| ------ | ------ |
+| `IpcConnector` | 연결 → `IByteChannel Channel`. 실패 시 `false`·취소 시 `OperationCanceledException`. 단일 비행. |
+| `IpcListener` | 수락. `Accepted(IByteChannel)`, `PipeName`, `ActiveConnectionCount`. `MaxConnections` 슬롯 회수. `Stop()`은 수락 루프 종료까지 bounded 대기 후 반환. |
+| `IpcSession` | `IByteChannel` + Pipeline (TCP 세션과 동일 계약). |
+| `NamedPipeByteChannel` | `PipeStream` → `IByteChannel`. Windows 다중 인스턴스 / Unix 단일 인스턴스(백오프 후 재수락). |
+| `IpcTransportOptions` | `ConnectTimeout`·`MaxConnections` (파이프엔 keep-alive/Nagle 해당 없음). |
+
+## IPC.SharedMemory (후속)
 
 | 패키지 | 핵심 |
 |--------|------|
-| `IPC.Stream` | NamedPipe/UDS → `IByteChannel` |
 | `IPC.SharedMemory` | `ISharedMemoryChannel` |
 
 ## 관련

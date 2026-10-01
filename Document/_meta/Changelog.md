@@ -3,12 +3,20 @@ project: DS_Communication
 type: overview
 status: draft
 tags: [meta, changelog]
-updated: 2026-09-30
+updated: 2026-10-01
 ---
 
 # Changelog
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
+
+## 2026-10-01 (IPC.Stream 스택 신규 — Named Pipe, TCP_IOCP 대신 5단계)
+
+- `Source/Communication.IPC.Stream/` 신규 (단일 패키지, netstandard2.1, Shared만 의존) — `NamedPipeByteChannel`(PipeStream→`IByteChannel`), `IpcConnector`(단일 비행·ConnectTimeout), `IpcListener`(Windows 다중 인스턴스 / Unix 단일 인스턴스 자동 백오프, `MaxConnections` 슬롯 회수, **Stop이 수락 루프 종료까지 bounded 대기 후 반환** — 파이프 인스턴스 제거 경합 차단), `IpcSession`, `IpcTransportOptions`(ConnectTimeout·MaxConnections). 공개 계약은 TCP 선례 준수(연결 실패=false·취소=예외, 끊긴 세션 송신=faulted Task) → [[../05-Decisions/0013-ipc-stream-named-pipe|0013-ipc-stream-named-pipe]] (Named Pipe 선택·UDS 추후 추가 명시)
+- `Test/Communication.Tests/IpcStreamTests.cs` 신규 11건(왕복·끊김 사유·재시작·옵션 검증·Windows 전용 다중 수락), `Sandbox/Chat.IPC` 신규(채팅+`--selftest`) — 둘 다 sln 등록
+- CI·배포: `ci.yml`·`nuget-publish.yml`에 Chat.IPC 셀프테스트·`ipc/v*` 태그·publish-ipc 잡 추가
+- 문서·스킬: README(전송 3종·패키지 표·설치·Sandbox·Release)·Implementation-Roadmap(5단계 IPC.Stream·TCP_IOCP 6단계 후순)·Scope·CONTEXT·Packages(역할·배포 태그)·Public-API(IPC 섹션)·Configuration(IPC 섹션)·Code-Structure·Channel·Overview·Components·Home·Feature-Spec(F4-6) 갱신, `skills/communication-ipc-stream/` 신규 + AGENTS.md Skills 규칙에 IPC 경로 추가
+- 기존 스택(TCP·RUDP·Shared) 공개 계약·동작 무변경
 
 ## 2026-09-30 (스킬 스택별 분할 — Shared·TCP·RUDP)
 

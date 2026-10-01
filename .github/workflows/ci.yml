@@ -16,7 +16,8 @@ jobs:
         # actions/checkout v6.1.0
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          persist-credentials: false # zizmor:artipacked — this job does not use git credentials
+          # zizmor:artipacked — this job does not use git credentials
+          persist-credentials: false
 
       - name: Setup .NET
         # actions/setup-dotnet v5.4.0
@@ -36,3 +37,4 @@ jobs:
         run: |
           dotnet run --project Sandbox/Chat.TCP -c Release -- --selftest
           dotnet run --project Sandbox/Chat.RUDP -c Release -- --selftest
+          dotnet run --project Sandbox/Chat.IPC -c Release -- --selftest

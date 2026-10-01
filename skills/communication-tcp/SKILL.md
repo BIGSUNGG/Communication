@@ -296,3 +296,4 @@ var session = new TcpSession(channel, converter, s => new ChatHandler(s), new Me
 
 - `communication-shared` — sessions, pipeline, converter/handler, framing, tuning, disconnect semantics.
 - `communication-rudp` — unreliable-ordered transport with delivery methods, DTLS, CRC32c.
+- `communication-ipc-stream` — same-machine named-pipe transport with the same session contract.
