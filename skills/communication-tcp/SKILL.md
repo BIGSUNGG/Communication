@@ -1,0 +1,298 @@
+---
+name: communication-tcp
+description: TCP stack manual for DS_Communication (Communication.Network.TCP.* packages) — TcpConnector, TcpListener, TcpSession, StreamByteChannel, TcpTransportOptions (NoDelay, keep-alive, MaxConnections, ConnectTimeout), TcpTlsOptions (SslStream), connection lifecycle, error and disconnect semantics, and complete client/server examples. Use when writing .NET/Unity TCP client or server code against this library, configuring TCP transport or TLS options, or diagnosing TCP connect failures and disconnects.
+---
+
+# DS_Communication — TCP Stack
+
+Complete manual for the TCP transport. Written for an agent consuming this library from another project. Common concepts (sessions, pipeline, converter/handler, framing, tuning, disconnect reasons) live in the sibling skill `communication-shared` — read it first if those are unfamiliar.
+
+## Overview
+
+Three packages make up the TCP stack (all `netstandard2.1`, no external dependencies):
+
+| Package | Provides |
+| --- | --- |
+| `Communication.Network.TCP.Shared` | `TcpSession`, `StreamByteChannel`, `TcpTransportOptions`, `TcpTlsOptions`, `SocketKeepAliveOptions` (namespace `Communication.Network.TCP`) |
+| `Communication.Network.TCP.Server` | `TcpListener` accept loop |
+| `Communication.Network.TCP.Client` | `TcpConnector` |
+
+Wire format: 4-byte little-endian length prefix + payload (framing handled by the pipeline — see `communication-shared`).
+
+## Quick Start
+
+### Client
+
+```csharp
+using Communication.Network.TCP;
+using Communication.Shared.Sessions;
+
+var connector = new TcpConnector();
+if (!await connector.ConnectAsync("127.0.0.1", 7777))
+    return;                                        // false = connect failed (not an exception)
+
+var session = new TcpSession(connector.Channel!, converter, s => new ChatHandler(s));
+session.Disconnected += (_, e) => Console.WriteLine($"disconnected: {e.Reason}");
+await session.SendAsync(new ChatMessage { Text = "hello" });
+```
+
+### Server
+
+```csharp
+using System.Net;
+using Communication.Network.TCP;
+
+var listener = new TcpListener(IPAddress.Any, 7777);
+listener.Accepted += channel =>
+{
+    // the app owns session creation — do it right here in the callback
+    var s = new TcpSession(channel, converter, sess => new ChatHandler(sess));
+    s.Disconnected += (_, e) => Console.WriteLine($"peer left: {e.Reason}");
+};
+listener.Start();
+// later: listener.Stop()  (Dispose() == Stop())
+```
+
+### Converter and handler wiring (used by all examples)
+
+The examples assume these app-provided pieces (full contracts in `communication-shared`):
+
+```csharp
+using System.Buffers;
+using Communication.Shared.Messages;
+using Communication.Shared.Sessions;
+
+public sealed class ChatMessage { public string Text { get; set; } = ""; }
+
+public sealed class DemoConverter : IMessageConverter
+{
+    public void Serialize(object message, IBufferWriter<byte> writer) { /* write wire format */ }
+    public object Deserialize(ReadOnlySpan<byte> data) => /* parse wire format */ null!;
+}
+
+public sealed class ChatHandler : MessageHandler
+{
+    public ChatHandler(ISession session) : base(session)
+    {
+        Register<ChatMessage>(m => Console.WriteLine($"recv: {m.Text}"));
+    }
+}
+```
+
+### Full client with reconnect
+
+```csharp
+async Task RunClientAsync(CancellationToken ct)
+{
+    while (!ct.IsCancellationRequested)
+    {
+        var connector = new TcpConnector();                       // fresh instance per attempt
+        if (!await connector.ConnectAsync(host, port, options, ct))
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2), ct);        // backoff
+            continue;
+        }
+
+        var session = new TcpSession(connector.Channel!, converter, s => new ChatHandler(s));
+        var tcs = new TaskCompletionSource<DisconnectReason>();
+        session.Disconnected += (_, e) => tcs.TrySetResult(e.Reason);
+
+        await RunChatLoopAsync(session, ct);                      // includes app ping timer
+
+        var reason = await tcs.Task;
+        session.Dispose();
+        if (reason == DisconnectReason.Local) break;              // intentional exit — don't reconnect
+        await Task.Delay(TimeSpan.FromSeconds(2), ct);
+    }
+}
+```
+
+## Connecting — `TcpConnector`
+
+| Member | Contract |
+| --- | --- |
+| `ConnectAsync(string host, int port, TcpTransportOptions? options = null, CancellationToken cancellationToken = default)` → `Task<bool>` | `true` on success. `false` on failure (refused, timed out via `ConnectTimeout`, TLS rejected). `OperationCanceledException` only when the **token** fires — a distinct path from "connect failed" |
+| `Channel` → `IByteChannel?` | set only after a successful connect; **cleared to `null` at the start of every attempt**, so a failed retry never exposes a stale disposed channel |
+| `host == null` | `ArgumentNullException` |
+
+- **Single flight**: one in-flight `ConnectAsync` per connector instance — concurrent calls are unprotected. Retry sequentially or create a fresh instance per attempt (the reconnect pattern does this).
+- Reconnection: not a library feature. On `Disconnected`, connect again and construct a **new** `TcpSession` (canonical loop in `communication-shared` § Advanced).
+
+## Accepting — `TcpListener`
+
+| Member | Contract |
+| --- | --- |
+| `TcpListener(IPAddress address, int port)` | bind target; port 0 = OS-assigned (read via `LocalEndpoint`) |
+| `Start(TcpTransportOptions? options = null)` | starts the accept loop; applies `options` to every accepted socket. Throws `InvalidOperationException` if already started |
+| `event Accepted` → `Action<IByteChannel>?` | fires per accepted connection. The **latest** subscriber is read on every accept — subscribing after `Start` still receives channels. An accepted connection with no subscriber is disposed immediately (no leak) and accepting continues |
+| `LocalEndpoint` → `EndPoint?` | bound endpoint (null before start) |
+| `ActiveConnectionCount` → `int` | current accepted-connection count (basis for `MaxConnections`) |
+| `Stop()` / `Dispose()` | stop accepting; existing established sessions are unaffected (they own their channels) |
+
+Session creation is always the app's job — do it synchronously inside `Accepted` (TCP's stream buffering makes later creation safe for data, but the callback pattern keeps ownership unambiguous).
+
+`MaxConnections` (see options): excess accepted sockets are closed immediately and never surface via `Accepted`; slots free when the channel is disposed.
+
+## `StreamByteChannel`
+
+The `IByteChannel` implementation wrapping a TCP connection. Use it directly only for custom pipelines (see `communication-shared` § Advanced):
+
+| Member | Contract |
+| --- | --- |
+| `StreamByteChannel(TcpClient client)` | wrap a connected `TcpClient` |
+| `StreamByteChannel(Stream stream, Socket socket)` | custom stream + socket pair |
+| `Socket` | underlying socket (e.g. for keep-alive inspection) |
+| `IsConnected` | `!disposed && Socket.Connected` (best-effort signal; real detection is read/write driven) |
+| `ReadAsync(Memory<byte>, CancellationToken)` / `WriteAsync(ReadOnlyMemory<byte>, CancellationToken)` | stream semantics, no message boundaries |
+| `Dispose()` | disposes stream + socket |
+
+## `TcpSession`
+
+```csharp
+public TcpSession(IByteChannel channel, IMessageConverter converter,
+                  Func<ISession, IMessageHandler> handlerFactory,
+                  MessageQueueOptions? queueOptions = null)
+```
+
+The session **owns** the channel and its pipeline — disposing the session disposes the channel. All send/disconnect semantics are the shared `ISession` contract (see `communication-shared`); `SendOptions` subclasses carry no meaning on TCP (plain `SendOptions` is an empty marker).
+
+## Options — `TcpTransportOptions`
+
+Given to `TcpConnector.ConnectAsync(..., options)` and `TcpListener.Start(options)`. `null` = all defaults.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `NoDelay` | `true` | sets TCP_NODELAY on connect/accept sockets. Keep it: the pipeline already coalesces queued frames into batched writes (`CoalesceLimitBytes`), so Nagle would only add latency. `false` leaves the OS default |
+| `KeepAlive` | `null` | `SocketKeepAliveOptions` — OS keep-alive probing; see below |
+| `MaxConnections` | `null` | concurrent-accept cap for the listener. Excess accepted sockets are closed immediately and never appear via `Accepted`; `ActiveConnectionCount` exposes the count; slots free on channel dispose. `0`/negative → `ArgumentOutOfRangeException` |
+| `ConnectTimeout` | `null` (OS default) | bounds the whole connect attempt — without it a black-holed host can hang on OS SYN retries (~21 s on Windows). Expiry → `ConnectAsync` returns `false`; independent of the `CancellationToken`. `0`/negative → `ArgumentOutOfRangeException` |
+| `Tls` | `null` (plain) | `TcpTlsOptions`; see TLS section |
+
+### `SocketKeepAliveOptions`
+
+| Field | Meaning |
+| --- | --- |
+| `Enabled` | apply SO_KEEPALIVE-style probing |
+| `IdleTime` | idle time before the first probe (OS-supported fields only) |
+| `Interval` | spacing between probes (OS-supported fields only) |
+
+- Applied via Windows `SIO_KEEPALIVE_VALS` IOControl, Linux raw options (`TCP_KEEPIDLE`=4 / `TCP_KEEPINTVL`=5), macOS idle `TCP_KEEPALIVE`(=16). **Unsupported fields are silently ignored** — a platform note, not an error.
+- It is a half-open-detection **assist** only: OS probing cannot tell a dead peer from an idle one in every topology, and it says nothing about application health. Keep an app-level ping message (see `communication-shared` § reconnect/heartbeat).
+
+## TLS — `TcpTlsOptions` (SslStream)
+
+Set `TcpTransportOptions.Tls` on both ends. The handshake completes **before any frame traffic and before `Accepted`** — sessions, pipelines, and framing are completely unaware of TLS.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `ServerCertificate` | `null` | listener-only (`X509Certificate`). Set → every accepted connection handshakes first; handshake failure or timeout closes that connection, frees the slot, and accepting continues |
+| `TargetHost` | `null` → uses `ConnectAsync`'s `host` | client-side SNI/name validation target; empty string refused |
+| `RemoteCertificateValidation` | `null` = OS validation (chain + name match; self-signed rejected) | client-side custom validation callback. **An always-true callback is forbidden (MITM)** — accept self-signed only via fingerprint matching |
+| `HandshakeTimeout` | 15000 | slowloris defense; `0`/negative refused. Client: timeout confirms connect failure (`false`). Server: connection dropped, accepting continues |
+
+### Failure semantics
+
+- Client: handshake rejection or timeout → `ConnectAsync` returns `false`.
+- Server: handshake failure/timeout → that connection is silently dropped; the accept loop continues; `MaxConnections` slot is reclaimed.
+- **TLS 1.3 / Schannel caveat**: the client rejecting the certificate can still let the *server-side* handshake complete, so the server sees `Accepted` for a connection the client is about to kill. The accepted handler must keep owning and cleaning up sessions exactly as usual.
+
+### Development self-signed certificates
+
+Server:
+
+```csharp
+using System.Security.Cryptography.X509Certificates;
+
+using X509Certificate serverCert = LoadDevCertificate();
+listener.Start(new TcpTransportOptions
+{
+    Tls = new TcpTlsOptions { ServerCertificate = serverCert },
+});
+```
+
+Client — accept the dev certificate by fingerprint (never `=> true`):
+
+```csharp
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+
+bool ok = await connector.ConnectAsync("localhost", 7777, new TcpTransportOptions
+{
+    Tls = new TcpTlsOptions
+    {
+        RemoteCertificateValidation = (_, cert, _, _) =>
+            cert is X509Certificate2 c &&
+            BitConverter.ToString(SHA256.Create().ComputeHash(c.GetRawCertData())).Replace("-", "")   // netstandard2.1-safe hex
+                == "<EXPECTED DEV FINGERPRINT HEX>",   // same format/case as your stored value
+    },
+});
+```
+
+Production: use a CA-issued certificate and the default OS validation (`RemoteCertificateValidation = null`), or pin a production fingerprint with the same pattern.
+
+## Exception & Error
+
+### Synchronous throws (TCP stack)
+
+| Exception | Where | Trigger |
+| --- | --- | --- |
+| `ArgumentNullException` | `TcpConnector.ConnectAsync` | `host == null` |
+| `ArgumentException` | `TcpTlsOptions.TargetHost` setter | empty string |
+| `ArgumentOutOfRangeException` | `TcpTransportOptions` setters | `0`/negative `MaxConnections`, `ConnectTimeout` |
+| `ArgumentOutOfRangeException` | `TcpTlsOptions` setter | `0`/negative `HandshakeTimeout` |
+| `InvalidOperationException` | `TcpListener.Start` | already started |
+
+All shared-layer throws (converter/handler/pipeline/session) apply unchanged — see `communication-shared` § Exception & Error.
+
+### Runtime failures and disconnects
+
+| Situation | Behavior |
+| --- | --- |
+| Clean peer close (FIN/EOF) | `Disconnected(Remote)` |
+| I/O error, reset | `Disconnected(Error)` with `Exception` attached |
+| Incomplete frame past `FrameTimeout` (30 s) | `Disconnected(Timeout)` (idle connections exempt) |
+| Malformed frame (length `<= 0`, over `MaxFrameLength`), deserialization failure | `Disconnected(Error)` (fail-closed) |
+| Connect timeout / refusal / TLS rejection | `ConnectAsync` → `false` (not an exception) |
+| Cancellation token fired during connect | `OperationCanceledException` |
+| Send after disconnect | **faulted Task** (`InvalidOperationException`), never a sync throw |
+| Serialization failure | only that item's flush faults; loop continues; session stays connected |
+| Handler throws | traced and isolated; receive loop continues |
+
+## Wrong usage → symptom → fix
+
+| Wrong usage | Symptom | Fix |
+| --- | --- | --- |
+| Reusing `connector.Channel` after a failed retry | stale disposed channel | `Channel` is nulled at attempt start; use only after `true` |
+| Concurrent `ConnectAsync` on one connector | unprotected in-flight attempts | sequential retries or fresh instance per attempt |
+| Ignoring the Task from `SendAsync` on a dying connection | silent message loss | `SendAndFlushAsync` for delivery-sensitive messages; observe the Task |
+| `InlineDispatch = true` with slow handlers | receive path stalls | keep the default (`false`) or offload work |
+| Always-true `RemoteCertificateValidation` | MITM | validate chain or pin fingerprint |
+| Assuming OS keep-alive replaces heartbeat | dead-peer detection gaps | app ping messages remain your job |
+| Expecting reconnect/session-restore | none exists | reconnect loop + new `TcpSession` (shared skill) |
+| Serializing to an empty payload | send rejected (flush faults) — indistinguishable from EOF | never produce empty payloads |
+
+## Advanced
+
+- **Coalescing + NoDelay**: queued frames are batched up to `CoalesceLimitBytes` (65,536) into single writes; `NoDelay = true` ships each batch immediately. This combination is why the library turns Nagle off by default.
+- **Keep-alive tuning**: `IdleTime`/`Interval` only apply where the OS supports them; verify per target platform rather than assuming.
+- **Session-level tuning**: pass `MessageQueueOptions` as the last `TcpSession` argument —
+
+```csharp
+var session = new TcpSession(channel, converter, s => new ChatHandler(s), new MessageQueueOptions
+{
+    MaxPendingMessages = 20_000,      // deeper send/handler queue (async backpressure wait at the cap)
+    CoalesceLimitBytes = 32 * 1024,   // smaller write batches → lower latency, more syscalls
+    FrameTimeout      = TimeSpan.FromSeconds(15),  // tighter slowloris deadline
+    MaxFrameLength    = 8 * 1024 * 1024, // raise only if your converter needs bigger messages (abs cap 64 MB)
+});
+```
+
+- **Accept-loop monitoring**: `listener.ActiveConnectionCount` reflects the `MaxConnections` basis — log it to watch for connection-exhaustion attempts; excess accepts are closed before you ever see them.
+- **Threading**: the receive loop reads the channel on one path; handlers run on the pipeline's dispatch queue (or inline when `InlineDispatch = true`). `Accepted` handlers run on the accept loop — keep them fast, create the session and return.
+- **Production checklist (TCP-specific)**: TLS on for anything non-local; validate certificates (never always-true); `MaxConnections` as a connection-exhaustion defense; `ConnectTimeout` to bound black-holed connects; sanitize exception text in logs (peer-controlled content appears in `Exception.Message`).
+- **Reconnect**: full canonical loop in `communication-shared` § Advanced — swap `CreateConnector`/`CreateSession` for the TCP types above.
+
+## Related skills
+
+- `communication-shared` — sessions, pipeline, converter/handler, framing, tuning, disconnect semantics.
+- `communication-rudp` — unreliable-ordered transport with delivery methods, DTLS, CRC32c.

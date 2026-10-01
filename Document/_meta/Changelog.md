@@ -3,12 +3,27 @@ project: DS_Communication
 type: overview
 status: draft
 tags: [meta, changelog]
-updated: 2026-09-22
+updated: 2026-09-30
 ---
 
 # Changelog
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
+
+## 2026-09-30 (스킬 스택별 분할 — Shared·TCP·RUDP)
+
+- 통합 사용서 스킬 `skills/communication/SKILL.md`를 삭제하고 3개 완결 매뉴얼로 분할 — `skills/communication-shared/`(세션·파이프라인·컨버터/핸들러·프레이밍·큐 튜닝·커스텀 채널, 291줄), `skills/communication-tcp/`(TCP 전체: 옵션 필드별 표·SslStream TLS·완전 예제, 298줄), `skills/communication-rudp/`(배달 방식·DTLS·CRC32c·폴링 모델·MTU 가드·잘못된 사용, 265줄). 각 250줄 이상, 스택별 공개 멤버 전수 커버, 스킬 간 상호 참조. Source/ 코드 재대조 검증 포함
+- `AGENTS.md` 원칙 1의 Skills 갱신 대상 경로를 분할 스킬로 교체(계층별 매핑) → ADR [[../05-Decisions/0012-skill-split-by-stack|0012-skill-split-by-stack]] (ADR 0011의 규칙은 유지, 대상 경로만 대체)
+
+## 2026-09-30 (Skills 동기화 규칙 — AGENTS.md)
+
+- `AGENTS.md` 핵심 원칙 1 "문서 우선"에 Skills 갱신 규칙 추가 — 공개 계약(API 시그니처·동작·예외 계약·옵션 기본값)이 바뀌는 기능 변경 시 `skills/communication/SKILL.md`를 같은 세션에서 반영(외부 관찰 불가 변경은 생략 가능, 사유 보고). 수정 대상은 AGENTS.md 단일 파일로 한정 — doc-guard 훅·doc-sync 스킬·HARNESS.md 무변경 (사용자 결정) → ADR [[../05-Decisions/0011-agents-skill-sync-rule|0011-agents-skill-sync-rule]]
+
+## 2026-09-30 (에이전트용 사용서 스킬 신규)
+
+- `skills/communication/SKILL.md` 신규 — 이 라이브러리를 다른 프로젝트에서 쓰는 **에이전트 사용자 관점**의 사용서를 Agent Skills 표준(pi·Claude Code·Codex 공통 frontmatter) 단일 파일(영어)로 작성. 필수 3섹션(Overview·Exception & Error·Advanced) + Quick Start·Sending and Receiving·Security & Production Checklist·Known Limits. 전 공개 타입(30종) 커버, 동기 throw vs faulted Task/단절 분류표, 잘못된 사용→증상→수정표, 튜닝 옵션 전반. 내용은 `Document/` 문서 기반 + `Source/` 코드 대조 검증
+- reviewer 서브에이전트 4라운드 검토 — 1~3라운드 [권장] 이슈 8건(예외 관측 경로 분류 오류: MTU 가드·DTLS 청킹·핸드셰이크 실패·IOE는 동기 throw가 아닌 faulted send/단절로 귀결, `NotSupportedException` 트리거 정정, `InvalidOperationException` 트리거 누락분, 직접 파이프라인 생성 시 `Start()` 1회 호출 누락, `ConnectionKey`/`TargetHost` 예외 유형 분류)을 모두 수용·수정, 4라운드 CLEAN
+- 라이브러리 코드·문서 본문 무변경 (신규 스킬 파일 1개만 추가)
 
 ## 2026-09-22 (코드 주석·예외 메시지 전면 영어화)
 
