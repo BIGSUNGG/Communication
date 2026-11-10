@@ -3,7 +3,7 @@ project: DS_Communication
 type: overview
 status: stable
 tags: [review, risk, production, security, performance]
-updated: 2026-09-13
+updated: 2026-11-10
 ---
 
 # Commercial Risk Scan — 상용 유니티 서버 엔진 투입 시 문제점 스캔 (2026-09-13)
@@ -22,7 +22,7 @@ updated: 2026-09-13
 | # | 분류 | 심각도 | 한 줄 | 코드 근거 |
 | --- | --- | --- | --- | --- |
 | R1 | 보안 | 높음 | TCP 침묵 연결이 슬롯을 **영구 점유** (기본값 배포 시) | `FrameTimeout`은 부분 프레임 도착 후에만 개시(`LengthPrefixFrameReader.ReadFrameAsync`의 `_end-_offset>0` 조건), `KeepAlive` 기본 null, idle 타임아웃 부재 |
-| R2 | 보안 | 높음 → **2.7.0 완화** | RUDP TLS `TargetHost` 검증은 **이름만 비교** — 체인·유효기간 미검사 → 자체서명 인증서로 MITM 가능. **→ 2.7.0: 옵트인제+만료검사로 폐쇄(핀닝 권장은 유지)** | `RudpDtlsHandshake.MatchesHost` (SAN/CN 일치 검사만 존재) |
+| R2 | 보안 | 높음 → **[해결]** 2.7.0 | RUDP TLS `TargetHost` 검증은 **이름만 비교** — 체인·유효기간 미검사 → 자체서명 인증서로 MITM 가능. **→ 2.7.0: 옵트인제+만료검사로 폐쇄(핀닝 권장은 유지)** | `RudpDtlsHandshake.MatchesHost` (SAN/CN 일치 검사만 존재) |
 | R3 | 보안 | 높음 | RUDP 기본 평문 + **공개 기본 연결 키** — 키는 연결 요청에 평문 송신 | `RudpTransportOptions.DefaultConnectionKey = "DS_Communication.RUDP"`(공개 상수), LiteNetLib 와이어 프로토콜 |
 | R4 | 보안 | 높음 | **인증 전 자원 소모** — 클라이언트 인증 전 ECDHE 핸드셰이크 CPU·역직렬화 CPU, per-IP/레이트 제한 없음, `MaxConnections` 기본 null | TCP `clientCertificateRequired:false`, DTLS `GetClientCredentials()=>null!`, `OnConnectionRequest` 무제한 수용(옵션 미설정 시) |
 | R5 | 속도 | 높음 | RUDP 송신 **바이트 기반 백프레셔 부재** — 느린 피어에 GB급 누적 가능 | `SendLoopMessageAsync`가 `_peer.Send`(LiteNetLib 내부 큐 즉시 삽입) 후 슬롯 반환; LiteNetLib 내부 송신 큐는 바이트 상한 없음 |
@@ -33,7 +33,37 @@ updated: 2026-09-13
 | R10 | 속도 | 중간 | 세션당 수신 버퍼 64KB 선할당 — 대규모 CCU 메모리 배수 | `LengthPrefixFrameReader.DefaultBufferSize = 64*1024` |
 | R11 | 운영 | 중간 | 관측성 Trace뿐 — 메트릭·카운터 없음, Unity 서버 기본 무출력 | 전 코드베이스 `Trace.Trace*` 만 존재 |
 | R12 | 보안 | 낮음 | TCP 클라이언트 `checkCertificateRevocation:false` — 폐기 검사 생략(핀닝 쓰면 무관) | `TcpConnector.ConnectAsync`의 `AuthenticateAsClientAsync(..., false)` |
-| R13 | 속도 | 낮음 | DTLS 핸드셰이크 연결마다 개인키 내보내기·`SecureRandom` 재생성(캐싱 없음), 수신 레코드당 `ToArray()` 할당 | `RudpDtlsServer` ctor, `RudpDtlsTransport.OnRecordReceived` |
+| R13 | 속도 | 낮음 | DTLS 핸드셰이크 연결마다 개인키 내보내기·`SecureRandom` 재생성(캐싱 없음), 수신 레코드당 `ToArray()` 할당 (송신 측 복사는 제거됨 — 부분 해결) | `RudpDtlsServer` ctor, `RudpDtlsTransport.OnRecordReceived` |
+| R14 | 구조 | 높음 | **`Disconnected` 늦은 구독 재생 레이스** — 통지가 예외·로그 없이 영구 유실 | `Session.cs:134`(`Interlocked.Exchange` 먼저) vs `:143`(`_finalDisconnectArgs` 대입이 그 뒤) → 그 창에 구독하면 재생 인자 null |
+| R15 | 보안 | 높음 | **RUDP 서버 `MaxConnections` 슬롯 누수** — `OnPeerConnected` 이전에 사라진 피어의 예약 슬롯이 반납되지 않음 → 기본 키(R3)로 cap 고갈 후 프로세스 재시작 전 복구 불가 | `RudpNetHost.cs:260`(증가) vs `:349-358`(채널 없는 피어는 `PeerFailed`만 호출, 감소 없음) |
+| R16 | 구조 | 높음 | **DTLS 수신 pump가 치명 예외에서 조용히 종료** — `IsConnected()==true` 인 채 수신만 영구 정지, `Disconnected` 미발생 | `RudpTlsChannel.cs:232` `catch (Exception) { return; }`, `_disposed`는 0 유지 |
+| R17 | 속도 | 높음 | **DTLS 핸드셰이크가 ThreadPool 스레드를 블로킹 점유** — 동시 수 상한 없음(기본 `MaxConnections=null`), 최대 15초 → 폭주·지연 피어로 풀 고갈 시 전 세션 지연 | `RudpDtlsTransport.cs:78` 동기 `_available.Wait`, `RudpDtlsHandshake.cs:26` `Task.Run`, `RudpNetHost.cs:322` 연결당 실행 |
+| R18 | 보안 | 중간 | **DTLS 수신 중간 큐 무제한** — 폴링 스레드가 레코드 사본을 무한 `ConcurrentQueue`에 적재(다른 큐는 모두 상한) → 원격 메모리 소진 | `RudpDtlsTransport.cs:28,177`, 소비자 `RudpTlsChannel.cs:195-207` |
+| R19 | 보안 | 중간 | **Named Pipe 접근제어·서버 신원 미구성** — `PipeSecurity`/`CurrentUserOnly`/인스턴스 상한 옵션 없음, 커넥터는 이름만 신뢰(스쿼팅·스푸핑) | `IpcListener.cs:111,115`, `IpcConnector.cs:36` |
+| R20 | 속도 | 중간 | **프레임 리더 버퍼가 최대 2배(≤8MB)로 확장된 뒤 축소되지 않음** — 1MB 초과는 LOH 직행, 연결 수명 동안 유지 | `LengthPrefixFrameReader.cs:118,192`(배증), `:170` 축소 없음, `:217` Dispose가 풀 반환 안 함 |
+| R21 | 속도 | 중간 | **DTLS 세션당 65,507B 비풀 버퍼를 수립 직후 즉시 할당** — 1만 CCU면 ~640MB | `RudpTlsChannel.cs:197` `new byte[MaxRecordSize]` |
+| R22 | 구조 | 중간 | **세션 ctor 예외 시 channel/host 누수** — `handlerFactory`가 `AttachPipeline`보다 먼저 평가되어 throw 시 채널 미정리(RUDP는 폴링 스레드+소켓 잔류) | `TcpSession.cs:28`, `RudpSession.cs:44`, `IpcSession.cs:28` |
+| R23 | 구조 | 중간 | **`Disconnected` 통지·teardown이 전송 스레드에서 인라인 실행** — RUDP는 호스트당 공유 폴링 스레드라 앱 구독자가 전 세션 수신을 정지시킬 수 있음 | `Session.cs:171`, `RudpNetHost.cs:349-358`, `RudpMessageChannel.cs:128-170` |
+| R24 | 구조 | 중간 | **리스너 종료 계약 비대칭** — `TcpListener.Dispose()`는 수용 세션을 남기고, `RudpListener.Stop()`은 전부 끊는다 | `TcpListener.cs:57-92` vs `RudpNetHost.cs:127-160` |
+| R25 | 운영 | 중간 | **`SendAsync` 격리된 송신 실패를 관측할 신호 없음** — 4MB 초과·직렬화 실패 항목이 Trace 한 줄 외에 사라짐 | `MessagePipeline.cs:264-290,626-631` |
+| R26 | 보안 | 낮음 | IPC 커넥터 기본 타임아웃이 무한 + `Task.Run` 블로킹 → 재접속 루프에서 스레드풀 고갈 | `IpcConnector.cs:53-54` |
+| R27 | 보안 | 낮음 | DTLS 송신 청크 버퍼의 평문이 `ArrayPool`에 잔류(clearArray 없이 반납) | `RudpTlsChannel.cs:127,140` |
+| R28 | 보안 | 낮음 | TLS 프로토콜 하한을 지정할 수단 없음(`SslProtocols.None` 하드코딩) | `TcpListener.cs:222`, `TcpConnector.cs:103` |
+| R29 | 보안 | 낮음 | 미등록 메시지 타입마다 무제한 `TraceWarning`(다른 로그 경로는 1초 스로틀) | `MessageHandler.cs:88` |
+| R30 | 속도 | 낮음 | 소켓 read마다 linked `CancellationTokenSource` + `CancelAfter` 타이머 생성/폐기 | `LengthPrefixFrameReader.cs:140-148` |
+| R31 | 구조 | 낮음 | 내부 유틸 `SignalGate`가 public 표면에 노출 | `SignalGate.cs:11` |
+
+## 리뷰 라운드 1 (2026-11-10) — 신규 R14~R31
+
+모델: 리뷰 3역할(보안·속도·구조) = `opencode-go/deepseek-v4.1-flash` (pi-crew `modelAttempts`로 확인). 검토 커밋 `3d4110c` 코드 전체(전송별 diff 아님).
+
+- 보안 리뷰: `ISSUES` — 신규 중간 2건(R18, R19), 낮음 4건(R26~R29). R2는 코드로 폐쇄 확인.
+- 속도 리뷰: `ISSUES` — 신규 높음 1건(R17), 중간 2건(R20, R21), 낮음 1건(R30).
+- 구조 리뷰: `ISSUES` — 신규 높음 3건(R14, R15, R16), 중간 4건(R22~R25), 낮음 1건(R31).
+
+기존 항목 상태 갱신: R2 `[해결]`(2.7.0 폐쇄, 코드·테스트 3종 확인), R4 **부분**(슬롯 예약·회수는 구현·테스트됨 — 남은 것은 기본값·per-IP 레이트·인증 전 역직렬화), R13 **부분**(송신 측 `ToArray` 제거됨, 수신 레코드당 할당·핸드셰이크 키 내보내기 잔존), R11 **구조 원인 2분할**(메트릭 부재 + 개별 송신 실패 관측 수단 부재 → R25).
+
+설계·수정 계획: [[../05-Decisions/0014-commercial-hardening-batch|ADR 0014]]. 라운드 기록: `artifacts/commercial-hardening/review-ledger.md`.
 
 ## 높음 상세
 
