@@ -78,6 +78,7 @@ updated: 2026-11-10
 | R | 회귀 테스트 (Test/Communication.Tests) |
 | --- | --- |
 | R1 | `FramingTests.IdleConnection_IsNotSubjectToFrameTimeout`, `KeepAliveApplicatorTests.Enabled_WithValues_SetsKeepAlive_WithoutThrowing`, `Connect_WithKeepAliveOptions_RoundTrips` |
+| R2 | `RudpTlsTests.TargetHost_WithoutOptIn_RejectsByNameOnlyDefault`, `TargetHost_OptIn_ValidCertificate_Connects`, `TargetHost_OptIn_ExpiredCertificate_RejectsConnection`, `TargetHost_Mismatch_RejectsConnection` |
 | R3 | `RudpLoopbackTests.Listener_PlaintextDefaultKey_Start_Throws`, `DefaultConnectionKey_WarnsAtListenerStart_WithoutLeakingKey` |
 | R5 | `MessagePipelineTests.SendAsync_TransportRefusal_IsolatesMessage_KeepsSessionAlive` |
 | R6 | `MessagePipelineTests.Receive_BytesOverCeiling_DisconnectsWithFlowControl` |
