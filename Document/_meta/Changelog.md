@@ -12,6 +12,8 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 ## 2026-11-10 (상용 하드닝 배치 1)
 
+- **R11 관측성(부분 수용)** — 메트릭은 `MessagePipeline.SentCount`/`SendFailedCount`/`DroppedCount`와 리스너 `ActiveConnectionCount`만 노출하고, 큐 깊이·끊김 사유별 카운터는 앱 책임으로 남긴다. **R23(수용)** — RUDP `Disconnected`는 폴링 스레드에서 인라인 통지되며, 구독자를 가볍게 유지하는 것은 앱 책임이다(문서화).
+
 - **신규 옵션** — `MessageQueueOptions.MaxPendingReceiveBytes`(기본 32MB, 수신 디스패치 큐 바이트 상한, 초과 시 `FlowControl` 단절), `MessageQueueOptions.IdleTimeout`(기본 null, 절대 침묵 타임아웃).
 
 - **기본값 변경** — RUDP 재조립 상한(`MaxFragmentsCount` 기본값)이 LiteNetLib ≒90MB에서 **프레임 예산(4MB)에서 유도한 ≈3503분할(≈4.2MB)**로 내려갔다. `MessageQueueOptions.MaxFrameLength`를 4MB 넘게 올리는 앱은 `MaxFragmentsCount`·`RudpTlsOptions.MaxReassembledMessageLength`도 함께 올려야 한다(올리지 않으면 재조립 단계에서 대형 메시지가 버려진다).

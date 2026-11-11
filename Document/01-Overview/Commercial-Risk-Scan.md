@@ -57,6 +57,30 @@ updated: 2026-11-10
 
 리뷰 게이트: 보안 CLEAN 2회 연속(`92642c7`·`9f86bf7`), 속도 CLEAN 2회 연속(`3e47ab1`·`9f86bf7`), 구조 CLEAN 1회(`9f86bf7`). 세 리뷰어 동시 CLEAN 1라운드 확보 — 2라운드 연속을 위해서는 구조 확인 1회가 더 필요하다. 검증: `dotnet build -c Release` 오류 0, `dotnet test -c Release` 193/193.
 
+### `[해결]` 항목의 회귀 테스트 색인
+
+| R | 회귀 테스트 (Test/Communication.Tests) |
+| --- | --- |
+| R1 | `FramingTests.IdleConnection_IsNotSubjectToFrameTimeout`, `KeepAliveApplicatorTests.Enabled_WithValues_SetsKeepAlive_WithoutThrowing`, `Connect_WithKeepAliveOptions_RoundTrips` |
+| R3 | `RudpLoopbackTests.Listener_PlaintextDefaultKey_Start_Throws`, `DefaultConnectionKey_WarnsAtListenerStart_WithoutLeakingKey` |
+| R5 | `MessagePipelineTests.SendAsync_TransportRefusal_IsolatesMessage_KeepsSessionAlive` |
+| R6 | `MessagePipelineTests.Receive_BytesOverCeiling_DisconnectsWithFlowControl` |
+| R7 | `OptionsValidationTests`(기본값·검증), `CustomMaxFrameLength_OverLimitFrame_IsRejected` |
+| R9 | `RudpLoopbackTests.FourConcurrentClients_OnSingleListener_AllRoundTrip`(1ms 유지 경로) |
+| R10 | `FramingTests.LargeFrame_ShrinksBufferAfterConsumption`, `Dispose_ReturnsRentedBuffer` |
+| R12 | `TcpTlsTests.MinimumTlsVersion_Default_IsTls12`, `MinimumTlsVersion_AppliedToHandshake_Tls12OnlyConnect` |
+| R14 | `SessionTests.Disconnected_ConcurrentSubscribe_DuringDisconnect_IsNeverLost` |
+| R15 | `RudpLoopbackTests.Server_ReclaimsSlot_WhenPeerVanishesBeforeChannel` |
+| R16 | `RudpTlsTests.FaultedTransport_ReportsDisconnected_AndStopsReceiving` |
+| R17 | `RudpTlsTests.HandshakeGate_AtCap_RejectsWithoutAccept_AndFreesTheSlot`, `DisconnectDuringHandshake_SlotRecovered` |
+| R18 | `RudpTlsTests.InboundQueueOverflow_FailsClosed` |
+| R20 | `FramingTests.LargeFrame_ShrinksBufferAfterConsumption`, `Dispose_ReturnsRentedBuffer` |
+| R21 | `RudpTlsTests`(DTLS 수립·해제 경로), `OptionsValidationTests.RudpTlsOptions_MaxReassembledMessageLength_Defaults_And_Validates` |
+| R22 | `SessionTests.TcpSession_HandlerFactoryThrows_DisposesChannel`, `IpcSession_HandlerFactoryThrows_DisposesChannel` |
+| R24 | `TcpLoopbackTests.ListenerDispose_StopsAcceptedSessions`, `RudpListenerStopTests.ListenerStop_NotifiesLiveServerSessions_WithLocalReason` |
+| R25 | `MessagePipelineTests.SendAsync_TransportRefusal_IsolatesMessage_KeepsSessionAlive`, `SerializeFailure_ReleasesSlot_BackPressureNotShrunk` |
+| R26~R31 | `IpcStreamTests.Connect_AbsentPipe_FailsWithinTimeout`, `ListenerOptions_Defaults_AreCurrentUserOnlyAndUnbounded`, `MessageHandlerTests.HandleMessage_UnregisteredType_SkipsWithoutThrowing`, `FramingTests`, `SignalGateTests` |
+
 ## 리뷰 라운드 1 (2026-11-10) — 신규 R14~R31
 
 모델: 리뷰 3역할(보안·속도·구조) = `opencode-go/deepseek-v4.1-flash` (pi-crew `modelAttempts`로 확인). 검토 커밋 `3d4110c` 코드 전체(전송별 diff 아님).
