@@ -56,6 +56,8 @@ updated: 2026-11-10
 | R33 | 속도 | 중간 | DTLS 송신마다 대여 버킷 16KB 전체 소거(100B 메시지 = 160배 memset) | `RudpTlsChannel.cs:158` [해결] — 기록 구간(high-water)만 `Array.Clear` 후 반납 |
 | R34 | 구조 | 중간 | 바이트 채널 경로가 `MaxPendingReceiveBytes`를 계수하지 않는데 주석·문서는 전 경로 상한으로 서술 | `MessagePipeline.cs:488` [해결] — 적용 범위(메시지 지향 채널) 명시 + 주석 정정 |
 | R35 | 구조 | 중간 | 디스패치 루프와 종료 드레인이 45줄 중복(round-2 회귀 원인), 드레인 무테스트 | `MessagePipeline.cs:576` [해결] — `TryDeserializeReceived`/`DispatchInline` 단일화 + 드레인 테스트 |
+| R36 | 구조 | 중간 | 종료 드레인이 `Disconnected` 통지와 경합 — 통지 후에도 핸들러가 실행될 수 있었다 | `MessagePipeline.cs:186` [해결] — `Dispose`가 디스패치 워커 드레인을 기다린 뒤 반환(재진입 가드). 회귀 테스트 `MessagePipelineTests.Dispose_DrainsQueuedMessages_BeforeReturning` |
+| R37 | 구조 | 중간 | 주석이 실제 동작과 반대(RUDP pump 버퍼 "ciphertext", 폴링 스레드 "deserializes here") — 평문 소거 제거·스레드 계약 오해 유발 | `RudpTlsChannel.cs:230`, `RudpNetHost.cs:707` [해결] — 평문 복호 위치·디스패치 워커 변환을 주석에 정정 |
 
 **최종 판정(2026-11-11, 라운드 3 수정 후)**: 높음·중간 항목 R1·R3·R5·R6·R7·R9·R10·R12·R14~R18·R20~R22·R24·R25·R32~R35 = `[해결]`, R4·R11·R19·R23 = `[수용]`(앱 책임·가이드 링크 명시), 낮음 R8·R31 = `[수용]`, R13 = `[잔여]`, R26~R30 = `[해결]`.
 
@@ -89,6 +91,8 @@ updated: 2026-11-10
 | R33 | `RudpTlsTests`(DTLS 송신/수신 왕복 전체 — 반납 평문 미잔류 R27 속성 유지) |
 | R34 | `MessagePipelineTests`(수신 상한·주석 계약 — 문서 정정, 동작 회귀 없음) |
 | R35 | `MessagePipelineTests.ShutdownDrain_NeverHandsTheRawWrapperToTheHandler` |
+| R36 | `MessagePipelineTests.Dispose_DrainsQueuedMessages_BeforeReturning` |
+| R37 | 문서·주석 정정(동작 회귀 없음) — `RudpTlsTests`/`RudpLoopbackTests` 전체가 계약 유지 확인 |
 | R26~R31 | `IpcStreamTests.Connect_AbsentPipe_FailsWithinTimeout`, `ListenerOptions_Defaults_AreCurrentUserOnlyAndUnbounded`, `MessageHandlerTests.HandleMessage_UnregisteredType_SkipsWithoutThrowing`, `FramingTests`, `SignalGateTests` |
 
 ## 리뷰 라운드 1 (2026-11-10) — 신규 R14~R31

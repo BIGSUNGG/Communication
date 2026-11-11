@@ -704,7 +704,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
             if (_channels.TryGetValue(peer.Id, out RudpMessageChannel? channel))
             {
                 // The payload is valid only inside the callback (IMessageChannel contract) —
-                // the pipeline deserializes (copies) right here.
+                // the pipeline copies into a pooled buffer right here and deserializes on its dispatch worker.
                 channel.DeliverReceived(reader.GetRemainingBytesMemory());
             }
         }

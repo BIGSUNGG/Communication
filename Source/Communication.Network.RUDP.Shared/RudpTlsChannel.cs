@@ -227,7 +227,8 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
 
     private async Task PumpAsync()
     {
-        // Pooled receive buffer (R21) — the contents are ciphertext, so no clearing is required on return.
+        // Pooled receive buffer (R21) — `_dtls.Receive` writes *decrypted plaintext* here, so it is
+        // cleared before returning to the pool (R27). Do not drop that clearing.
         // 32KB covers a full TLS record plaintext (16,384B) with headroom. The old 65,507B
         // reservation was ~2x the real need and stayed resident for the session's lifetime (N-4).
         byte[] buffer = ArrayPool<byte>.Shared.Rent(PumpBufferSize);

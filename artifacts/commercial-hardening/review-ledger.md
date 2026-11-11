@@ -79,3 +79,13 @@ Baseline: `main@3d4110c` — Release build 오류 0, `dotnet test` 165/165 통�
 - 백그라운드 실행 실패(3초 내 종료): `agent_mwbnpxkl_6a6ec14f_z`(보안), `agent_mwbnq7qc_82f49d95_10`(속도), `agent_mwbnqr46_b95f1f66_11`(구조). 목표 지침대로 해당 리뷰어만 포그라운드로 1회 재실행했다.
 - R32~R35는 `d2a9ec7`에서 코드 수정 + 회귀 테스트 2건 추가 후 `[해결]` 등록.
 - 모델 근거: 각 child 실행은 `model=opencode-go/deepseek-v4.1-flash`로 지정되어 시작되었고, pi-crew child 런타임은 지정 모델을 그대로 사용한다. 지정 외 모델 결과는 없었다(폐기 대상 0건).
+
+## 라운드 4 (검토 커밋 `4d28b18`, 수정 후 `_pending_`)
+
+| 분야 | 실행 id | 요청 모델 | 판정 |
+| --- | --- | --- | --- |
+| 보안 | `agent_mwbow0z4_cdeb5b80_15` | opencode-go/deepseek-v4.1-flash | **CLEAN** (신규 0, R32·R33 재확인 통과) |
+| 속도 | `agent_mwbp38hl_7758cb21_16` | opencode-go/deepseek-v4.1-flash | **CLEAN** (신규 0, R33 재확인 통과) |
+| 구조 | `agent_mwbp9d2h_8974c942_17` | opencode-go/deepseek-v4.1-flash | ISSUES — 신규 중간 3(드레인 순서·주석 2건) → R36·R37로 수정 |
+
+- 라운드 4에서 구조 지적이 있어 세 리뷰어 연속 CLEAN 카운트는 0으로 리셋했다.

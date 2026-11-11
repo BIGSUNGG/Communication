@@ -63,6 +63,10 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 - **R34 [해결] 수신 바이트 상한 적용 범위 명확화** — `MaxPendingReceiveBytes`는 메시지 지향 채널(RUDP) 전용임을 XML·Configuration·Shared 스킬에 명시하고, 바이트 채널 경로가 인라인 대기한다는 주석의 반대 서술을 정정했다.
 - **R35 [해결] 디스패치/드레인 경로 단일화** — 두 경로가 45줄 중복(round-2 회귀의 원인)이던 역직렬화·렌트 반납·handler 호출을 `TryDeserializeReceived`/`DispatchInline`으로 통합. 회귀 테스트 `MessagePipelineTests.ShutdownDrain_NeverHandsTheRawWrapperToTheHandler`.
 
+### 리뷰 라운드 4 (R36·R37)
+- **R36 [해결] 종료 드레인 순서 고정** — `MessagePipeline.Dispose`가 디스패치 워커의 잔여 드레인을 기다린 뒤 반환한다(핸들러가 자기 세션을 Dispose하는 재진입은 건너뜀). 세션이 파이프라인 정리 후 `Disconnected`를 올리므로 "통지 후 핸들러 실행 없음"이 보장된다. 회귀 테스트 `MessagePipelineTests.Dispose_DrainsQueuedMessages_BeforeReturning`.
+- **R37 [해결] 계약 주석 정정** — RUDP pump 수신 버퍼가 복호된 평문임(반납 전 소거 필수)을 명시하고, 폴링 스레드가 복사만 하고 역직렬화는 디스패치 워커가 수행한다는 사실을 주석에 반영했다.
+
 ### IPC.Stream (R19·R26)
 
 - **R19 [해결 — 부분] 파이프 접근제어·서버 신원** — `IpcListenerOptions` 신규 타입: `CurrentUserOnly`(bool, 기본 `true` — Windows 전용, Unix 무시), `MaxInstances`(int, 기본 `-1` = 무제한, 양수면 동시성 상한). `new IpcListener(pipeName, IpcListenerOptions)` 오버로드 추가. **`MaxInstances` 기본이 1이 아닌 이유**: netstandard2.1에 `PipeOptions.FirstPipeInstance`가 없어 이름 선점을 원자적으로 할 수 없고, 기본 1이면 다중 클라이언트 IPC 서버가 직렬화된다 — 남는 공백은 앱 핸드셰이크(공유 비밀·피어 계정)로 메운다는 전제를 `Security`에 명시

@@ -249,6 +249,38 @@ public class MessagePipelineTests
         Assert.NotEmpty(handler.Messages); // the queued messages were converted, not dropped as wrappers
     }
 
+    /// <summary>
+    /// R36: Dispose drains queued messages before returning, so a session raises Disconnected only
+    /// after the last handler call — teardown code can assume no handler runs afterwards.
+    /// </summary>
+    [Fact]
+    public async Task Dispose_DrainsQueuedMessages_BeforeReturning()
+    {
+        var channel = new FakeMessageChannel();
+        var handler = new RecordingHandler();
+        var pipeline = new MessagePipeline(channel, new StringConverter(), handler);
+
+        int disconnected = 0;
+        pipeline.Disconnected += (r, e) => Interlocked.Increment(ref disconnected);
+        pipeline.Start();
+
+        for (int i = 0; i < 20; i++)
+        {
+            channel.RaiseReceived(Encoding.UTF8.GetBytes("m" + i));
+        }
+
+        await Task.Delay(20); // let the receive callbacks land in the queue
+        pipeline.Dispose();
+
+        // Everything queued before teardown was converted and handed to the handler before Dispose
+        // returned — nothing is delivered after this point, which is what the session contract says.
+        Assert.Equal(20, handler.Messages.Count);
+        Assert.All(handler.Messages, m => Assert.IsType<string>(m));
+        await Task.Delay(50);
+        Assert.Equal(20, handler.Messages.Count); // no late dispatch after teardown
+        Assert.True(disconnected <= 1);
+    }
+
     [Fact]
     public void Start_Twice_Throws()
     {
