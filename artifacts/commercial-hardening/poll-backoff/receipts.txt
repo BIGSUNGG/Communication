@@ -1,0 +1,33 @@
+# RUDP 폴링 유휴 감속 — 검증 영수증
+
+## 발견
+PollLoop의 백오프 분기가 도달 불가능한 죽은 코드였다:
+- `_channels.IsEmpty` → 15ms (선두 분기)
+- `_pollEvents != 0` → 1ms
+- `!_channels.IsEmpty` → 1ms   ← 접속이 있으면 항상 여기서 끝
+- `else` → 사다리 ...        ← 위 두 분기가 모든 경우를 덮어 도달 불가
+따라서 접속 중에는 상수·주석(PollBackoffIntervalsMs={1,5})과 달리 항상 1ms였다.
+
+## 변경 (Source/Communication.Network.RUDP.Shared/RudpNetHost.cs)
+- `NextPollIntervalMs(hasChannels, hadEvents, ref quietCycles)` 순수 판정 함수 추가
+  · 무접속 → 15ms, streak 0
+  · 이벤트 있음 → 1ms, streak 0 (부하 중 지연 불변)
+  · 조용한 사이클 누적 → QuietCyclesPerStep(100)마다 사다리 한 단계, 상한 5ms
+- PollLoop은 이 함수 결과로 Sleep (죽은 분기 제거)
+- `ponytail ceiling` 주석 갱신: 상한 5ms(200 wakeup/s), 상향 시 QuietCyclesPerStep을 올리라는 조건 명시
+
+## 회귀 고정 (Test/Communication.Tests/RudpPollBackoffTests.cs)
+- NoChannels_PollsAtIdleInterval_AndResetsStreak
+- Event_AlwaysKeepsActiveInterval_EvenWithALongStreak  ← "부하 중 추가 지연 없음" 계약
+- QuietStreak_StaysActiveUntilTheStepBoundary_ThenBacksOffToTheCap
+- AfterBackoff_TheNextEventRestartsTheStreak_SoLoadNeverInheritsTheIdleCeiling
+- 음성 대조: 감속 분기를 제거(항상 1ms) → 1건 실패 (control-fixed-1ms.xml) → 복원
+
+## 실행
+- RUDP 폴링+루프백+컨넥트 스톰: 31/31 통과 (rudp-tests.xml)
+- 전체 스위트 2회: 224/224 통과, 실패 0 (full-suite-1.xml, full-suite-2.xml)
+- 전체 재빌드: 경고 7(기존) / 오류 0
+
+## 트레이드오프
+- 진짜 유휴(접속은 있으나 트래픽 없음) 100ms 이후 첫 패킷은 최대 ~4ms 추가 대기(5ms 상한)
+- 트래픽이 흐르는 동안에는 이벤트가 streak를 리셋하므로 추가 지연 없음(테스트로 고정)

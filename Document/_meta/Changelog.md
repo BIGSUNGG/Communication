@@ -10,6 +10,10 @@ updated: 2026-11-11
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-11 — RUDP 폴링 유휴 감속(적응형 백오프) (R9)
+
+`PollLoop`은 주석·상수(`PollBackoffIntervalsMs = { 1, 5 }`)와 달리 실제로는 접속이 있으면 항상 1ms로 돌았다 — 백오프 분기가 `_channels.IsEmpty` 분기와 겹쳐 도달 불가능한 죽은 코드였고, 5ms 백오프는 REG-5(지연) 이유로 한 번 되돌려진 상태였다. 사다리를 실제로 배선했다: **이벤트가 있으면 항상 1ms**, 접속이 있는 채로 100사이클(≈100ms) 연속 무이벤트면 5ms(상한), 무접속이면 기존 15ms. 어떤 이벤트든 `_quietPollCycles`를 0으로 되돌리므로 부하 중에는 감속이 보이지 않고, 진짜 유휴일 때만 wakeup이 1000/s → 200/s로 줄어든다. 판정은 순수 함수 `NextPollIntervalMs`로 분리해 벽시계 없이 고정: `RudpPollBackoffTests` 4건(무접속·이벤트 우선·경계·복귀), 고정 1ms로 되돌리는 음성 대조에서 1건 실패 확인(복원·미커밋). RUDP 루프백·컨넥트 스톰 포함 전체 224/224 통과.
+
 ## 2026-11-11 — DTLS 송신 경로 레코드당 옵션 할당 제거 (R13 송신 측)
 
 `RudpDtlsTransport.Send`의 두 오버로드가 레코드마다 `new RudpSendOptions(...)`를 만들어 청크당 24B의 가비지를 생성하고 있었다 — `RudpSendOptions`는 이미 배달 방식별 공유 인스턴스를 제공하는데(`ReliableOrdered` 등) DTLS 경로만 이를 쓰지 않았다. 배달 방식 → 공유 인스턴스 해석기(`SharedOptions`)를 두어 송신 steady-state에서 우리 계층의 할당을 없앴다. 측정(512B 페이로드, 트랜스포트 `Send` 500회, `GC.GetAllocatedBytesForCurrentThread`): 레코드당 생성 시 632B/전송 → 공유 인스턴스 사용 시 608B/전송(차이 24B = 옵션 객체 1개). 남은 608B는 LiteNetLib 내부 비용이며 우리 계층 밖이다. 청크 버퍼는 이미 호출당 1회 pooled 대여(`RudpTlsChannel.SendAsync`)이고, 수신 측 `ToArray()`(R13 잔여)는 이번 범위 밖. 회귀 고정: `RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances`(5개 배달 방식) + `_UnknownMethod_FallsBackToReliableOrdered` — 레코드당 생성으로 되돌리면 6건 모두 실패함을 확인(복원·미커밋). DTLS 23/23·전체 220/220 통과.

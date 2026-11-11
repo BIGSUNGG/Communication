@@ -28,17 +28,22 @@ namespace Communication.Network.RUDP;
 /// </remarks>
 internal sealed class RudpNetHost : INetEventListener, IDisposable
 {
-    // Poll cadence. An event-free cycle backs the sleep off along the ladder below (R9) so an
-    // idle-but-connected host stops waking ~1000 times per second; any event (receive, connect,
-    // disconnect, latency update) resets it to the shortest interval. With zero connections the
-    // loop always polls at the idle interval — ≤15ms extra delay for a connect request is
-    // negligible vs handshake RTT.
+    // Poll cadence. Under traffic the loop stays at 1ms; a sustained quiet streak with live
+    // channels walks the ladder below, so an idle-but-connected host stops waking ~1000 times per
+    // second. Any event (receive, connect, disconnect, latency update) — or the app sending — resets
+    // it to the shortest interval immediately, so the backoff never shows up under load.
     private const int ActivePollIntervalMs = 1;
     private const int IdlePollIntervalMs = 15;
 
-    /// <summary>Backoff ladder for event-free poll cycles — the last entry is the cap.</summary>
-    // Latency budget: a sparse-traffic packet may wait at most one backoff interval, so the
-    // active ladder stops at 5ms — 15ms is reserved for a host with no channels at all (REG-5).
+    /// <summary>Quiet cycles at 1ms before the loop takes one ladder step (~100ms of silence).</summary>
+    // ponytail ceiling: a quiet streak is the only thing that costs latency — one full streak at
+    // 1ms before any step, so a sparse-but-live session pays nothing. The ladder caps at 5ms
+    // (200 wakeups/s, 5x fewer than a fixed 1ms loop); the no-channel interval stays 15ms and is
+    // never used while a connection exists (REG-5). Raise QuietCyclesPerStep, not the cap, if
+    // wakeups still matter more than the first-packet delay after true idle.
+    private const int QuietCyclesPerStep = 100;
+
+    /// <summary>Backoff ladder for sustained event-free poll cycles — the last entry is the cap.</summary>
     private static readonly int[] PollBackoffIntervalsMs = { ActivePollIntervalMs, 5 };
 
     private readonly NetManager _manager;
@@ -69,6 +74,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     private int _disposed;
     private long _lastHandshakeRejectLogMs; // throttles the handshake-rejection warning to one line per second
     private int _pollEvents; // set by any event callback on the polling thread — resets the poll backoff (R9)
+    private int _quietPollCycles; // consecutive event-free cycles with live channels — drives the backoff ladder
     private long _lastPollErrorTick; // throttles repeated polling-error logs (once per second)
     private long _lastNetworkErrorTick; // throttles socket-error logs (ICMP unreachable storms etc.) to once per second
 
@@ -394,7 +400,6 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     /// <summary>The dedicated polling thread — one loop per host, so thread count does not grow with connections.</summary>
     private void PollLoop()
     {
-        int backoffStep = 0; // index into PollBackoffIntervalsMs — advances on event-free cycles
         while (_running)
         {
             Volatile.Write(ref _pollEvents, 0);
@@ -416,33 +421,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
                 }
             }
 
-            int sleepMs;
-            if (_channels.IsEmpty)
-            {
-                // Empty host: poll slowly — nothing to lose but connect-request latency.
-                sleepMs = IdlePollIntervalMs;
-                backoffStep = 0;
-            }
-            else if (Volatile.Read(ref _pollEvents) != 0)
-            {
-                sleepMs = ActivePollIntervalMs;
-                backoffStep = 0; // traffic — go back to the low-latency interval
-            }
-            else if (!_channels.IsEmpty)
-            {
-                // Connected peers: keep the low-latency interval. Backing off here would add up to
-                // 5ms of socket-drain latency to sparse game traffic (REG-5).
-                sleepMs = ActivePollIntervalMs;
-                backoffStep = 0;
-            }
-            else
-            {
-                sleepMs = PollBackoffIntervalsMs[backoffStep];
-                if (backoffStep < PollBackoffIntervalsMs.Length - 1)
-                {
-                    backoffStep++;
-                }
-            }
+            int sleepMs = NextPollIntervalMs(!_channels.IsEmpty, Volatile.Read(ref _pollEvents) != 0, ref _quietPollCycles);
 
             try
             {
@@ -453,6 +432,31 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
                 return; // woken by Stop() — exit
             }
         }
+    }
+
+    /// <summary>
+    /// Sleep length for the next poll cycle. Any event — or a host with no channels — resets the
+    /// ladder, so only a sustained quiet streak with live channels back off; traffic always polls at
+    /// <see cref="ActivePollIntervalMs"/>. Pure and side-effect-free apart from the streak counter,
+    /// so the cadence contract is testable without wall-clock timing.
+    /// </summary>
+    internal static int NextPollIntervalMs(bool hasChannels, bool hadEvents, ref int quietCycles)
+    {
+        if (!hasChannels)
+        {
+            quietCycles = 0;
+            return IdlePollIntervalMs; // nothing to lose but connect-request latency
+        }
+
+        if (hadEvents)
+        {
+            quietCycles = 0;
+            return ActivePollIntervalMs; // traffic — stay on the low-latency interval
+        }
+
+        quietCycles++;
+        int step = Math.Min(PollBackoffIntervalsMs.Length - 1, quietCycles / QuietCyclesPerStep);
+        return PollBackoffIntervalsMs[step];
     }
 
     // ---- INetEventListener (called on the polling thread) ----

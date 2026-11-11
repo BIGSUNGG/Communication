@@ -21,7 +21,7 @@ updated: 2026-10-01
 | `RudpDeliveryMethod` | RUDP 패킷 전송 방식 5값 — `ReliableUnordered`=0, `Sequenced`=1, `ReliableOrdered`=2, `ReliableSequenced`=3, `Unreliable`=4. LiteNetLib `DeliveryMethod`와 같은 이름·값이지만 공개면은 이 enum이다(내부 매핑). |
 | `RudpTransportOptions` | RUDP 전송 옵션 — `MaxConnections`·`DisconnectTimeout`·`ConnectionKey`·`IPv6`. |
 | IPC.Stream | 같은 머신 프로세스 간 Named Pipe 전송(`System.IO.Pipes`) — Windows 파이프 인스턴스 다중 수락 / Unix 파이프명당 활성 1개. `IpcConnector`·`IpcListener`·`IpcSession`·`IpcTransportOptions` — [[0013-ipc-stream-named-pipe]]. |
-| RUDP 폴링 스레드 | 호스트(리스너/커넥터)당 **1개**의 전용 스레드. `PollEvents()`를 드레인하며(접속 중 1ms·무접속 15ms 백오프) 접속 수와 무관하게 고정. 앱 핸들러는 세션별 디스패치 큐에서 돈다 — [[0007-rudp-three-way-split-and-polling]]. |
+| RUDP 폴링 스레드 | 호스트(리스너/커넥터)당 **1개**의 전용 스레드. `PollEvents()`를 드레인하며 주기: **이벤트가 있으면 항상 1ms**, 접속이 있는 채로 **100사이클(≈100ms) 연속 조용**하면 5ms로 감속(상한), 무접속이면 15ms. 어떤 이벤트든 즉시 1ms로 복귀하므로 부하 중 지연은 그대로다. 접속 수와 무관하게 스레드 1개 — [[0007-rudp-three-way-split-and-polling]]. |
 | Converter | `Serialize(object, IBufferWriter<byte>)` / `Deserialize(ReadOnlySpan<byte>)`. |
 | Handler | `void HandleMessage`만. [[Handler]] |
 | Coalesce / SendAndFlush | 배치 Write / wire await. |
