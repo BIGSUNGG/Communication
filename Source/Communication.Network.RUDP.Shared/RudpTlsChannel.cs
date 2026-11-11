@@ -27,20 +27,21 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
     private const int MaxRecordPlaintext = 16_384; // TLS spec record plaintext cap (compressed length, uint16)
     private const int EnvelopeSize = 3; // [flags(1)][len(2)] — internal envelope for chunking/boundary preservation
     private const int ChunkDataSize = MaxRecordPlaintext - EnvelopeSize;
-    private const int MaxMessageLength = 64 * 1024 * 1024; // receive reassembly cap — same basis as the TCP absolute cap
     private const byte FlagStart = 0x01; // this record starts a message
     private const byte FlagEnd = 0x02; // this record ends a message (Start|End for a single-record message)
 
     private readonly RudpMessageChannel _inner;
     private readonly RudpDtlsTransport _transport;
     private readonly DtlsTransport _dtls;
+    private readonly int _maxMessageLength; // receive reassembly cap — from RudpTlsOptions (bounded near MaxFrameLength)
     private readonly object _gate = new();
     private readonly Task _pump;
     private int _disposed;
     private int _pumpFailed; // 0 = healthy, 1 = the receive pump already failed closed
 
-    internal RudpTlsChannel(RudpMessageChannel inner, RudpDtlsTransport transport, DtlsTransport dtls)
+    internal RudpTlsChannel(RudpMessageChannel inner, RudpDtlsTransport transport, DtlsTransport dtls, int maxReassembledMessageLength)
     {
+        _maxMessageLength = maxReassembledMessageLength;
         _inner = inner;
         _transport = transport;
         _dtls = dtls;
@@ -351,7 +352,7 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
             return; // chunk without a start — discard (impossible on a reliable stream; tamper defense)
         }
 
-        if ((long)_pendingLength + declared > MaxMessageLength)
+        if ((long)_pendingLength + declared > _maxMessageLength)
         {
             FailProtocol($"Reassembly cap exceeded ({_pendingLength + declared} bytes)");
             return;
@@ -359,7 +360,7 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
 
         if (_pendingLength + declared > _pendingMessage.Length)
         {
-            int grown = Math.Max(_pendingMessage.Length * 2, _pendingLength + declared);
+            int grown = Math.Min(_maxMessageLength, Math.Max(_pendingMessage.Length * 2, _pendingLength + declared));
             byte[] resized = new byte[grown];
             Buffer.BlockCopy(_pendingMessage, 0, resized, 0, _pendingLength);
             _pendingMessage = resized;

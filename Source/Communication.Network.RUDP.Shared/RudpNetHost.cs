@@ -85,10 +85,10 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         // Reassembly ceiling (R7): LiteNetLib's default fragment cap (~65k fragments ≈ 90MB) is
         // far above the pipeline's MaxFrameLength, so memory is already committed during
         // reassembly — long before the pipeline-level frame check can reject the message.
-        if (options?.MaxFragmentsCount is { } maxFragments)
-        {
-            _manager.MaxFragmentsCount = (ushort)Math.Min(maxFragments, ushort.MaxValue);
-        }
+        // Reassembly ceiling: an explicit value wins; otherwise derive a bound from the frame limit
+        // so the default deployment cannot buffer ~90MB per peer before the pipeline rejects a frame.
+        int fragments = options?.MaxFragmentsCount ?? DefaultMaxFragmentsFor(DefaultReassembledFrameBudget);
+        _manager.MaxFragmentsCount = (ushort)Math.Min(fragments, ushort.MaxValue);
 
         // Connect attempt cap: pulls failure against a silent host (black hole) within the
         // configured time. The LiteNetLib default is 500ms × 10 ≈ 5s fixed — converted to an
@@ -117,6 +117,16 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     /// </summary>
     internal int? MaxPendingReliablePackets { get; }
 
+    /// <summary>Frame budget the default fragment ceiling is derived from — matches the pipeline's default MaxFrameLength (4MB).</summary>
+    private const int DefaultReassembledFrameBudget = 4 * 1024 * 1024;
+
+    /// <summary>Conservative datagram payload used to derive a fragment bound from a frame limit (~1200B MTU minus headers).</summary>
+    private const int FragmentPayloadBytes = 1200;
+
+    /// <summary>Fragment ceiling derived from the frame limit: a peer cannot buffer much more than one maximal frame before reassembly.</summary>
+    private static int DefaultMaxFragmentsFor(int maxFrameLength)
+        => Math.Max(64, maxFrameLength / FragmentPayloadBytes + 8);
+
     /// <summary>Whether the per-address ceiling is configured — booking and release are skipped entirely when it is not.</summary>
     private bool PerIpCapped => _maxConnectionsPerIp is not null;
 
@@ -130,8 +140,21 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     internal bool StartServer(IPAddress address, int port)
     {
         _isServer = true;
+        // Bind only the requested address family. Passing the opposite wildcard as the second
+        // argument makes LiteNetLib listen on every interface of that family too, which silently
+        // widens a loopback/private bind to the whole network (security review round 2).
         bool isIPv6 = address.AddressFamily == AddressFamily.InterNetworkV6;
-        if (!_manager.Start(isIPv6 ? IPAddress.Any : address, isIPv6 ? address : IPAddress.IPv6Any, port))
+        IPAddress? secondary = null;
+        if (isIPv6)
+        {
+            secondary = address.Equals(IPAddress.IPv6Any) ? IPAddress.Any : null;
+        }
+        else
+        {
+            secondary = address.Equals(IPAddress.Any) ? IPAddress.IPv6Any : null;
+        }
+
+        if (!_manager.Start(address, secondary, port))
         {
             return false;
         }
@@ -589,7 +612,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
 
             // Success — even if the channel was already reclaimed (e.g. by Stop), the latch
             // reclaim at the session-creation window reports the disconnect.
-            DeliverAccepted(new RudpTlsChannel(channel, transport, dtls));
+            DeliverAccepted(new RudpTlsChannel(channel, transport, dtls, _tls!.MaxReassembledMessageLength));
         }
         finally
         {

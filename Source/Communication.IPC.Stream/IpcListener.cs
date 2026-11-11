@@ -42,6 +42,7 @@ public sealed class IpcListener : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _acceptLoop;
     private int _connectionCount; // accepted-but-not-yet-disposed channels — basis for cap enforcement
+    private Mutex? _nameClaim; // cross-process claim on the pipe name — prevents a second server/squatter sharing it
     private int _liveInstances;   // created-but-not-yet-disposed server instances (pending + connected) — basis for MaxInstances
     private bool _loggedInstanceWait; // instance-budget wait — trace once per wait burst
 
@@ -85,6 +86,12 @@ public sealed class IpcListener : IDisposable
         }
 
         IpcTransportOptions effective = options ?? new IpcTransportOptions();
+
+        // Claim the pipe name before creating any instance. Named-pipe server instances are shareable
+        // by design (the OS hands a client to any instance), so without this claim a second server or
+        // a squatter could serve the same name — the client would have no way to tell which one it
+        // reached (security review round 2, R19).
+        ClaimPipeName();
 
         // The first instance is created synchronously so that a pipe name this account cannot create
         // fails Start() loudly instead of leaving the accept loop retrying forever.
@@ -146,6 +153,8 @@ public sealed class IpcListener : IDisposable
                 // The accept loop exits clean on cancel; any residual fault must not block teardown.
             }
         }
+
+        ReleasePipeNameClaim(); // the name is free again — another listener may claim it
     }
 
     public void Dispose() => Stop();
@@ -263,6 +272,84 @@ public sealed class IpcListener : IDisposable
         if (server is not null)
         {
             DisposeInstance(server);
+        }
+    }
+
+    /// <summary>
+    /// Takes a cross-process claim on the pipe name so two servers cannot silently share it.
+    /// The global namespace is used where permitted (covers every session on the machine); a session
+    /// without that privilege falls back to the local namespace, which still blocks same-session squatters.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Another live listener (or a squatter) already holds the name.</exception>
+    private void ClaimPipeName()
+    {
+        string safeName = _pipeName.Replace('\\', '_').Replace('/', '_');
+        Mutex? mutex = null;
+        foreach (string scope in new[] { "Global\\", string.Empty })
+        {
+            try
+            {
+                mutex = new Mutex(initiallyOwned: false, $"DS_Communication.Ipc.{scope}{safeName}");
+                break;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                mutex?.Dispose();
+                mutex = null;
+            }
+            catch (IOException)
+            {
+                mutex?.Dispose();
+                mutex = null;
+            }
+        }
+
+        if (mutex is null)
+        {
+            return; // this platform/runtime does not offer named mutexes — instance creation remains the only check
+        }
+
+        bool acquired;
+        try
+        {
+            acquired = mutex.WaitOne(0);
+        }
+        catch (AbandonedMutexException)
+        {
+            acquired = true; // the previous owner died without releasing — we now own it
+        }
+
+        if (!acquired)
+        {
+            mutex.Dispose();
+            throw new InvalidOperationException(
+                $"The named pipe '{_pipeName}' is already served by another listener (or a process holding the name). Two servers must not share a pipe name — clients cannot tell the instances apart.");
+        }
+
+        _nameClaim = mutex;
+    }
+
+    /// <summary>Releases the cross-process name claim (Stop/Dispose).</summary>
+    private void ReleasePipeNameClaim()
+    {
+        Mutex? mutex = _nameClaim;
+        _nameClaim = null;
+        if (mutex is null)
+        {
+            return;
+        }
+
+        try
+        {
+            mutex.ReleaseMutex();
+        }
+        catch (ApplicationException)
+        {
+            // Not the owner (claim failed earlier) — nothing to release.
+        }
+        finally
+        {
+            mutex.Dispose();
         }
     }
 

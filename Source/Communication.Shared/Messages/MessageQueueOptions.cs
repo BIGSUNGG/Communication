@@ -5,10 +5,13 @@ namespace Communication.Shared.Messages;
 /// </summary>
 public sealed class MessageQueueOptions
 {
+    /// <summary>Default <see cref="MaxFrameLength"/> (4MB) — also the basis for transport-level reassembly bounds.</summary>
+    public const int DefaultMaxFrameLength = 4 * 1024 * 1024;
+
     private int _maxPendingMessages = 10_000;
     private int _coalesceLimitBytes = 64 * 1024;
     private TimeSpan? _frameTimeout = TimeSpan.FromSeconds(30);
-    private int _maxFrameLength = 4 * 1024 * 1024;
+    private int _maxFrameLength = DefaultMaxFrameLength;
     private int _initialReceiveBufferSize = 16 * 1024;
     private TimeSpan? _idleTimeout;
 

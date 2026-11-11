@@ -29,6 +29,11 @@ public delegate bool RudpRemoteCertificateValidation(byte[] serverCertificateDer
 /// </remarks>
 public sealed class RudpTlsOptions
 {
+    /// <summary>Default DTLS receive reassembly cap (4MB) — matches the pipeline's default frame limit.</summary>
+    public const int DefaultMaxReassembledMessageLength = 4 * 1024 * 1024;
+
+    private int _maxReassembledMessageLength = DefaultMaxReassembledMessageLength;
+
     private string? _targetHost;
 
     /// <summary>Default handshake timeout (ms).</summary>
@@ -160,4 +165,21 @@ public sealed class RudpTlsOptions
     private int _handshakeTimeoutMs = DefaultHandshakeTimeoutMs;
     private int _maxPendingRecords = DefaultMaxPendingRecords;
     private int _maxPendingBytes = DefaultMaxPendingBytes;
+
+    /// <summary>
+    /// Maximum size of a DTLS message reassembled from chunked records. Records are decrypted before
+    /// the pipeline sees them, so this is the receive-memory ceiling for the TLS path — keep it at or
+    /// near <c>MessageQueueOptions.MaxFrameLength</c> so a peer cannot buffer more than one maximal
+    /// frame before the frame check rejects it. Default 4MB.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not positive or exceeds 64MB.</exception>
+    public int MaxReassembledMessageLength
+    {
+        get => _maxReassembledMessageLength;
+        set
+        {
+            if (value <= 0 || value > 64 * 1024 * 1024) throw new ArgumentOutOfRangeException(nameof(value));
+            _maxReassembledMessageLength = value;
+        }
+    }
 }

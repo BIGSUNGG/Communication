@@ -1,5 +1,6 @@
 using System.Net;
 using Communication.Network.RUDP;
+using Communication.Shared.Channels;
 using Communication.Shared.Connection;
 using Communication.Shared.Messages;
 using Communication.Shared.Sessions;
