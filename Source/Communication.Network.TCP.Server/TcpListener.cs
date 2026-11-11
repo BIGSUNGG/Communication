@@ -173,6 +173,15 @@ public sealed class TcpListener : IDisposable
                 return false;
             }
 
+            // The app may have disposed the channel inside the Accepted handler (a rejecting server
+            // does exactly that). Its Dispose hook already ran, so registering it now would leave an
+            // entry with no remover — one leak per rejected connection for the listener's lifetime
+            // (round-3 NEW#1).
+            if (!channel.IsConnected)
+            {
+                return false;
+            }
+
             _acceptedChannels[channel] = 0;
             return true;
         }

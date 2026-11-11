@@ -211,8 +211,9 @@ public sealed class RudpTransportOptions
     /// <summary>
     /// Cap on DTLS handshakes running at the same time. Each handshake blocks for up to
     /// <see cref="RudpTlsOptions.HandshakeTimeout"/> (15s by default), so an uncapped connect
-    /// flood can starve every other session. Handshakes beyond the cap wait for a free permit
-    /// (they are rejected immediately (not queued)); the timeout still applies to the handshake itself.
+    /// flood can starve every other session. A handshake that finds no free permit is rejected
+    /// immediately — the peer is disconnected and no queue forms (a client sees ConnectAsync fail);
+    /// the timeout still applies to admitted handshakes.
     /// <c>null</c> (default) uses <see cref="DefaultMaxConcurrentHandshakes"/>. Meaningful only
     /// when <see cref="Tls"/> is set.
     /// </summary>

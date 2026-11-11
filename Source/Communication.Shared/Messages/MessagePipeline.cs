@@ -764,7 +764,8 @@ public sealed class MessagePipeline : IDisposable
         item.Flush?.TrySetException(e);
         ReleaseSlotQuietly();
         Interlocked.Increment(ref _sendFailedCount);
-        Trace.TraceError($"Serialization failed — item isolated, continuing: {e}");
+        string reason = e is SendRejectedException ? "Send refused by the transport (message isolated, session kept)" : "Serialization failed (item isolated)";
+        Trace.TraceError($"{reason}: {e}");
         RaiseSendFailed(e);
     }
 

@@ -716,3 +716,75 @@ public class MessagePipelineSendRejectionTests
         Assert.Equal(0, pipeline.SentCount);
     }
 }
+
+/// <summary>R6/N-6 pin: the dispatch queue is bounded by bytes, not only by message count.</summary>
+public class MessagePipelineReceiveByteCeilingTests
+{
+    [Fact]
+    public async Task Receive_BytesOverCeiling_DisconnectsWithFlowControl()
+    {
+        var channel = new FakeMessageChannel();
+        var handler = new BlockingHandler();
+        var options = new MessageQueueOptions { MaxPendingReceiveBytes = 64, MaxPendingMessages = 1_000 };
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler, options);
+
+        var reasons = new List<DisconnectReason>();
+        pipeline.Disconnected += (reason, _) =>
+        {
+            lock (reasons)
+            {
+                reasons.Add(reason);
+            }
+        };
+
+        pipeline.Start();
+
+        // The handler blocks on the first message, so the second payload stays queued and the
+        // third must trip the byte ceiling.
+        channel.RaiseReceived(Encoding.UTF8.GetBytes(new string('a', 40)));
+        await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        channel.RaiseReceived(Encoding.UTF8.GetBytes(new string('b', 40)));
+        await Task.Delay(50);
+        channel.RaiseReceived(Encoding.UTF8.GetBytes(new string('c', 40)));
+
+        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+        while (true)
+        {
+            lock (reasons)
+            {
+                if (reasons.Count > 0)
+                {
+                    break;
+                }
+            }
+
+            Assert.True(DateTime.UtcNow < deadline, "The byte ceiling never disconnected the session");
+            await Task.Delay(10);
+        }
+
+        lock (reasons)
+        {
+            Assert.Equal(DisconnectReason.FlowControl, reasons[0]);
+        }
+
+        Assert.True(pipeline.DroppedCount >= 1);
+        handler.Release();
+    }
+
+    private sealed class BlockingHandler : IMessageHandler
+    {
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly ManualResetEventSlim _gate = new(false);
+
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void HandleMessage(object message)
+        {
+            Started.TrySetResult();
+            _gate.Wait(TimeSpan.FromSeconds(10));
+        }
+
+        public void Release() => _gate.Set();
+    }
+}

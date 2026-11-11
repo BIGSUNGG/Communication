@@ -31,6 +31,10 @@ namespace Communication.IPC.Stream;
 /// </remarks>
 public sealed class IpcListener : IDisposable
 {
+    // Contract note (R24): unlike TcpListener/RudpListener this listener does not track accepted
+    // channels — IPC hands a raw IByteChannel to the app and the app owns the session. Stopping the
+    // listener closes the listening pipe only; a server that reuses one shutdown path across
+    // transports must dispose its IPC sessions itself.
     // Bounded retry for transient instance-creation failures (≈1s at the poll interval below).
     // A persistent failure stops accepting loudly instead of spinning forever (documented bound).
     private const int InstanceCreateRetryLimit = 20;
@@ -302,9 +306,13 @@ public sealed class IpcListener : IDisposable
             throw new InvalidOperationException(
                 $"The named pipe '{_pipeName}' is already served by another listener (or a process holds the name). Two servers must not share a pipe name — clients cannot tell the instances apart.");
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException e)
         {
-            _nameClaim = null; // the temp directory is not writable — instance creation remains the only check
+            // Fail-open with a diagnostic: silently disabling the claim would hide a security
+            // control (round-3 NEW#3), but refusing to start would break deployments whose temp
+            // directory is managed elsewhere.
+            _nameClaim = null;
+            Trace.TraceWarning($"IPC listener: could not claim the pipe name '{_pipeName}' (temp directory not writable) — name exclusivity is not enforced: {e.Message}");
         }
     }
 
