@@ -32,7 +32,11 @@ public sealed class MessageQueueOptions
     /// <b>What the cap does not bound:</b> the number of callers waiting inside a send for a free
     /// slot. Occupancy is capped, waiters are not — each waiting caller still holds its own
     /// message, so an application that fans in unbounded producers must bound its own concurrency
-    /// (a waiting send has no deadline of its own; only the caller's cancellation token ends it).
+    /// and a waiting send has no deadline of its own: the wait ends only when a slot frees, the
+    /// pipeline stops, or it is disposed. <c>SendAsync</c> takes no <c>CancellationToken</c>, and
+    /// <c>SendAndFlushAsync</c>'s token cancels only the flush phase after the message is queued —
+    /// it cannot end the slot wait. If you need a deadline, race the returned task against your own
+    /// timeout (<c>Task.WhenAny</c>): that abandons the wait, it does not cancel the send.
     /// A receive-side flow-control overflow drops only the message that could not obtain a
     /// dispatch slot (counted in <see cref="MessagePipeline.DroppedCount"/>) and then disconnects;
     /// messages already accepted into the dispatch queue are still delivered during the teardown

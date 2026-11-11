@@ -11,12 +11,13 @@ run1 (receipt generation): 실패 1 / 통과 195 — 일시적 실패 1건, 테�
 run2: 통과 196 / 실패 0
 run3: 통과 196 / 실패 0
 run4: 통과 196 / 실패 0
-run5 (final, trx 보존): 통과 196 / 실패 0 — final-run-results.xml
+run5: 통과 196 / 실패 0 — 당시 trx(final-run-results.xml)는 정정 이전 실행이라 삭제하고, 정정 후 실행본을 postfix-run-results.xml로 보존
 
 ## 소스 변경 성격
 MessageQueueOptions.cs 변경은 XML 문서 주석(///) 7줄 추가뿐 — 실행 코드 0줄 변경
 
-## 감사 2차 정정 후 재실행 (2026-11-11T13:49:21Z)
-build: 오류 0, 경고 7
-test: 통과 196 / 실패 0
-정정 위치 6곳: MessageQueueOptions.cs XML remarks, Public-API.md:90, Feature-Spec.md:46, SKILL.md:81, Changelog.md:15, artifact 본문
+## 감사 정정 3차(취소 토큰 주장 수정) 이후 재실행 — 2026-11-11T22:54Z
+- build: 오류 0, 경고 7
+- test: 통과 196 / 실패 0 / 전체 196
+- 보존 trx: postfix-run-results.xml (creation="2026-11-11T22:54:15+09:00", Counters total=196 passed=196 failed=0)
+- 정정 위치 4곳: MessageQueueOptions.cs XML remarks, Public-API.md:90, SKILL.md:81, 이 증적 §1
