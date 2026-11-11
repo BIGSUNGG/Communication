@@ -35,6 +35,7 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
     private int _pendingRecords; // records queued for decryption — a real counter, not a queue length guess (R18)
     private int _pendingBytes;
     private int _faulted; // 0 = healthy, 1 = failed closed (inbound cap exceeded)
+    private int _disposed; // 0 = live, 1 = Dispose ran (idempotence guard)
     private long _lastFaultLogTick; // throttles repeated overflow logs (once per second)
     private Exception? _injectedReceiveFault; // test seam — the next Receive throws this instead of serving a record
 
@@ -167,7 +168,15 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
         }
 
         _closed = true;
-        _available.Release(); // lets a waiter observe _closed
+        try
+        {
+            _available.Release(); // lets a waiter observe _closed
+        }
+        catch (ObjectDisposedException)
+        {
+            // Dispose ran between the _closed check and here (host teardown racing an event-driven
+            // Close) — the semaphore is already gone, so there is no waiter left to wake.
+        }
     }
 
     /// <summary>
@@ -180,6 +189,13 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
     /// </summary>
     public void Dispose()
     {
+        // Idempotent: the pump's self-dispose and the host's teardown can both arrive, and the
+        // second one must not walk a half-disposed pair of resources.
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         Close();
         try
         {

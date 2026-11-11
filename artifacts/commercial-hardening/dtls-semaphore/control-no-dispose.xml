@@ -1,0 +1,53 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="08fbc242-29c3-4511-a9b1-360a4c2a9bc6" name="DAESUNG@BIGSUNGG 2026-11-12 00:34:25" runUser="BIGSUNGG\DAESUNG" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-12T00:34:25.8895256+09:00" queuing="2026-11-12T00:34:25.8895260+09:00" start="2026-11-12T00:34:24.4097535+09:00" finish="2026-11-12T00:34:25.8950810+09:00" />
+  <TestSettings name="default" id="ee14f13a-7dae-4cf5-af1a-c221b95be60e">
+    <Deployment runDeploymentRoot="DAESUNG_BIGSUNGG_2026-11-12_00_34_25" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="1f48eb28-7e91-4979-8434-50ee87baf338" testId="33911234-d946-5282-580d-e109195d1fe9" testName="Communication.Tests.RudpTlsTests.Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless" computerName="BIGSUNGG" duration="00:00:00.7614667" startTime="2026-11-12T00:34:25.7865200+09:00" endTime="2026-11-12T00:34:25.7865404+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="1f48eb28-7e91-4979-8434-50ee87baf338">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Throws() Failure: No exception was thrown&#xD;
+Expected: typeof(System.ObjectDisposedException)</Message>
+          <StackTrace>   at Communication.Tests.RudpTlsTests.Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless() in C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs:line 482&#xD;
+--- End of stack trace from previous location ---</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Communication.Tests.RudpTlsTests.Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="33911234-d946-5282-580d-e109195d1fe9">
+      <Execution id="1f48eb28-7e91-4979-8434-50ee87baf338" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="33911234-d946-5282-580d-e109195d1fe9" executionId="1f48eb28-7e91-4979-8434-50ee87baf338" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="목록에 없는 결과" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="로드된 모든 결과" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="1" executed="1" passed="0" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 10.0.2)&#xD;
+[xUnit.net 00:00:00.09]   Discovering: Communication.Tests&#xD;
+[xUnit.net 00:00:00.15]   Discovered:  Communication.Tests&#xD;
+[xUnit.net 00:00:00.15]   Starting:    Communication.Tests&#xD;
+[xUnit.net 00:00:00.96]       Assert.Throws() Failure: No exception was thrown&#xD;
+[xUnit.net 00:00:00.96]       Expected: typeof(System.ObjectDisposedException)&#xD;
+[xUnit.net 00:00:00.96]       Stack Trace:&#xD;
+[xUnit.net 00:00:00.96]         C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs(482,0): at Communication.Tests.RudpTlsTests.Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless()&#xD;
+[xUnit.net 00:00:00.96]         --- End of stack trace from previous location ---&#xD;
+[xUnit.net 00:00:00.96]   Finished:    Communication.Tests&#xD;
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="BIGSUNGG" outcome="Error" timestamp="2026-11-12T00:34:25.7833703+09:00">
+        <Text>[xUnit.net 00:00:00.95]     Communication.Tests.RudpTlsTests.Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

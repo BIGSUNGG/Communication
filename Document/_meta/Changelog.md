@@ -10,6 +10,10 @@ updated: 2026-11-11
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-11 — DTLS 전송 세마포어 해제 경합 정리 (R46)
+
+`RudpDtlsTransport`는 teardown(`Dispose`)에서 대기 세마포어 `_available`을 해제하는데(펌프를 먼저 깨우는 `Close` → 토큰 취소 → 해제 순서), `Close()`의 `_available.Release()`만 해제 이후 경합에 노출돼 있었다 — 호스트 teardown이 이벤트 구동 `Close()`와 겹치면 `ObjectDisposedException`이 `TransportDisconnected` 핸들러 밖으로 샐 수 있었다. 같은 파일의 publish 경로(`OnRecordReceived`)가 이미 쓰던 `ObjectDisposedException` 무시 규약을 `Close()`에도 적용해 경합 창을 닫았다. `Dispose()`에는 `Interlocked.Exchange(ref _disposed, 1)` 멱등 가드를 넣어 펌프 자기-dispose와 호스트 teardown이 겹쳐도 반쯤 해제된 자원 쌍을 두 번 건드리지 않게 했다(취소 → 해제 순서는 그대로 — 대기 중인 `SemaphoreSlim`을 먼저 Dispose하면 대기자가 고아가 되므로 이 순서가 계약이다). 회귀 고정: `RudpTlsTests.Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless` — 세마포어가 실제로 해제됐는지(`_available.Dispose()`를 일회성으로 제거하면 실패, 복원·미커밋)와 2차 Dispose/Close/채널 Dispose가 예외를 내지 않는지를 확인한다. 대기자 기상은 벽시계 의존이라 별도 테스트를 두지 않았고 R43/R44 테스트가 덮는다. DTLS 21/21(ChurnSoak 동시 실행 포함)·전체 215/215 통과.
+
 ## 2026-11-11 — 커넥터 null-host 검증 패리티 테스트
 
 TCP·RUDP 커넥터는 둘 다 메서드 진입에서 취소 토큰을 먼저 보고 `host is null`이면 `ArgumentNullException("host")`를 던진다(2026-09-13 통일, 그 전까지 TCP는 `false` 반환). 스택별 throw 테스트는 이미 있었지만 **두 스택의 검증이 같은 순서로 동작하는지**를 고정하는 테스트는 없었다 — `ConnectorValidationParityTests`가 두 스택에 대해 (a) `ParamName == "host"`, (b) 이미 취소된 토큰 + `null` host에서 `OperationCanceledException`이 이김을 확인한다. 순서를 뒤집는 일회성 주입으로 (b)가 실제로 실패함을 확인(복원·미커밋). 전체 213/213 통과. [[../03-Reference/Public-API]]의 인자 검증 문단에 검사 순서를 명시.

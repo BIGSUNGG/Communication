@@ -66,6 +66,7 @@ updated: 2026-11-10
 | R43 | 구조 | 중간 | 원격/호스트 주도 종료에서 DTLS pump가 재대기 후 세마포어 Dispose로 고아가 되어 32KB 평문 풀 버퍼 미반환 | `RudpDtlsTransport.cs:151` [해결] — `Close()`가 항상 `_closing` 토큰을 취소(2차 호출 포함), `WaitDataAsync`가 취소 가능, `RudpTlsChannel.Dispose`가 펌프를 바운드 대기 후 반납 |
 | R44 | 구조 | 높음 | DTLS teardown이 pump를 깨우기 전에 join → 유휴 세션도 매번 타임아웃 대기(원격 끊김·fail-closed가 공유 폴링 스레드에서 발생 → 호스트 전체 정지) | `RudpTlsChannel.cs:189` [해결] — `_transport.Close()`로 먼저 깨운 뒤 1초 바운드 join, 펌프 자기 스레드에서는 join 생략 |
 | R45 | 구조 | 중간 | R44 수정 부작용 — join 전 `_transport.Close()`가 close_notify를 못 보내게 만들고, `Task.CurrentId`로는 async 펌프 자기-join을 못 거른다 | `RudpTlsChannel.cs:189` [해결] — 취소 전용 `Wake()`(전송 유지) 후 바운드 join, 펌프 판별은 `AsyncLocal` 플래그 + null 안전 |
+| R46 | 구조 | 중간 | `RudpDtlsTransport.Dispose()`는 `_available` 세마포어를 해제하지만 ① `Close()`의 `Release()`가 해제 이후 경합(호스트 teardown vs 이벤트 구동 Close)에서 `ObjectDisposedException`을 호출자로 흘릴 수 있고 ② 펌프 자기-dispose와 호스트 teardown이 겹치면 반쯤 해제된 자원 쌍을 두 번 건드릴 수 있으며 ③ 이 해제를 지키는 테스트가 없었다 | `RudpDtlsTransport.cs:169,194` [해결] — `Release()`를 `ObjectDisposedException` 무시로 감싸(publish 경로와 동일 규약), `Dispose()`에 `Interlocked.Exchange(ref _disposed, 1)` 멱등 가드 추가(취소 → 해제 순서 유지 — 대기 중인 `SemaphoreSlim`을 먼저 Dispose하면 대기자가 고아가 되므로 순서가 계약), `RudpTlsTests.Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless`로 고정(세마포어 실제 해제 + 2차 Dispose/Close/채널 Dispose 무해) |
 
 **최종 판정(2026-11-11, 라운드 10 기준)**: 높음 항목 R1·R3·R5~R7·R9·R10·R12·R14~R18·R20~R22·R24·R25·R32~R35·R40~R45 = `[해결]`, 높음·중간 `[수용]` = R4·R8·R11·R19·R23(각 행에 앱 책임 근거·가이드 링크), 낮음 `[수용]` = R31, 낮음 `[잔여]` = R13, 낮음 `[해결]` = R26~R30.
 
@@ -110,6 +111,7 @@ updated: 2026-11-10
 | R43 | `RudpTlsTests.FaultedTransport_ReportsDisconnected_AndStopsReceiving`, `ChurnSoakTests.Rudp_Churn_SlotsRecoverEveryRound_AndTagsStayIntact` |
 | R44 | `RudpTlsTests.OversizePayload_NonFragmentableMethod_Rejected`, `Tls_StopDuringPendingHandshake_NoLateAccepted` |
 | R45 | `RudpTlsTests.InboundQueueOverflow_FailsClosed`, `MixedDeliveryMethods_AllRoundTripThroughTls` |
+| R46 | `RudpTlsTests.Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless` (음성 대조: `_available.Dispose()` 제거 시 실패) — 대기자 기상 자체는 R43/R44 테스트(`FaultedTransport_ReportsDisconnected_AndStopsReceiving`, `Tls_StopDuringPendingHandshake_NoLateAccepted`)가 덮는다 |
 | R26 | `IpcStreamTests.Connect_AbsentPipe_FailsWithinTimeout`, `ConnectTimeout_Set_DoesNotBreakFastLocalConnect` |
 | R27 | `FramingTests.Dispose_ReturnsRentedBuffer` |
 | R28 | `IpcStreamTests.MaxConnections_OverLimitConnection_IsRejectedImmediately` |

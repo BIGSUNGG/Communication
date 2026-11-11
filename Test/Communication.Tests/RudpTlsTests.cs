@@ -459,6 +459,50 @@ public class RudpTlsTests
         Assert.Equal(1, Volatile.Read(ref disconnectCount));
     }
 
+    /// <summary>
+    /// The DTLS transport's wait semaphore is the only resource that can outlive a close — teardown must
+    /// dispose it, and the repeat teardown that races it (host-driven dispose on top of the pump's own)
+    /// must stay harmless instead of throwing <see cref="ObjectDisposedException"/> at the caller.
+    /// </summary>
+    [Fact]
+    public async Task Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless()
+    {
+        using X509Certificate2 certificate = CreateRsaTestCertificate();
+        using RudpListener listener = StartEchoListener(ServerOptions(certificate));
+        RudpConnector connector = await ConnectPinnedClientAsync(listener.LocalPort, certificate.GetRawCertData());
+        try
+        {
+            IMessageChannel channel = connector.Channel!;
+            RudpDtlsTransport transport = ((RudpTlsChannel)channel).TransportForTests;
+
+            transport.Dispose();
+
+            // The semaphore itself, not just the closing token: after Dispose, CancellationTokenSource.Token
+            // and every guarded path mask a live semaphore, so only the handle proves it was released.
+            Assert.Throws<ObjectDisposedException>(() => _ = WaitSemaphore(transport).AvailableWaitHandle);
+
+            // Every path a second teardown can take (double dispose, close-after-dispose, the channel's
+            // own dispose) must not surface ObjectDisposedException to the host.
+            transport.Dispose();
+            transport.Close();
+            channel.Dispose();
+        }
+        finally
+        {
+            connector.Channel?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The transport's wait semaphore. Reflection is deliberate: disposal is otherwise unobservable —
+    /// <c>Dispose</c> disposes the closing token first, so every wait throws before reaching the semaphore,
+    /// and a live-but-signalled semaphore looks identical from the outside.
+    /// </summary>
+    private static SemaphoreSlim WaitSemaphore(RudpDtlsTransport transport)
+        => (SemaphoreSlim)typeof(RudpDtlsTransport)
+            .GetField("_available", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(transport)!;
+
     /// <summary>Minimal handler — the fail-closed tests only observe the session lifecycle.</summary>
     private sealed class NullHandler : MessageHandler
     {

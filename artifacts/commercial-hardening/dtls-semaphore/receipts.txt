@@ -1,0 +1,27 @@
+# RudpDtlsTransport._available 세마포어 해제 — 검증 영수증
+
+## 구현 근거 (Source/Communication.Network.RUDP.Shared/RudpDtlsTransport.cs)
+- Dispose() — Close() → _closing.Cancel() → _closing.Dispose() → _available.Dispose() (기존 배선 유지)
+- 신규: `Interlocked.Exchange(ref _disposed, 1)` 멱등 가드 — 펌프 자기-dispose + 호스트 teardown 중복 진입 시 2차는 즉시 반환
+- 신규: Close()의 `_available.Release()`를 ObjectDisposedException 무시로 감쌈 (같은 파일 publish 경로와 동일 규약)
+
+## 해제 호출 경로 (기존)
+- RudpTlsChannel.Dispose() → _transport.Dispose()  (RudpTlsChannel.cs:230)
+- RunTlsHandshakeAsync 실패 경로 → transport.Close(); transport.Dispose()  (RudpNetHost.cs:649-650)
+
+## 회귀 고정
+- Test/Communication.Tests/RudpTlsTests.cs:466 Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless
+  · Dispose 후 `_available`의 AvailableWaitHandle이 ObjectDisposedException → 세마포어가 실제로 해제됨
+    (WaitDataAsync는 _closing이 먼저 해제되어 동일 예외를 내므로 세마포어 해제를 구분하지 못한다 — reflection 사용 이유)
+  · 2차 Dispose / Close-after-Dispose / 채널 Dispose 모두 예외 없음
+- 음성 대조: `_available.Dispose()` 한 줄 제거 → 같은 테스트 실패 (control-no-dispose.xml) → 복원
+
+## 실행
+- DTLS + ChurnSoak 동시 실행(이전에 실패하던 조합): 21/21 통과
+- 전체 스위트 2회: 214/214 통과, 실패 0 (full-suite.xml, full-suite-2.xml)
+- 전체 재빌드: 경고 7(기존 SYSLIB0057·CS8602) / 오류 0
+
+## 관찰·범위
+- 대기 중인 SemaphoreSlim을 Dispose하면 대기 Task가 영원히 WaitingForActivation으로 남는 것을 BCL 소규모 재현으로 확인
+  (dispose-then-cancel은 고아, cancel-then-dispose는 정상). 현 코드는 항상 취소를 먼저 수행하므로 순서 계약을 주석/문서에 명시.
+- 벽시계 의존 "대기자 기상" 테스트는 부하 병행 시 불안정하여 넣지 않음 — R43/R44 테스트가 해당 동작을 덮는다.
