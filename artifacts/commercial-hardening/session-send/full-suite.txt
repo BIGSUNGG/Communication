@@ -1,0 +1,2 @@
+--- full suite at HEAD 684eb7f ---
+통과!  - 실패:     0, 통과:   196, 건너뜀:     0, 전체:   196, 기간: 41 s - Communication.Tests.dll (net10.0)
