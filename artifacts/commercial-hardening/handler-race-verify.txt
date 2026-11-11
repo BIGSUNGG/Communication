@@ -1,0 +1,4 @@
+# handler race removal — HEAD 5e8a947 (2026-11-11T12:25:54Z)
+    경고 7개
+    오류 0개
+통과!  - 실패:     0, 통과:   196, 건너뜀:     0, 전체:   196, 기간: 54 s - Communication.Tests.dll (net10.0)
