@@ -38,7 +38,7 @@ stable (2026-11-10) — 배치 구현 완료. `dotnet test -c Release` 187 통�
 | R20/R10 프레임 버퍼 | `MessageQueueOptions.InitialReceiveBufferSize`(기본 16KB) 추가, 프레임 소비 후 용량이 초기값×4를 넘고 미처리 바이트가 없으면 축소, `Dispose`는 대여 버퍼를 풀에 반환 | 옵션 1개 + 내부 정리 |
 | R25/R11 관측성 | `MessagePipeline`에 `SendFailed` 이벤트와 카운터(`SentCount`, `SendFailedCount`, `DroppedCount`, `PendingBytes`) 추가. `TcpListener`/`IpcListener`/`RudpListener`에 `RejectedConnectionCount`, `AcceptedCount` 추가. 세션 단위 끊김 사유는 `Disconnected` 인자로 이미 전달된다 | 이벤트·프로퍼티(추가) |
 | R30 read별 CTS | 리더당 `CancellationTokenSource` 1개를 재사용하고 `Stopwatch`로 만료를 판정한다 | 내부 |
-| R31 SignalGate | `internal`로 좁히고 `InternalsVisibleTo`로 테스트에 노출 | 공개 표면 축소(내부 유틸) |
+| R31 SignalGate | `public` 유지 + 커스텀 전송 저자용 사용법 문서화 | 공개 API 삭제 금지 경계 우선(기존 호출 코드 컴파일 보장) |
 
 ### RUDP 계층 (R3·R4·R7·R8·R9·R13·R15~R18·R21)
 

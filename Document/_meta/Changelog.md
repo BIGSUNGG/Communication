@@ -31,7 +31,7 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 - **R25 [해결] 격리된 송신 실패 관측 불가** — `MessagePipeline.SendFailed`(`EventHandler<SendFailureEventArgs>`, `args.Error`) + 카운터 `SentCount`·`SendFailedCount`·`DroppedCount` 신설. 직렬화 실패·빈/초과 payload·전송 거부로 **한 메시지가 격리**될 때마다 올라온다(`SendFailureEventArgs` 신규 공개 타입)
 - **R29 [해결] 미등록 타입 경고 폭주** — `MessageHandler`가 미등록 메시지 타입당 `TraceWarning` **1회만** 남긴다(타입별 중복 제거). 이전에는 메시지마다 경고해 피어가 로그·IO를 무한 증폭시킬 수 있었다
 - **R30 [해결] read별 CTS 생성** — 프레임 리더가 `CancellationTokenSource` 1개를 재사용하고 `Stopwatch`로 만료를 판정한다(linked CTS + `CancelAfter` 타이머 제거). 내부 변경
-- **R31 [해결] `SignalGate` 공개 노출** — `internal`로 축소(`InternalsVisibleTo`로 테스트만 노출). **공개 표면 축소** — 커스텀 전송 저자가 `SignalGate`를 직접 쓸 수 없게 됐으므로 스킬의 해당 안내를 제거했다
+- **R31 [수용] `SignalGate` 공개 유지** — 공개 API 삭제 금지 경계에 따라 `public`을 유지한다. 내부 유틸이지만 커스텀 전송 저자가 루프를 깨우는 표준 수단이므로 Shared 스킬에 사용법을 명시했다(중복 `Signal()`도 예외 없음).
 
 ### TCP (R4·R12·R24·R28)
 

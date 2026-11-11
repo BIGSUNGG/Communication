@@ -20,7 +20,7 @@ Complete manual for the transport-agnostic layer. Written for an agent consuming
 - **`MessageQueueOptions`** — queue, backpressure, coalescing, and frame-limit tuning.
 - **`SendOptions`/`DisconnectReason`/`DisconnectedEventArgs`** — small contracts shared by all stacks.
 - **`SendFailureEventArgs`** — why one outbound message was isolated (raised through `MessagePipeline.SendFailed`).
-- `SignalGate` exists but is **`internal`** (2026-11-10) — custom transports wake their loops with their own `SemaphoreSlim`/`AutoResetEvent`; it is no longer part of the public contract.
+- `SignalGate` is **public** (`Communication.Shared.Threading`) — custom transports may use it to wake their loops; a repeated `Signal()` never throws `SemaphoreFullException`. Dispose it with the transport.
 
 ### Namespaces
 
@@ -241,7 +241,7 @@ Everything above the channel is transport-agnostic. To add a medium beyond the s
 1. Implement **`IByteChannel`** (stream semantics: `ReadAsync(Memory<byte>)`, `WriteAsync(ReadOnlyMemory<byte>)`, `IsConnected`, `Dispose`) — the pipeline then handles all framing — or **`IMessageChannel`** (boundary-preserving: payload `SendAsync` with `SendOptions`, receive callback, `IsConnected`, `Dispose`).
 2. Construct `MessagePipeline(channel, converter, handler, options)` and call **`Start()` exactly once** (sessions do this via their constructor; a never-started pipeline silently moves no messages, a twice-started one throws).
 3. Wrap the pipeline in a `Session`-derived type, or expose it directly. Reference implementation for streams: `StreamByteChannel` (TCP stack).
-4. Wake your loops with your own primitive (`SemaphoreSlim(0,1)` with an `Interlocked` gate so repeated signals cannot throw `SemaphoreFullException`). The library's `SignalGate` was the reference for this pattern but became **`internal`** on 2026-11-10, so copy the pattern rather than referencing it.
+4. Wake your loops with `Communication.Shared.Threading.SignalGate` (public) — a `SemaphoreSlim(0,1)` behind an `Interlocked` gate so repeated signals cannot throw `SemaphoreFullException`.
 
 ### Reconnect & heartbeat patterns (application level)
 

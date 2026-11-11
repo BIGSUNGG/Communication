@@ -10,10 +10,11 @@ namespace Communication.Shared.Threading;
 /// Used to wake the send and dispatch loops.
 /// </summary>
 /// <remarks>
-/// Internal utility — not part of the public contract (visible to tests through
-/// <c>InternalsVisibleTo</c>).
+/// Public utility for custom transport authors: wake your send/dispatch loops with a gate that
+/// never throws on a repeated <see cref="Signal"/>. Kept public — removing it would break existing
+/// transport code that already references it.
 /// </remarks>
-internal sealed class SignalGate : IDisposable
+public sealed class SignalGate : IDisposable
 {
     private readonly SemaphoreSlim _signal = new(0, 1);
     private int _pending;

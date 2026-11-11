@@ -51,7 +51,7 @@ updated: 2026-11-10
 | R28 | 보안 | 낮음 | TLS 프로토콜 하한을 지정할 수단 없음(`SslProtocols.None` 하드코딩) | `TcpListener.cs:222`, `TcpConnector.cs:103` [해결] |
 | R29 | 보안 | 낮음 | 미등록 메시지 타입마다 무제한 `TraceWarning`(다른 로그 경로는 1초 스로틀) | `MessageHandler.cs:88` [해결] |
 | R30 | 속도 | 낮음 | 소켓 read마다 linked `CancellationTokenSource` + `CancelAfter` 타이머 생성/폐기 | `LengthPrefixFrameReader.cs:140-148` [해결] |
-| R31 | 구조 | 낮음 | 내부 유틸 `SignalGate`가 public 표면에 노출 | `SignalGate.cs:11` [해결] |
+| R31 | 구조 | 낮음 | 내부 유틸 `SignalGate`가 public 표면에 노출 | `SignalGate.cs:16` [수용] — 공개 API 삭제 금지 경계를 지켜 public 유지. 커스텀 전송 저자용 공개 유틸로 문서화([Shared 가이드](../../skills/communication-shared/SKILL.md)) |
 
 **최종 판정(2026-11-11, HEAD `9f86bf7`)**: 높음·중간 항목 R1·R3·R5·R6·R7·R9·R10·R12·R14~R18·R20~R22·R24·R25 = `[해결]`(코드 수정 + 회귀 테스트), R4·R11·R23 = `[수용]`(앱 책임·문서화·리뷰어 동의), 낮음 R8 = `[수용]`, R13 = `[잔여]`, R26~R31 = `[해결]`.
 
