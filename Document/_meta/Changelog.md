@@ -64,7 +64,7 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 - **R35 [해결] 디스패치/드레인 경로 단일화** — 두 경로가 45줄 중복(round-2 회귀의 원인)이던 역직렬화·렌트 반납·handler 호출을 `TryDeserializeReceived`/`DispatchInline`으로 통합. 회귀 테스트 `MessagePipelineTests.ShutdownDrain_NeverHandsTheRawWrapperToTheHandler`.
 
 ### 리뷰 라운드 4 (R36·R37)
-- **R36 [해결] 종료 드레인 순서 고정** — `MessagePipeline.Dispose`가 디스패치 워커의 잔여 드레인을 기다린 뒤 반환한다(핸들러가 자기 세션을 Dispose하는 재진입은 건너뜀). 세션이 파이프라인 정리 후 `Disconnected`를 올리므로 "통지 후 핸들러 실행 없음"이 보장된다. 회귀 테스트 `MessagePipelineTests.Dispose_DrainsQueuedMessages_BeforeReturning`.
+- **R36 [해결]·R39 [해결] teardown 계약 확정** — `MessagePipeline.Dispose`는 디스패치 워커를 **기다리지 않는다**(RUDP는 폴링 스레드 공유 → 대기하면 단일 피어가 전 세션을 정지시킬 수 있다). 대신 계약을 문서화했다: 파이프라인 정리 후 잔여 메시지는 워커가 자기 스레드에서 소화하므로 **핸들러는 짧게 유지하고 재진입을 가정**한다. 회귀 테스트 `MessagePipelineTests.Dispose_DoesNotBlockOnAnInFlightHandler`(느린 핸들러가 물려 있어도 Dispose가 1초 내 복귀).
 - **R37 [해결] 계약 주석 정정** — RUDP pump 수신 버퍼가 복호된 평문임(반납 전 소거 필수)을 명시하고, 폴링 스레드가 복사만 하고 역직렬화는 디스패치 워커가 수행한다는 사실을 주석에 반영했다.
 
 ### 리뷰 라운드 5 (R38)

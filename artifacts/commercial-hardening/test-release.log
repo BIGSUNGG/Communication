@@ -6,4 +6,4 @@ VSTest 버전 18.0.1 (x64)
 경고: 결과 파일을 덮어쓰는 중: C:\Projects\DS\DS_Communication\artifacts\commercial-hardening\test-logs\final.trx
 결과 파일: C:\Projects\DS\DS_Communication\artifacts\commercial-hardening\test-logs\final.trx
 
-통과!  - 실패:     0, 통과:   196, 건너뜀:     0, 전체:   196, 기간: 41 s - Communication.Tests.dll (net10.0)
+통과!  - 실패:     0, 통과:   196, 건너뜀:     0, 전체:   196, 기간: 48 s - Communication.Tests.dll (net10.0)

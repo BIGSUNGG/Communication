@@ -345,3 +345,20 @@ internal sealed class TraceCapture : TraceListener
         }
     }
 }
+
+/// <summary>Handler that blocks inside <see cref="HandleMessage"/> until released — used to prove teardown does not wait for it.</summary>
+internal sealed class SlowHandler : IMessageHandler
+{
+    private readonly System.Threading.ManualResetEventSlim _release = new(false);
+    private int _entered;
+
+    public int Entered => Volatile.Read(ref _entered);
+
+    public void Release() => _release.Set();
+
+    public void HandleMessage(object message)
+    {
+        Interlocked.Increment(ref _entered);
+        _release.Wait(TimeSpan.FromSeconds(10));
+    }
+}

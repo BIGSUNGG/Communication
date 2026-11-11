@@ -294,6 +294,7 @@ Heartbeat = an ordinary app message on an app timer; on ping-timeout call `sessi
 - Base-type fallback handler routing assumes few registrations (linear scan per miss).
 - No compression, no encryption, no multiplexing — TLS/DTLS is transport-level (see sibling skills).
 - `SendFailed`/counters live on `MessagePipeline`; `ISession` does not expose them (2026-11-10).
+- Teardown never waits for in-flight handlers: after `Dispose()`/`Disconnected` a handler that is already running finishes on the dispatch worker's own thread. Keep message handlers short and re-entrant — do not assume "no handler after Disconnected".
 - Two receive bounds apply to **message-oriented channels (RUDP)**: `MaxPendingMessages` (count) and `MaxPendingReceiveBytes` (default 32MB, bytes held in the dispatch queue — exceeding it disconnects with `FlowControl`). On RUDP the peer's reliable send queue is additionally bounded by `RudpTransportOptions.MaxPendingReliablePackets`.
 
 ## Related skills

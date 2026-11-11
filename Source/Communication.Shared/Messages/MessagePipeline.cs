@@ -37,8 +37,6 @@ public sealed class MessagePipeline : IDisposable
     private readonly List<PendingSend> _batch = new();
     private int _started;              // Start-once guard
     private int _stopped;              // 0 = running, 1 = stopped
-    private Task? _dispatchTask;
-    private int _dispatchThreadId;
     private int _disposed;             // Dispose-once guard — cleanup must run even if the disconnect notification set _stopped first
     private int _notifiedDisconnect;   // disconnect event fires at most once
     private int _pendingReceives;      // messages held while waiting for a dispatch slot — bounds accumulation on the message-channel path
@@ -113,12 +111,9 @@ public sealed class MessagePipeline : IDisposable
             _messageChannel!.MessageReceived += OnMessageChannelReceived;
         }
 
-        // Kept so Dispose can wait for the shutdown drain: a session raises Disconnected *after*
-        // disposing the pipeline, so draining first makes "no handler after the notification" a
-        // real guarantee instead of a race (R36).
         if (!_options.InlineDispatch || _messageChannel != null)
         {
-            _dispatchTask = Task.Run(DispatchLoopAsync);
+            _ = Task.Run(DispatchLoopAsync);
         }
 
         // The message-channel path ignores InlineDispatch and always runs the queue dispatch
@@ -180,19 +175,11 @@ public sealed class MessagePipeline : IDisposable
         {
         }
 
-        // Let the dispatch worker drain queued messages before teardown finishes. Skipped when the
-        // handler itself is disposing the session (it would wait on its own thread).
-        if (_dispatchTask is { } dispatchTask && Volatile.Read(ref _dispatchThreadId) != Environment.CurrentManagedThreadId)
-        {
-            try
-            {
-                dispatchTask.Wait(TimeSpan.FromSeconds(5));
-            }
-            catch
-            {
-                // Drain failures are already reported by the loop; teardown continues.
-            }
-        }
+        // Teardown never waits for the dispatch worker: on message-oriented transports (RUDP) the
+        // disconnect runs on the polling thread shared by every session, so a slow drained handler
+        // would stall the whole host (R39). The worker finishes its drain on its own thread — a
+        // handler may therefore still be running when Disconnected is raised; keep handlers
+        // short and re-entrant (documented in the Shared skill).
 
         _sendGate.Dispose();
         _dispatchGate.Dispose();
@@ -650,7 +637,6 @@ public sealed class MessagePipeline : IDisposable
 
     private async Task DispatchLoopAsync()
     {
-        Volatile.Write(ref _dispatchThreadId, Environment.CurrentManagedThreadId);
         try
         {
             while (true)
@@ -706,8 +692,6 @@ public sealed class MessagePipeline : IDisposable
                 {
                 }
             }
-
-            Volatile.Write(ref _dispatchThreadId, 0);
         }
     }
 

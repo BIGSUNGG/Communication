@@ -250,35 +250,28 @@ public class MessagePipelineTests
     }
 
     /// <summary>
-    /// R36: Dispose drains queued messages before returning, so a session raises Disconnected only
-    /// after the last handler call — teardown code can assume no handler runs afterwards.
+    /// R36/R39: teardown never blocks on the dispatch worker. On RUDP the disconnect runs on the
+    /// polling thread shared by every session, so waiting for a drained handler would stall the
+    /// whole host. The documented contract is: Dispose returns immediately, and a handler that is
+    /// already running finishes on its own thread.
     /// </summary>
     [Fact]
-    public async Task Dispose_DrainsQueuedMessages_BeforeReturning()
+    public async Task Dispose_DoesNotBlockOnAnInFlightHandler()
     {
         var channel = new FakeMessageChannel();
-        var handler = new RecordingHandler();
-        var pipeline = new MessagePipeline(channel, new StringConverter(), handler);
-
-        int disconnected = 0;
-        pipeline.Disconnected += (r, e) => Interlocked.Increment(ref disconnected);
+        var gate = new SlowHandler();
+        var pipeline = new MessagePipeline(channel, new StringConverter(), gate);
         pipeline.Start();
 
-        for (int i = 0; i < 20; i++)
-        {
-            channel.RaiseReceived(Encoding.UTF8.GetBytes("m" + i));
-        }
+        channel.RaiseReceived(Encoding.UTF8.GetBytes("slow"));
+        await WaitUntilAsync(() => gate.Entered == 1);
 
-        await Task.Delay(20); // let the receive callbacks land in the queue
-        pipeline.Dispose();
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        pipeline.Dispose(); // must not wait for the handler
+        stopwatch.Stop();
 
-        // Everything queued before teardown was converted and handed to the handler before Dispose
-        // returned — nothing is delivered after this point, which is what the session contract says.
-        Assert.Equal(20, handler.Messages.Count);
-        Assert.All(handler.Messages, m => Assert.IsType<string>(m));
-        await Task.Delay(50);
-        Assert.Equal(20, handler.Messages.Count); // no late dispatch after teardown
-        Assert.True(disconnected <= 1);
+        Assert.True(stopwatch.ElapsedMilliseconds < 1000, $"teardown blocked {stopwatch.ElapsedMilliseconds}ms on the in-flight handler");
+        gate.Release();
     }
 
     [Fact]
