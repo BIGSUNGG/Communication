@@ -1,20 +1,16 @@
-# raw evidence — HEAD e76874d (2026-11-11T11:40:59Z)
-# 이 실행은 HEAD e76874d 에서 수행됐다. 영수증 커밋은 그 위의 artifacts 전용 커밋이다(Source/·Test/ 변경 없음).
+# raw evidence — HEAD c825605 (2026-11-11T12:02:16Z)
+# 빌드·테스트는 HEAD c825605 에서 수행. 영수증 커밋은 그 위의 artifacts 전용 커밋이다(Source/·Test/ 변경 없음).
 ## dotnet build Communication.sln -c Release
+C:\Projects\DS\DS_Communication\Sandbox\Chat.RUDP\Program.cs(303,12): warning SYSLIB0057: 'X509Certificate2.X509Certificate2(byte[], string?, X509KeyStorageFlags)'은(는) 사용되지 않습니다. 'Loading certificate data through the constructor or Import is obsolete. Use X509CertificateLoader instead to load certificates.' (https://aka.ms/dotnet-warnings/SYSLIB0057) [C:\Projects\DS\DS_Communication\Sandbox\Chat.RUDP\Chat.RUDP.csproj]
+C:\Projects\DS\DS_Communication\Sandbox\Chat.RUDP\Program.cs(167,5): warning CS8602: null 가능 참조에 대한 역참조입니다. [C:\Projects\DS\DS_Communication\Sandbox\Chat.RUDP\Chat.RUDP.csproj]
+C:\Projects\DS\DS_Communication\Sandbox\Chat.RUDP\Program.cs(272,5): warning CS8602: null 가능 참조에 대한 역참조입니다. [C:\Projects\DS\DS_Communication\Sandbox\Chat.RUDP\Chat.RUDP.csproj]
+C:\Projects\DS\DS_Communication\Test\Communication.Tests\TcpTlsTests.cs(40,40): warning SYSLIB0057: 'X509Certificate2.X509Certificate2(byte[], string?, X509KeyStorageFlags)'은(는) 사용되지 않습니다. 'Loading certificate data through the constructor or Import is obsolete. Use X509CertificateLoader instead to load certificates.' (https://aka.ms/dotnet-warnings/SYSLIB0057) [C:\Projects\DS\DS_Communication\Test\Communication.Tests\Communication.Tests.csproj]
 C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs(39,16): warning SYSLIB0057: 'X509Certificate2.X509Certificate2(byte[], string?, X509KeyStorageFlags)'은(는) 사용되지 않습니다. 'Loading certificate data through the constructor or Import is obsolete. Use X509CertificateLoader instead to load certificates.' (https://aka.ms/dotnet-warnings/SYSLIB0057) [C:\Projects\DS\DS_Communication\Test\Communication.Tests\Communication.Tests.csproj]
 C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs(55,16): warning SYSLIB0057: 'X509Certificate2.X509Certificate2(byte[], string?, X509KeyStorageFlags)'은(는) 사용되지 않습니다. 'Loading certificate data through the constructor or Import is obsolete. Use X509CertificateLoader instead to load certificates.' (https://aka.ms/dotnet-warnings/SYSLIB0057) [C:\Projects\DS\DS_Communication\Test\Communication.Tests\Communication.Tests.csproj]
-C:\Projects\DS\DS_Communication\Test\Communication.Tests\TcpTlsTests.cs(40,40): warning SYSLIB0057: 'X509Certificate2.X509Certificate2(byte[], string?, X509KeyStorageFlags)'은(는) 사용되지 않습니다. 'Loading certificate data through the constructor or Import is obsolete. Use X509CertificateLoader instead to load certificates.' (https://aka.ms/dotnet-warnings/SYSLIB0057) [C:\Projects\DS\DS_Communication\Test\Communication.Tests\Communication.Tests.csproj]
 C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs(351,19): warning CS8602: null 가능 참조에 대한 역참조입니다. [C:\Projects\DS\DS_Communication\Test\Communication.Tests\Communication.Tests.csproj]
     경고 7개
     오류 0개
-
-경과 시간: 00:00:11.05
 ## dotnet test Communication.sln -c Release
-  Communication.Tests -> C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll
-C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll(.NETCoreApp,Version=v10.0)에 대한 테스트 실행
-VSTest 버전 18.0.1 (x64)
-
-테스트 실행을 시작하는 중입니다. 잠시 기다려 주세요...
-지정된 패턴과 일치한 총 테스트 파일 수는 1개입니다.
-
-통과!  - 실패:     0, 통과:   196, 건너뜀:     0, 전체:   196, 기간: 47 s - Communication.Tests.dll (net10.0)
+통과!  - 실패:     0, 통과:   196, 건너뜀:     0, 전체:   196, 기간: 51 s - Communication.Tests.dll (net10.0)
+## git diff 8733865 HEAD -- Source Test (라운드 10 검토 커밋 대비)
+(exit 0; 출력 줄 수: 0)
