@@ -1,0 +1,27 @@
+# 커넥터 null-host 검증 통일 — 검증 영수증
+HEAD: 911b3ab + 이번 턴 패리티 테스트 / 2026-11-11T15:2x
+
+## 구현 (이미 통일되어 있음 — 이번 턴 소스 변경 없음)
+- TcpConnector.cs:35-36 — cancellationToken.ThrowIfCancellationRequested(); → if (host is null) throw new ArgumentNullException(nameof(host));
+- RudpConnector.cs:30-31 — 동일한 두 줄, 동일한 순서
+
+## 계약: 양 스택 회귀 테스트 + 패리티
+기존: TcpLoopbackTests.Connect_NullHost_ThrowsArgumentNullException (TcpLoopbackTests.cs:336),
+      RudpLoopbackTests.Connect_NullHost_ThrowsArgumentNullException (RudpLoopbackTests.cs:826)
+신규: Test/Communication.Tests/ConnectorValidationParityTests.cs (4 케이스 = 2 테스트 × 2 스택)
+  · NullHost_ThrowsArgumentNullException_NamingHost — ArgumentNullException.ParamName == "host"
+  · CanceledToken_WinsOverNullHost_OnBothStacks — 이미 취소된 토큰 + null host → OperationCanceledException
+    (= 검사 순서 동일성 고정; 기존 스택별 테스트로는 잡히지 않던 축)
+필터 실행 → 통과 6 / 실패 0 (null-host-tests.xml)
+
+## 음성 대조 (일회성, 커밋 안 함)
+TcpConnector의 두 줄 순서를 뒤집어(host 검사 먼저) 동일 필터 실행 → 실패 1 / 통과 3
+  · CanceledToken_WinsOverNullHost(tcp) Failed, 나머지 3건 Passed → control-order-drift.xml
+복원 후 `git diff -- Source` 0줄
+
+## 전체
+dotnet test Communication.sln -c Release → 통과 213 / 실패 0 (full-suite.xml: total=213 passed=213 failed=0)
+dotnet build Communication.sln -c Release --no-incremental → 경고 7 / 오류 0
+
+## 문서
+- Document/03-Reference/Public-API.md:33 — 검사 순서 동일(취소 토큰 우선) 명시 + 패리티 테스트 참조

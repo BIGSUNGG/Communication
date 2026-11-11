@@ -1,0 +1,64 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="51b0201b-d7ad-4233-99e6-c802bb22fc64" name="DAESUNG@BIGSUNGG 2026-11-12 00:07:51" runUser="BIGSUNGG\DAESUNG" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-12T00:07:51.2269150+09:00" queuing="2026-11-12T00:07:51.2269154+09:00" start="2026-11-12T00:07:49.2487716+09:00" finish="2026-11-12T00:07:51.2336306+09:00" />
+  <TestSettings name="default" id="9b9fdb82-25fe-41c1-a37a-ecb6c8e51b6d">
+    <Deployment runDeploymentRoot="DAESUNG_BIGSUNGG_2026-11-12_00_07_51" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="e1e6d16a-11b6-4098-8703-f4a4ec6fed61" testId="44931090-70c1-7c04-0742-a1722442d4a3" testName="Communication.Tests.ConnectorValidationParityTests.CanceledToken_WinsOverNullHost_OnBothStacks(stack: &quot;rudp&quot;)" computerName="BIGSUNGG" duration="00:00:00.0012294" startTime="2026-11-12T00:07:51.1273153+09:00" endTime="2026-11-12T00:07:51.1273155+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e1e6d16a-11b6-4098-8703-f4a4ec6fed61" />
+    <UnitTestResult executionId="36473c09-7ec1-4c81-97f5-2347a0dc5762" testId="c40a3f70-e344-bd31-18ef-a305dd5e1e26" testName="Communication.Tests.RudpLoopbackTests.Connect_NullHost_ThrowsArgumentNullException" computerName="BIGSUNGG" duration="00:00:00.2862578" startTime="2026-11-12T00:07:51.0636046+09:00" endTime="2026-11-12T00:07:51.0636272+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="36473c09-7ec1-4c81-97f5-2347a0dc5762" />
+    <UnitTestResult executionId="f8d6eee1-5924-4fb9-a084-649c58d34fc8" testId="73c9bfe8-c12b-5e8e-2ad0-52326b58dcdb" testName="Communication.Tests.TcpLoopbackTests.Connect_NullHost_ThrowsArgumentNullException" computerName="BIGSUNGG" duration="00:00:00.0613708" startTime="2026-11-12T00:07:51.1262799+09:00" endTime="2026-11-12T00:07:51.1262800+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="f8d6eee1-5924-4fb9-a084-649c58d34fc8" />
+    <UnitTestResult executionId="cab7ee12-2d2c-4e48-8b8a-104461cfabbe" testId="df66b0e5-f85c-6952-60dd-6c3809ba2797" testName="Communication.Tests.ConnectorValidationParityTests.NullHost_ThrowsArgumentNullException_NamingHost(stack: &quot;tcp&quot;)" computerName="BIGSUNGG" duration="00:00:00.0631633" startTime="2026-11-12T00:07:51.1259852+09:00" endTime="2026-11-12T00:07:51.1259856+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="cab7ee12-2d2c-4e48-8b8a-104461cfabbe" />
+    <UnitTestResult executionId="2b19e5a1-b90e-4e56-96bd-4ff25df4afa3" testId="c477fbdc-adf0-a29b-2b2d-8671baa752ae" testName="Communication.Tests.ConnectorValidationParityTests.CanceledToken_WinsOverNullHost_OnBothStacks(stack: &quot;tcp&quot;)" computerName="BIGSUNGG" duration="00:00:00.0002037" startTime="2026-11-12T00:07:51.1275271+09:00" endTime="2026-11-12T00:07:51.1275273+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="2b19e5a1-b90e-4e56-96bd-4ff25df4afa3" />
+    <UnitTestResult executionId="1b560bbe-e19b-4568-8ea8-2d97993ab5f2" testId="a8104c6b-2da1-d2af-0dfe-6c12441e337b" testName="Communication.Tests.ConnectorValidationParityTests.NullHost_ThrowsArgumentNullException_NamingHost(stack: &quot;rudp&quot;)" computerName="BIGSUNGG" duration="00:00:00.2862267" startTime="2026-11-12T00:07:51.0661131+09:00" endTime="2026-11-12T00:07:51.0661132+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="1b560bbe-e19b-4568-8ea8-2d97993ab5f2" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Communication.Tests.ConnectorValidationParityTests.CanceledToken_WinsOverNullHost_OnBothStacks(stack: &quot;rudp&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="44931090-70c1-7c04-0742-a1722442d4a3">
+      <Execution id="e1e6d16a-11b6-4098-8703-f4a4ec6fed61" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.ConnectorValidationParityTests" name="CanceledToken_WinsOverNullHost_OnBothStacks" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.Connect_NullHost_ThrowsArgumentNullException" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="73c9bfe8-c12b-5e8e-2ad0-52326b58dcdb">
+      <Execution id="f8d6eee1-5924-4fb9-a084-649c58d34fc8" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="Connect_NullHost_ThrowsArgumentNullException" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.ConnectorValidationParityTests.NullHost_ThrowsArgumentNullException_NamingHost(stack: &quot;tcp&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="df66b0e5-f85c-6952-60dd-6c3809ba2797">
+      <Execution id="cab7ee12-2d2c-4e48-8b8a-104461cfabbe" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.ConnectorValidationParityTests" name="NullHost_ThrowsArgumentNullException_NamingHost" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpLoopbackTests.Connect_NullHost_ThrowsArgumentNullException" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="c40a3f70-e344-bd31-18ef-a305dd5e1e26">
+      <Execution id="36473c09-7ec1-4c81-97f5-2347a0dc5762" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpLoopbackTests" name="Connect_NullHost_ThrowsArgumentNullException" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.ConnectorValidationParityTests.NullHost_ThrowsArgumentNullException_NamingHost(stack: &quot;rudp&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="a8104c6b-2da1-d2af-0dfe-6c12441e337b">
+      <Execution id="1b560bbe-e19b-4568-8ea8-2d97993ab5f2" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.ConnectorValidationParityTests" name="NullHost_ThrowsArgumentNullException_NamingHost" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.ConnectorValidationParityTests.CanceledToken_WinsOverNullHost_OnBothStacks(stack: &quot;tcp&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="c477fbdc-adf0-a29b-2b2d-8671baa752ae">
+      <Execution id="2b19e5a1-b90e-4e56-96bd-4ff25df4afa3" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.ConnectorValidationParityTests" name="CanceledToken_WinsOverNullHost_OnBothStacks" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="44931090-70c1-7c04-0742-a1722442d4a3" executionId="e1e6d16a-11b6-4098-8703-f4a4ec6fed61" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="c40a3f70-e344-bd31-18ef-a305dd5e1e26" executionId="36473c09-7ec1-4c81-97f5-2347a0dc5762" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="73c9bfe8-c12b-5e8e-2ad0-52326b58dcdb" executionId="f8d6eee1-5924-4fb9-a084-649c58d34fc8" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="df66b0e5-f85c-6952-60dd-6c3809ba2797" executionId="cab7ee12-2d2c-4e48-8b8a-104461cfabbe" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="c477fbdc-adf0-a29b-2b2d-8671baa752ae" executionId="2b19e5a1-b90e-4e56-96bd-4ff25df4afa3" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="a8104c6b-2da1-d2af-0dfe-6c12441e337b" executionId="1b560bbe-e19b-4568-8ea8-2d97993ab5f2" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="목록에 없는 결과" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="로드된 모든 결과" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Completed">
+    <Counters total="6" executed="6" passed="6" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 10.0.2)&#xD;
+[xUnit.net 00:00:00.64]   Discovering: Communication.Tests&#xD;
+[xUnit.net 00:00:00.72]   Discovered:  Communication.Tests&#xD;
+[xUnit.net 00:00:00.73]   Starting:    Communication.Tests&#xD;
+[xUnit.net 00:00:01.14]   Finished:    Communication.Tests&#xD;
+</StdOut>
+    </Output>
+  </ResultSummary>
+</TestRun>

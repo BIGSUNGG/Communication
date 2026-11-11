@@ -10,6 +10,10 @@ updated: 2026-11-11
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-11 — 커넥터 null-host 검증 패리티 테스트
+
+TCP·RUDP 커넥터는 둘 다 메서드 진입에서 취소 토큰을 먼저 보고 `host is null`이면 `ArgumentNullException("host")`를 던진다(2026-09-13 통일, 그 전까지 TCP는 `false` 반환). 스택별 throw 테스트는 이미 있었지만 **두 스택의 검증이 같은 순서로 동작하는지**를 고정하는 테스트는 없었다 — `ConnectorValidationParityTests`가 두 스택에 대해 (a) `ParamName == "host"`, (b) 이미 취소된 토큰 + `null` host에서 `OperationCanceledException`이 이김을 확인한다. 순서를 뒤집는 일회성 주입으로 (b)가 실제로 실패함을 확인(복원·미커밋). 전체 213/213 통과. [[../03-Reference/Public-API]]의 인자 검증 문단에 검사 순서를 명시.
+
 ## 2026-11-11 — 샌드박스 방송 증폭 제한 (항목 7)
 
 채팅 샌드박스의 방송 경로에 **수신자별 송신 속도 제한**을 넣었다. 한 클라이언트가 초당 R개를 보내면 서버 송신이 R × (방 크기 − 1)로 증폭되는 구조를 막기 위해서다. `Sandbox/Chat.Shared/BroadcastRateLimiter`(수신자별 토큰 버킷, 기본 20 msg/s·burst 20, `Stopwatch` 단조 시각)를 TCP·RUDP·IPC 세 샌드박스의 `ChatHandler.Broadcast`에 배선했고, 초과분은 그 수신자에게만 드롭하며 `DroppedBroadcasts`로 집계한다(연결 유지). 세션 이탈 시 버킷은 `Forget`으로 해제된다. 테스트 10건 추가 — burst/리필 상한/수신자별 격리/Forget/인자 검증 + **배선 증명**(얼린 시계에서 첫 방송 2명·두 번째 0명·드롭 2건). 전체 209/209 통과, 세 샌드박스 `--selftest` 정상. 증폭 위험과 샘플 구현 위치를 [[../04-Guides/Security]](앱 책임 표·체크리스트)·샌드박스 README에 기록했고, 라이브러리 기능이 아님을 명시했다. 구조 문서([[../02-Architecture/Code-Structure]])에 `Sandbox/Chat.Shared` 등재.

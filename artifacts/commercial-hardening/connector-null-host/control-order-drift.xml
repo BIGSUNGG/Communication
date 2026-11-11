@@ -1,0 +1,79 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="8dc9cd67-3073-4065-a300-ef1f6f09b6ba" name="DAESUNG@BIGSUNGG 2026-11-12 00:08:08" runUser="BIGSUNGG\DAESUNG" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-12T00:08:08.7184012+09:00" queuing="2026-11-12T00:08:08.7184017+09:00" start="2026-11-12T00:08:07.8960182+09:00" finish="2026-11-12T00:08:08.7242517+09:00" />
+  <TestSettings name="default" id="e149f6ce-5702-414f-8bd5-bdc07690dd6e">
+    <Deployment runDeploymentRoot="DAESUNG_BIGSUNGG_2026-11-12_00_08_08" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="e36fed1a-af50-499b-8cc3-921c6a2e70d3" testId="c477fbdc-adf0-a29b-2b2d-8671baa752ae" testName="Communication.Tests.ConnectorValidationParityTests.CanceledToken_WinsOverNullHost_OnBothStacks(stack: &quot;tcp&quot;)" computerName="BIGSUNGG" duration="00:00:00.0018912" startTime="2026-11-12T00:08:08.6237725+09:00" endTime="2026-11-12T00:08:08.6237729+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e36fed1a-af50-499b-8cc3-921c6a2e70d3">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.ThrowsAny() Failure: Exception type was not compatible&#xD;
+Expected: typeof(System.OperationCanceledException)&#xD;
+Actual:   typeof(System.ArgumentNullException)&#xD;
+---- System.ArgumentNullException : Value cannot be null. (Parameter 'host')</Message>
+          <StackTrace>   at Communication.Tests.ConnectorValidationParityTests.CanceledToken_WinsOverNullHost_OnBothStacks(String stack) in C:\Projects\DS\DS_Communication\Test\Communication.Tests\ConnectorValidationParityTests.cs:line 42&#xD;
+--- End of stack trace from previous location ---&#xD;
+----- Inner Stack Trace -----&#xD;
+   at Communication.Network.TCP.TcpConnector.ConnectAsync(String host, Int32 port, TcpTransportOptions options, CancellationToken cancellationToken) in C:\Projects\DS\DS_Communication\Source\Communication.Network.TCP.Client\TcpConnector.cs:line 36</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="5915a83f-f9bc-406e-b7f2-c0b32c109fa6" testId="44931090-70c1-7c04-0742-a1722442d4a3" testName="Communication.Tests.ConnectorValidationParityTests.CanceledToken_WinsOverNullHost_OnBothStacks(stack: &quot;rudp&quot;)" computerName="BIGSUNGG" duration="00:00:00.0015770" startTime="2026-11-12T00:08:08.5983244+09:00" endTime="2026-11-12T00:08:08.5983247+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="5915a83f-f9bc-406e-b7f2-c0b32c109fa6" />
+    <UnitTestResult executionId="ff4839d9-5dcc-41cd-8873-51190aad1320" testId="a8104c6b-2da1-d2af-0dfe-6c12441e337b" testName="Communication.Tests.ConnectorValidationParityTests.NullHost_ThrowsArgumentNullException_NamingHost(stack: &quot;rudp&quot;)" computerName="BIGSUNGG" duration="00:00:00.0076134" startTime="2026-11-12T00:08:08.5711791+09:00" endTime="2026-11-12T00:08:08.5711973+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="ff4839d9-5dcc-41cd-8873-51190aad1320" />
+    <UnitTestResult executionId="4b0fb973-c5be-4772-8dde-f147c153bb0e" testId="df66b0e5-f85c-6952-60dd-6c3809ba2797" testName="Communication.Tests.ConnectorValidationParityTests.NullHost_ThrowsArgumentNullException_NamingHost(stack: &quot;tcp&quot;)" computerName="BIGSUNGG" duration="00:00:00.0256231" startTime="2026-11-12T00:08:08.5964940+09:00" endTime="2026-11-12T00:08:08.5964943+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="4b0fb973-c5be-4772-8dde-f147c153bb0e" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Communication.Tests.ConnectorValidationParityTests.CanceledToken_WinsOverNullHost_OnBothStacks(stack: &quot;rudp&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="44931090-70c1-7c04-0742-a1722442d4a3">
+      <Execution id="5915a83f-f9bc-406e-b7f2-c0b32c109fa6" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.ConnectorValidationParityTests" name="CanceledToken_WinsOverNullHost_OnBothStacks" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.ConnectorValidationParityTests.NullHost_ThrowsArgumentNullException_NamingHost(stack: &quot;tcp&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="df66b0e5-f85c-6952-60dd-6c3809ba2797">
+      <Execution id="4b0fb973-c5be-4772-8dde-f147c153bb0e" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.ConnectorValidationParityTests" name="NullHost_ThrowsArgumentNullException_NamingHost" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.ConnectorValidationParityTests.NullHost_ThrowsArgumentNullException_NamingHost(stack: &quot;rudp&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="a8104c6b-2da1-d2af-0dfe-6c12441e337b">
+      <Execution id="ff4839d9-5dcc-41cd-8873-51190aad1320" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.ConnectorValidationParityTests" name="NullHost_ThrowsArgumentNullException_NamingHost" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.ConnectorValidationParityTests.CanceledToken_WinsOverNullHost_OnBothStacks(stack: &quot;tcp&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="c477fbdc-adf0-a29b-2b2d-8671baa752ae">
+      <Execution id="e36fed1a-af50-499b-8cc3-921c6a2e70d3" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.ConnectorValidationParityTests" name="CanceledToken_WinsOverNullHost_OnBothStacks" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="c477fbdc-adf0-a29b-2b2d-8671baa752ae" executionId="e36fed1a-af50-499b-8cc3-921c6a2e70d3" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="44931090-70c1-7c04-0742-a1722442d4a3" executionId="5915a83f-f9bc-406e-b7f2-c0b32c109fa6" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="a8104c6b-2da1-d2af-0dfe-6c12441e337b" executionId="ff4839d9-5dcc-41cd-8873-51190aad1320" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="df66b0e5-f85c-6952-60dd-6c3809ba2797" executionId="4b0fb973-c5be-4772-8dde-f147c153bb0e" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="목록에 없는 결과" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="로드된 모든 결과" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="4" executed="4" passed="3" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 10.0.2)&#xD;
+[xUnit.net 00:00:00.08]   Discovering: Communication.Tests&#xD;
+[xUnit.net 00:00:00.14]   Discovered:  Communication.Tests&#xD;
+[xUnit.net 00:00:00.14]   Starting:    Communication.Tests&#xD;
+[xUnit.net 00:00:00.24]       Assert.ThrowsAny() Failure: Exception type was not compatible&#xD;
+[xUnit.net 00:00:00.24]       Expected: typeof(System.OperationCanceledException)&#xD;
+[xUnit.net 00:00:00.24]       Actual:   typeof(System.ArgumentNullException)&#xD;
+[xUnit.net 00:00:00.24]       ---- System.ArgumentNullException : Value cannot be null. (Parameter 'host')&#xD;
+[xUnit.net 00:00:00.24]       Stack Trace:&#xD;
+[xUnit.net 00:00:00.24]         C:\Projects\DS\DS_Communication\Test\Communication.Tests\ConnectorValidationParityTests.cs(42,0): at Communication.Tests.ConnectorValidationParityTests.CanceledToken_WinsOverNullHost_OnBothStacks(String stack)&#xD;
+[xUnit.net 00:00:00.24]         --- End of stack trace from previous location ---&#xD;
+[xUnit.net 00:00:00.24]         ----- Inner Stack Trace -----&#xD;
+[xUnit.net 00:00:00.24]         C:\Projects\DS\DS_Communication\Source\Communication.Network.TCP.Client\TcpConnector.cs(36,0): at Communication.Network.TCP.TcpConnector.ConnectAsync(String host, Int32 port, TcpTransportOptions options, CancellationToken cancellationToken)&#xD;
+[xUnit.net 00:00:00.24]   Finished:    Communication.Tests&#xD;
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="BIGSUNGG" outcome="Error" timestamp="2026-11-12T00:08:08.6219427+09:00">
+        <Text>[xUnit.net 00:00:00.24]     Communication.Tests.ConnectorValidationParityTests.CanceledToken_WinsOverNullHost_OnBothStacks(stack: "tcp") [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>
