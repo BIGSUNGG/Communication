@@ -503,6 +503,33 @@ public class RudpTlsTests
             .GetField("_available", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .GetValue(transport)!;
 
+    /// <summary>
+    /// The DTLS send path runs once per record, so send options must not be built there: every
+    /// delivery method resolves to its shared instance (an allocation-free steady-state send).
+    /// Measured before/after: building options per record cost ~24B of garbage per chunk.
+    /// </summary>
+    [Theory]
+    [InlineData(RudpDeliveryMethod.Unreliable, nameof(RudpSendOptions.Unreliable))]
+    [InlineData(RudpDeliveryMethod.Sequenced, nameof(RudpSendOptions.Sequenced))]
+    [InlineData(RudpDeliveryMethod.ReliableUnordered, nameof(RudpSendOptions.ReliableUnordered))]
+    [InlineData(RudpDeliveryMethod.ReliableOrdered, nameof(RudpSendOptions.ReliableOrdered))]
+    [InlineData(RudpDeliveryMethod.ReliableSequenced, nameof(RudpSendOptions.ReliableSequenced))]
+    public void DtlsSendOptions_ResolveToSharedInstances(RudpDeliveryMethod method, string sharedProperty)
+    {
+        RudpSendOptions expected = (RudpSendOptions)typeof(RudpSendOptions)
+            .GetProperty(sharedProperty)!
+            .GetValue(null)!;
+
+        // Reference equality is the contract: a new options object here would be garbage per record.
+        Assert.Same(expected, RudpDtlsTransport.SharedOptions(method));
+    }
+
+    [Fact]
+    public void DtlsSendOptions_UnknownMethod_FallsBackToReliableOrdered()
+    {
+        Assert.Same(RudpSendOptions.ReliableOrdered, RudpDtlsTransport.SharedOptions((RudpDeliveryMethod)99));
+    }
+
     /// <summary>Minimal handler — the fail-closed tests only observe the session lifecycle.</summary>
     private sealed class NullHandler : MessageHandler
     {

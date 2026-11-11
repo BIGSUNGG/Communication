@@ -118,7 +118,9 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
         // synchronously by copying, so by the time GetResult() returns the data has already
         // moved into the LiteNetLib packet (buffer lifetime satisfied). Removes the old
         // implementation's record.ToArray() double copy.
-        _channel.SendAsync(buf.AsMemory(off, len), new RudpSendOptions(_nextDelivery ?? RudpDeliveryMethod.ReliableOrdered))
+        // Shared per-method instance — the options object is the only per-record heap allocation
+        // our own send path would otherwise add (BC's record buffers are outside our control).
+        _channel.SendAsync(buf.AsMemory(off, len), SharedOptions(_nextDelivery ?? RudpDeliveryMethod.ReliableOrdered))
             .GetAwaiter()
             .GetResult();
     }
@@ -139,7 +141,7 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
         try
         {
             record.CopyTo(packet);
-            _channel.SendAsync(packet.AsMemory(0, record.Length), new RudpSendOptions(_nextDelivery ?? RudpDeliveryMethod.ReliableOrdered))
+            _channel.SendAsync(packet.AsMemory(0, record.Length), SharedOptions(_nextDelivery ?? RudpDeliveryMethod.ReliableOrdered))
                 .GetAwaiter()
                 .GetResult();
         }
@@ -208,6 +210,16 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
         _closing.Dispose();
         _available.Dispose();
     }
+
+    /// <summary>The shared <see cref="RudpSendOptions"/> instance for a delivery method — the send path is per-record, so allocating here would be per-chunk garbage.</summary>
+    internal static RudpSendOptions SharedOptions(RudpDeliveryMethod method) => method switch
+    {
+        RudpDeliveryMethod.Unreliable => RudpSendOptions.Unreliable,
+        RudpDeliveryMethod.Sequenced => RudpSendOptions.Sequenced,
+        RudpDeliveryMethod.ReliableUnordered => RudpSendOptions.ReliableUnordered,
+        RudpDeliveryMethod.ReliableSequenced => RudpSendOptions.ReliableSequenced,
+        _ => RudpSendOptions.ReliableOrdered,
+    };
 
     /// <summary>Waits asynchronously for the next record arrival — wakes on both arrival and close.</summary>
     internal Task WaitDataAsync() => _available.WaitAsync(_closing.Token);

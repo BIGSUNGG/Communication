@@ -33,7 +33,7 @@ updated: 2026-11-10
 | R10 | 속도 | 중간 | 세션당 수신 버퍼 64KB 선할당 — 대규모 CCU 메모리 배수 | `LengthPrefixFrameReader.DefaultBufferSize = 64*1024` [해결] |
 | R11 | 운영 | 중간 | 관측성 Trace뿐 — 메트릭·카운터 없음, Unity 서버 기본 무출력 | 전 코드베이스 `Trace.Trace*` 만 존재 [수용] 앱 가이드: [Shared 스킬](../../skills/communication-shared/SKILL.md) |
 | R12 | 보안 | 낮음 | TCP 클라이언트 `checkCertificateRevocation:false` — 폐기 검사 생략(핀닝 쓰면 무관) | `TcpConnector.ConnectAsync`의 `AuthenticateAsClientAsync(..., false)` [해결] |
-| R13 | 속도 | 낮음 | DTLS 핸드셰이크 연결마다 개인키 내보내기·`SecureRandom` 재생성(캐싱 없음), 수신 레코드당 `ToArray()` 할당 (송신 측 복사는 제거됨 — 부분 해결) | `RudpDtlsServer` ctor, `RudpDtlsTransport.OnRecordReceived` [잔여] |
+| R13 | 속도 | 낮음 | DTLS 핸드셰이크 연결마다 개인키 내보내기·`SecureRandom` 재생성(캐싱 없음), 수신 레코드당 `ToArray()` 할당 (송신 측 복사·할당은 제거됨 — `RudpTlsChannel.SendAsync`가 호출당 1회 pooled chunk 버퍼를 대여하고, `RudpDtlsTransport.Send`는 레코드마다 `RudpSendOptions`를 새로 만들지 않고 공유 인스턴스를 쓴다: 측정 632B→608B/전송, 512B 페이로드 기준) | `RudpDtlsServer` ctor, `RudpDtlsTransport.OnRecordReceived` [잔여 — 수신 측만] |
 | R14 | 구조 | 높음 | **`Disconnected` 늦은 구독 재생 레이스** — 통지가 예외·로그 없이 영구 유실 | `Session.cs:134`(`Interlocked.Exchange` 먼저) vs `:143`(`_finalDisconnectArgs` 대입이 그 뒤) → 그 창에 구독하면 재생 인자 null [해결] |
 | R15 | 보안 | 높음 | **RUDP 서버 `MaxConnections` 슬롯 누수** — `OnPeerConnected` 이전에 사라진 피어의 예약 슬롯이 반납되지 않음 → 기본 키(R3)로 cap 고갈 후 프로세스 재시작 전 복구 불가 | `RudpNetHost.cs:260`(증가) vs `:349-358`(채널 없는 피어는 `PeerFailed`만 호출, 감소 없음) [해결] |
 | R16 | 구조 | 높음 | **DTLS 수신 pump가 치명 예외에서 조용히 종료** — `IsConnected()==true` 인 채 수신만 영구 정지, `Disconnected` 미발생 | `RudpTlsChannel.cs:232` `catch (Exception) { return; }`, `_disposed`는 0 유지 [해결] |

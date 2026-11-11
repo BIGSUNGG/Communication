@@ -1,0 +1,27 @@
+# DTLS 송신 경로 레코드당 할당 제거 — 검증 영수증
+
+## 변경 (Source/Communication.Network.RUDP.Shared/RudpDtlsTransport.cs)
+- `SharedOptions(RudpDeliveryMethod)` 추가 — 배달 방식별 공유 `RudpSendOptions` 인스턴스 반환(미지 값은 ReliableOrdered)
+- `Send(byte[],int,int)`·`Send(ReadOnlySpan<byte>)`가 `new RudpSendOptions(...)` 대신 그것을 사용
+- 청크 버퍼는 기존대로 `RudpTlsChannel.SendAsync`가 호출당 1회 pooled 대여(변경 없음)
+
+## 측정 (GC.GetAllocatedBytesForCurrentThread, 트랜스포트 Send 500회, 워밍업 300회)
+- 512B 페이로드, 레코드당 `new RudpSendOptions` : 632.43 B/전송
+- 512B 페이로드, 공유 인스턴스                     : 608.43 B/전송  → 24B/전송 감소(옵션 객체 1개)
+- 16B 페이로드,  공유 인스턴스                     : 112.43 B/전송  → 남은 비용은 페이로드 크기에 비례(LiteNetLib 내부, 우리 계층 밖)
+측정용 임시 테스트는 커밋하지 않음(수치만 기록).
+
+## 회귀 고정
+- Test/Communication.Tests/RudpTlsTests.cs
+  · DtlsSendOptions_ResolveToSharedInstances (Theory 5: Unreliable/Sequenced/ReliableUnordered/ReliableOrdered/ReliableSequenced)
+  · DtlsSendOptions_UnknownMethod_FallsBackToReliableOrdered
+- 음성 대조: `SharedOptions`를 `new(method)`로 되돌림 → 6/6 실패 (control-per-record-options.xml) → 복원
+
+## 실행
+- DTLS 스위트 23/23 통과 (dtls-tests.xml)
+- 전체 스위트 2회: 220/220 통과, 실패 0 (full-suite-1.xml, full-suite-2.xml)
+- 전체 재빌드: 경고 7(기존) / 오류 0
+
+## 범위 밖
+- 수신 측 레코드당 `ToArray()`(R13 잔여)는 이번 목표에 포함되지 않음
+- LiteNetLib 내부의 페이로드 크기 비례 비용은 우리 계층에서 제거 불가

@@ -1,0 +1,166 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="ab955000-e063-40fa-8f78-bb481de4f1b1" name="DAESUNG@BIGSUNGG 2026-11-12 00:49:53" runUser="BIGSUNGG\DAESUNG" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-12T00:49:53.1169740+09:00" queuing="2026-11-12T00:49:53.1169745+09:00" start="2026-11-12T00:49:51.0922977+09:00" finish="2026-11-12T00:50:00.4851039+09:00" />
+  <TestSettings name="default" id="03bdbdf3-1649-41e3-9e6a-5f42e53e5d8c">
+    <Deployment runDeploymentRoot="DAESUNG_BIGSUNGG_2026-11-12_00_49_53" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="84a724cd-4b9f-41ae-b118-31e3a0c99202" testId="3d4ddc84-28f2-97ea-e980-1d514a85ab4a" testName="Communication.Tests.RudpTlsTests.NoValidationConfigured_RejectsByDefault" computerName="BIGSUNGG" duration="00:00:00.2582728" startTime="2026-11-12T00:49:58.9395850+09:00" endTime="2026-11-12T00:49:58.9395855+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="84a724cd-4b9f-41ae-b118-31e3a0c99202" />
+    <UnitTestResult executionId="e7ea4df7-45be-4bd4-aeeb-eca65ead33a1" testId="4d7f0bbc-7fb4-1989-c9fd-35c7fdeead9c" testName="Communication.Tests.RudpTlsTests.PinningMismatch_RejectsConnectionAndRecoversSlot" computerName="BIGSUNGG" duration="00:00:00.2719014" startTime="2026-11-12T00:49:55.8876294+09:00" endTime="2026-11-12T00:49:55.8876309+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e7ea4df7-45be-4bd4-aeeb-eca65ead33a1" />
+    <UnitTestResult executionId="18a026f0-4842-427b-8257-ad4b7196d1e5" testId="6bf9e927-f27d-96c9-d3a4-5a9956bbb13b" testName="Communication.Tests.RudpTlsTests.PinnedConnection_RsaCertificate_EchoRoundTrip" computerName="BIGSUNGG" duration="00:00:00.4402347" startTime="2026-11-12T00:49:59.3802568+09:00" endTime="2026-11-12T00:49:59.3802572+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="18a026f0-4842-427b-8257-ad4b7196d1e5" />
+    <UnitTestResult executionId="bf41d715-cfd7-45fe-bac2-eeef57423a78" testId="edc68126-c11c-bbc5-a410-b825f0e114e6" testName="Communication.Tests.RudpTlsTests.TargetHost_WithoutOptIn_RejectsByNameOnlyDefault" computerName="BIGSUNGG" duration="00:00:00.2731820" startTime="2026-11-12T00:49:58.2860129+09:00" endTime="2026-11-12T00:49:58.2860132+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="bf41d715-cfd7-45fe-bac2-eeef57423a78" />
+    <UnitTestResult executionId="d84d68a4-e9de-4829-aa8d-884b405e3f74" testId="3271e6e3-0383-e058-06ed-1c1428ab55f3" testName="Communication.Tests.RudpTlsTests.FaultedTransport_ReportsDisconnected_AndStopsReceiving" computerName="BIGSUNGG" duration="00:00:00.5307463" startTime="2026-11-12T00:49:56.9648647+09:00" endTime="2026-11-12T00:49:56.9648651+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="d84d68a4-e9de-4829-aa8d-884b405e3f74" />
+    <UnitTestResult executionId="48b0eed5-0b69-47de-9f9a-4d469322198f" testId="29fc2944-8c70-d7c4-3d76-1225f416b642" testName="Communication.Tests.RudpTlsTests.DisconnectDuringHandshake_SlotRecovered" computerName="BIGSUNGG" duration="00:00:00.1971735" startTime="2026-11-12T00:49:56.0852738+09:00" endTime="2026-11-12T00:49:56.0852742+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="48b0eed5-0b69-47de-9f9a-4d469322198f" />
+    <UnitTestResult executionId="ee7d07fe-5be0-4b90-af9d-81b238e862d4" testId="0d174156-08ea-ec98-1cdf-220a7f693b41" testName="Communication.Tests.RudpTlsTests.TargetHost_Mismatch_RejectsConnection" computerName="BIGSUNGG" duration="00:00:00.2747353" startTime="2026-11-12T00:49:57.2401223+09:00" endTime="2026-11-12T00:49:57.2401226+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="ee7d07fe-5be0-4b90-af9d-81b238e862d4" />
+    <UnitTestResult executionId="4e7a57e4-24eb-4d3f-b512-af0af6158fb7" testId="f5e30cb5-b9c6-3d98-72dc-898f741acef2" testName="Communication.Tests.RudpTlsTests.OversizePayload_NonFragmentableMethod_Rejected" computerName="BIGSUNGG" duration="00:00:00.3497607" startTime="2026-11-12T00:50:00.0333115+09:00" endTime="2026-11-12T00:50:00.0333118+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="4e7a57e4-24eb-4d3f-b512-af0af6158fb7" />
+    <UnitTestResult executionId="9ad6de69-6bdf-4471-8d06-ec225466d7f4" testId="19f74fd6-f097-a559-e877-b30ebefe1a38" testName="Communication.Tests.RudpTlsTests.InboundQueueOverflow_FailsClosed" computerName="BIGSUNGG" duration="00:00:00.8284966" startTime="2026-11-12T00:49:52.8495698+09:00" endTime="2026-11-12T00:49:52.8495959+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="9ad6de69-6bdf-4471-8d06-ec225466d7f4" />
+    <UnitTestResult executionId="115c85e9-b926-4c4c-9fc3-294a40fb12f3" testId="6b5d0e66-234b-bd20-7e40-4c10d68a34e2" testName="Communication.Tests.RudpTlsTests.HandshakeGate_AtCap_RejectsWithoutAccept_AndFreesTheSlot" computerName="BIGSUNGG" duration="00:00:00.8196549" startTime="2026-11-12T00:49:55.6152813+09:00" endTime="2026-11-12T00:49:55.6152817+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="115c85e9-b926-4c4c-9fc3-294a40fb12f3" />
+    <UnitTestResult executionId="a456dd43-f449-4e78-96d1-defa16f87175" testId="cd675312-ab24-6253-910c-9795c3ca5642" testName="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: Unreliable, sharedProperty: &quot;Unreliable&quot;)" computerName="BIGSUNGG" duration="00:00:00.0000455" startTime="2026-11-12T00:49:54.7950391+09:00" endTime="2026-11-12T00:49:54.7950392+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="a456dd43-f449-4e78-96d1-defa16f87175" />
+    <UnitTestResult executionId="b1c195cc-15f8-43c4-88c1-31db2e9e3492" testId="7f0c6ee6-f5c9-cb85-ef18-ba7682d6f2bc" testName="Communication.Tests.RudpTlsTests.PinnedConnection_EcdsaCertificate_EchoRoundTrip" computerName="BIGSUNGG" duration="00:00:00.3480045" startTime="2026-11-12T00:49:56.4336837+09:00" endTime="2026-11-12T00:49:56.4336839+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="b1c195cc-15f8-43c4-88c1-31db2e9e3492" />
+    <UnitTestResult executionId="0f471e96-bf85-4153-a293-cf8968f3a619" testId="1ed524cd-254a-f54d-dacb-cd496c1e579a" testName="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableOrdered, sharedProperty: &quot;ReliableOrdered&quot;)" computerName="BIGSUNGG" duration="00:00:00.0002340" startTime="2026-11-12T00:49:54.7945007+09:00" endTime="2026-11-12T00:49:54.7945008+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="0f471e96-bf85-4153-a293-cf8968f3a619" />
+    <UnitTestResult executionId="d6bf507c-11e7-4c3e-9655-6f182648334a" testId="7e03e3ee-e422-c3ab-16e3-29ee52055f68" testName="Communication.Tests.RudpTlsTests.DtlsSendOptions_UnknownMethod_FallsBackToReliableOrdered" computerName="BIGSUNGG" duration="00:00:00.0006324" startTime="2026-11-12T00:49:52.8533249+09:00" endTime="2026-11-12T00:49:52.8533250+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="d6bf507c-11e7-4c3e-9655-6f182648334a" />
+    <UnitTestResult executionId="a71678f2-d336-480e-b019-a1346639592e" testId="1ed4e756-d11c-338d-5bb2-cd7c082b8b23" testName="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: Sequenced, sharedProperty: &quot;Sequenced&quot;)" computerName="BIGSUNGG" duration="00:00:00.0000505" startTime="2026-11-12T00:49:54.7951202+09:00" endTime="2026-11-12T00:49:54.7951203+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="a71678f2-d336-480e-b019-a1346639592e" />
+    <UnitTestResult executionId="d5c469c6-75fa-42c2-a2d2-be75b2e60f97" testId="90dffeaa-2468-52aa-d4df-673ae9f285ed" testName="Communication.Tests.RudpTlsTests.TargetHost_OptIn_ValidCertificate_Connects" computerName="BIGSUNGG" duration="00:00:00.3793135" startTime="2026-11-12T00:50:00.4131256+09:00" endTime="2026-11-12T00:50:00.4131258+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="d5c469c6-75fa-42c2-a2d2-be75b2e60f97" />
+    <UnitTestResult executionId="b6dfc537-f364-4bcb-8576-f40da17f70c3" testId="5445df43-2ff9-173b-b2bc-5a7714ebd2cb" testName="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableSequenced, sharedProperty: &quot;ReliableSequenced&quot;)" computerName="BIGSUNGG" duration="00:00:00.0003591" startTime="2026-11-12T00:49:54.7949357+09:00" endTime="2026-11-12T00:49:54.7949358+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="b6dfc537-f364-4bcb-8576-f40da17f70c3" />
+    <UnitTestResult executionId="97158392-74f2-47cd-9c67-37ebb3daefc8" testId="a4aaab68-32f1-a42d-4836-6100faf927b4" testName="Communication.Tests.RudpTlsTests.MixedDeliveryMethods_AllRoundTripThroughTls" computerName="BIGSUNGG" duration="00:00:00.7715649" startTime="2026-11-12T00:49:58.0123012+09:00" endTime="2026-11-12T00:49:58.0123022+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="97158392-74f2-47cd-9c67-37ebb3daefc8" />
+    <UnitTestResult executionId="187a9069-b394-4670-8f69-43e6ba0b20d1" testId="8a3b21b4-f935-a45a-b8c1-80698d891953" testName="Communication.Tests.RudpTlsTests.HandshakeTimeout_PlaintextPeer_SlotRecovered" computerName="BIGSUNGG" duration="00:00:01.2943903" startTime="2026-11-12T00:49:54.7940879+09:00" endTime="2026-11-12T00:49:54.7940881+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="187a9069-b394-4670-8f69-43e6ba0b20d1" />
+    <UnitTestResult executionId="3d5133bf-0ddc-4178-875d-bbe2c02bce66" testId="4f4aad30-8d31-cd94-986a-dfb0e6ac4e7c" testName="Communication.Tests.RudpTlsTests.TargetHost_OptIn_ExpiredCertificate_RejectsConnection" computerName="BIGSUNGG" duration="00:00:00.3023597" startTime="2026-11-12T00:49:59.6830926+09:00" endTime="2026-11-12T00:49:59.6830930+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="3d5133bf-0ddc-4178-875d-bbe2c02bce66" />
+    <UnitTestResult executionId="5a28a2e8-0ea5-4ba9-8a40-98c1466dd4f3" testId="81a013af-b048-3fb3-b20d-a839f1047cc3" testName="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableUnordered, sharedProperty: &quot;ReliableUnordered&quot;)" computerName="BIGSUNGG" duration="00:00:00.0000392" startTime="2026-11-12T00:49:54.7951782+09:00" endTime="2026-11-12T00:49:54.7951782+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="5a28a2e8-0ea5-4ba9-8a40-98c1466dd4f3" />
+    <UnitTestResult executionId="dfe304c4-f3b2-4469-abce-b44bd888fb88" testId="80eb0840-a5c4-1763-4b46-6a77745ecc5c" testName="Communication.Tests.RudpTlsTests.LargeReliablePayload_FragmentsThroughTlsRecords" computerName="BIGSUNGG" duration="00:00:00.6475204" startTime="2026-11-12T00:49:53.4992172+09:00" endTime="2026-11-12T00:49:53.4992175+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="dfe304c4-f3b2-4469-abce-b44bd888fb88" />
+    <UnitTestResult executionId="4667743a-fc65-4e39-9d98-8ed82439a619" testId="33911234-d946-5282-580d-e109195d1fe9" testName="Communication.Tests.RudpTlsTests.Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless" computerName="BIGSUNGG" duration="00:00:00.3944325" startTime="2026-11-12T00:49:58.6808936+09:00" endTime="2026-11-12T00:49:58.6808941+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="4667743a-fc65-4e39-9d98-8ed82439a619" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Communication.Tests.RudpTlsTests.PinnedConnection_RsaCertificate_EchoRoundTrip" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="6bf9e927-f27d-96c9-d3a4-5a9956bbb13b">
+      <Execution id="18a026f0-4842-427b-8257-ad4b7196d1e5" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="PinnedConnection_RsaCertificate_EchoRoundTrip" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.PinningMismatch_RejectsConnectionAndRecoversSlot" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="4d7f0bbc-7fb4-1989-c9fd-35c7fdeead9c">
+      <Execution id="e7ea4df7-45be-4bd4-aeeb-eca65ead33a1" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="PinningMismatch_RejectsConnectionAndRecoversSlot" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.DtlsSendOptions_UnknownMethod_FallsBackToReliableOrdered" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="7e03e3ee-e422-c3ab-16e3-29ee52055f68">
+      <Execution id="d6bf507c-11e7-4c3e-9655-6f182648334a" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="DtlsSendOptions_UnknownMethod_FallsBackToReliableOrdered" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.PinnedConnection_EcdsaCertificate_EchoRoundTrip" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="7f0c6ee6-f5c9-cb85-ef18-ba7682d6f2bc">
+      <Execution id="b1c195cc-15f8-43c4-88c1-31db2e9e3492" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="PinnedConnection_EcdsaCertificate_EchoRoundTrip" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.HandshakeTimeout_PlaintextPeer_SlotRecovered" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="8a3b21b4-f935-a45a-b8c1-80698d891953">
+      <Execution id="187a9069-b394-4670-8f69-43e6ba0b20d1" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="HandshakeTimeout_PlaintextPeer_SlotRecovered" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.InboundQueueOverflow_FailsClosed" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="19f74fd6-f097-a559-e877-b30ebefe1a38">
+      <Execution id="9ad6de69-6bdf-4471-8d06-ec225466d7f4" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="InboundQueueOverflow_FailsClosed" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.MixedDeliveryMethods_AllRoundTripThroughTls" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="a4aaab68-32f1-a42d-4836-6100faf927b4">
+      <Execution id="97158392-74f2-47cd-9c67-37ebb3daefc8" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="MixedDeliveryMethods_AllRoundTripThroughTls" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.HandshakeGate_AtCap_RejectsWithoutAccept_AndFreesTheSlot" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="6b5d0e66-234b-bd20-7e40-4c10d68a34e2">
+      <Execution id="115c85e9-b926-4c4c-9fc3-294a40fb12f3" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="HandshakeGate_AtCap_RejectsWithoutAccept_AndFreesTheSlot" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="33911234-d946-5282-580d-e109195d1fe9">
+      <Execution id="4667743a-fc65-4e39-9d98-8ed82439a619" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableUnordered, sharedProperty: &quot;ReliableUnordered&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="81a013af-b048-3fb3-b20d-a839f1047cc3">
+      <Execution id="5a28a2e8-0ea5-4ba9-8a40-98c1466dd4f3" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="DtlsSendOptions_ResolveToSharedInstances" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.DisconnectDuringHandshake_SlotRecovered" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="29fc2944-8c70-d7c4-3d76-1225f416b642">
+      <Execution id="48b0eed5-0b69-47de-9f9a-4d469322198f" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="DisconnectDuringHandshake_SlotRecovered" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.TargetHost_Mismatch_RejectsConnection" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="0d174156-08ea-ec98-1cdf-220a7f693b41">
+      <Execution id="ee7d07fe-5be0-4b90-af9d-81b238e862d4" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="TargetHost_Mismatch_RejectsConnection" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.TargetHost_OptIn_ValidCertificate_Connects" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="90dffeaa-2468-52aa-d4df-673ae9f285ed">
+      <Execution id="d5c469c6-75fa-42c2-a2d2-be75b2e60f97" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="TargetHost_OptIn_ValidCertificate_Connects" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableSequenced, sharedProperty: &quot;ReliableSequenced&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="5445df43-2ff9-173b-b2bc-5a7714ebd2cb">
+      <Execution id="b6dfc537-f364-4bcb-8576-f40da17f70c3" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="DtlsSendOptions_ResolveToSharedInstances" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableOrdered, sharedProperty: &quot;ReliableOrdered&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="1ed524cd-254a-f54d-dacb-cd496c1e579a">
+      <Execution id="0f471e96-bf85-4153-a293-cf8968f3a619" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="DtlsSendOptions_ResolveToSharedInstances" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.FaultedTransport_ReportsDisconnected_AndStopsReceiving" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="3271e6e3-0383-e058-06ed-1c1428ab55f3">
+      <Execution id="d84d68a4-e9de-4829-aa8d-884b405e3f74" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="FaultedTransport_ReportsDisconnected_AndStopsReceiving" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.NoValidationConfigured_RejectsByDefault" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="3d4ddc84-28f2-97ea-e980-1d514a85ab4a">
+      <Execution id="84a724cd-4b9f-41ae-b118-31e3a0c99202" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="NoValidationConfigured_RejectsByDefault" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.LargeReliablePayload_FragmentsThroughTlsRecords" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="80eb0840-a5c4-1763-4b46-6a77745ecc5c">
+      <Execution id="dfe304c4-f3b2-4469-abce-b44bd888fb88" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="LargeReliablePayload_FragmentsThroughTlsRecords" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.OversizePayload_NonFragmentableMethod_Rejected" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="f5e30cb5-b9c6-3d98-72dc-898f741acef2">
+      <Execution id="4e7a57e4-24eb-4d3f-b512-af0af6158fb7" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="OversizePayload_NonFragmentableMethod_Rejected" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.TargetHost_OptIn_ExpiredCertificate_RejectsConnection" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="4f4aad30-8d31-cd94-986a-dfb0e6ac4e7c">
+      <Execution id="3d5133bf-0ddc-4178-875d-bbe2c02bce66" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="TargetHost_OptIn_ExpiredCertificate_RejectsConnection" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: Sequenced, sharedProperty: &quot;Sequenced&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="1ed4e756-d11c-338d-5bb2-cd7c082b8b23">
+      <Execution id="a71678f2-d336-480e-b019-a1346639592e" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="DtlsSendOptions_ResolveToSharedInstances" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: Unreliable, sharedProperty: &quot;Unreliable&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="cd675312-ab24-6253-910c-9795c3ca5642">
+      <Execution id="a456dd43-f449-4e78-96d1-defa16f87175" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="DtlsSendOptions_ResolveToSharedInstances" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.TargetHost_WithoutOptIn_RejectsByNameOnlyDefault" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="edc68126-c11c-bbc5-a410-b825f0e114e6">
+      <Execution id="bf41d715-cfd7-45fe-bac2-eeef57423a78" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="TargetHost_WithoutOptIn_RejectsByNameOnlyDefault" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="3d4ddc84-28f2-97ea-e980-1d514a85ab4a" executionId="84a724cd-4b9f-41ae-b118-31e3a0c99202" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="4d7f0bbc-7fb4-1989-c9fd-35c7fdeead9c" executionId="e7ea4df7-45be-4bd4-aeeb-eca65ead33a1" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="6bf9e927-f27d-96c9-d3a4-5a9956bbb13b" executionId="18a026f0-4842-427b-8257-ad4b7196d1e5" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="edc68126-c11c-bbc5-a410-b825f0e114e6" executionId="bf41d715-cfd7-45fe-bac2-eeef57423a78" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="3271e6e3-0383-e058-06ed-1c1428ab55f3" executionId="d84d68a4-e9de-4829-aa8d-884b405e3f74" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="29fc2944-8c70-d7c4-3d76-1225f416b642" executionId="48b0eed5-0b69-47de-9f9a-4d469322198f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="0d174156-08ea-ec98-1cdf-220a7f693b41" executionId="ee7d07fe-5be0-4b90-af9d-81b238e862d4" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="f5e30cb5-b9c6-3d98-72dc-898f741acef2" executionId="4e7a57e4-24eb-4d3f-b512-af0af6158fb7" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="19f74fd6-f097-a559-e877-b30ebefe1a38" executionId="9ad6de69-6bdf-4471-8d06-ec225466d7f4" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="6b5d0e66-234b-bd20-7e40-4c10d68a34e2" executionId="115c85e9-b926-4c4c-9fc3-294a40fb12f3" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="cd675312-ab24-6253-910c-9795c3ca5642" executionId="a456dd43-f449-4e78-96d1-defa16f87175" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="7f0c6ee6-f5c9-cb85-ef18-ba7682d6f2bc" executionId="b1c195cc-15f8-43c4-88c1-31db2e9e3492" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="1ed524cd-254a-f54d-dacb-cd496c1e579a" executionId="0f471e96-bf85-4153-a293-cf8968f3a619" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="7e03e3ee-e422-c3ab-16e3-29ee52055f68" executionId="d6bf507c-11e7-4c3e-9655-6f182648334a" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="1ed4e756-d11c-338d-5bb2-cd7c082b8b23" executionId="a71678f2-d336-480e-b019-a1346639592e" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="90dffeaa-2468-52aa-d4df-673ae9f285ed" executionId="d5c469c6-75fa-42c2-a2d2-be75b2e60f97" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="5445df43-2ff9-173b-b2bc-5a7714ebd2cb" executionId="b6dfc537-f364-4bcb-8576-f40da17f70c3" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="a4aaab68-32f1-a42d-4836-6100faf927b4" executionId="97158392-74f2-47cd-9c67-37ebb3daefc8" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="8a3b21b4-f935-a45a-b8c1-80698d891953" executionId="187a9069-b394-4670-8f69-43e6ba0b20d1" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="4f4aad30-8d31-cd94-986a-dfb0e6ac4e7c" executionId="3d5133bf-0ddc-4178-875d-bbe2c02bce66" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="81a013af-b048-3fb3-b20d-a839f1047cc3" executionId="5a28a2e8-0ea5-4ba9-8a40-98c1466dd4f3" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="80eb0840-a5c4-1763-4b46-6a77745ecc5c" executionId="dfe304c4-f3b2-4469-abce-b44bd888fb88" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="33911234-d946-5282-580d-e109195d1fe9" executionId="4667743a-fc65-4e39-9d98-8ed82439a619" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="목록에 없는 결과" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="로드된 모든 결과" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Completed">
+    <Counters total="23" executed="23" passed="23" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 10.0.2)&#xD;
+[xUnit.net 00:00:00.13]   Discovering: Communication.Tests&#xD;
+[xUnit.net 00:00:00.33]   Discovered:  Communication.Tests&#xD;
+[xUnit.net 00:00:00.33]   Starting:    Communication.Tests&#xD;
+[xUnit.net 00:00:08.78]   Finished:    Communication.Tests&#xD;
+</StdOut>
+    </Output>
+  </ResultSummary>
+</TestRun>

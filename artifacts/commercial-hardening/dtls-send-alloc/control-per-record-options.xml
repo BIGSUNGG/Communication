@@ -1,0 +1,192 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="f60a9bcd-b79a-4d0c-bc01-40ee7cba78bf" name="DAESUNG@BIGSUNGG 2026-11-12 00:50:20" runUser="BIGSUNGG\DAESUNG" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-12T00:50:20.8220412+09:00" queuing="2026-11-12T00:50:20.8220416+09:00" start="2026-11-12T00:50:19.7582975+09:00" finish="2026-11-12T00:50:20.8311663+09:00" />
+  <TestSettings name="default" id="7cb79c81-6df9-44c0-a1e9-7c8d6296d34a">
+    <Deployment runDeploymentRoot="DAESUNG_BIGSUNGG_2026-11-12_00_50_20" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="58c46001-b316-4198-859d-331b54cbba40" testId="cd675312-ab24-6253-910c-9795c3ca5642" testName="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: Unreliable, sharedProperty: &quot;Unreliable&quot;)" computerName="BIGSUNGG" duration="00:00:00.0001586" startTime="2026-11-12T00:50:20.7003218+09:00" endTime="2026-11-12T00:50:20.7003219+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="58c46001-b316-4198-859d-331b54cbba40">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Same() Failure: Values are not the same instance&#xD;
+Expected: RudpSendOptions { DeliveryMethod = Unreliable }&#xD;
+Actual:   RudpSendOptions { DeliveryMethod = Unreliable }</Message>
+          <StackTrace>   at Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(RudpDeliveryMethod method, String sharedProperty) in C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs:line 524&#xD;
+   at InvokeStub_RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(Object, Span`1)&#xD;
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="0b12660d-8802-4932-9712-7379f49ac03b" testId="81a013af-b048-3fb3-b20d-a839f1047cc3" testName="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableUnordered, sharedProperty: &quot;ReliableUnordered&quot;)" computerName="BIGSUNGG" duration="00:00:00.0001264" startTime="2026-11-12T00:50:20.7009028+09:00" endTime="2026-11-12T00:50:20.7009029+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="0b12660d-8802-4932-9712-7379f49ac03b">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Same() Failure: Values are not the same instance&#xD;
+Expected: RudpSendOptions { DeliveryMethod = ReliableUnordered }&#xD;
+Actual:   RudpSendOptions { DeliveryMethod = ReliableUnordered }</Message>
+          <StackTrace>   at Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(RudpDeliveryMethod method, String sharedProperty) in C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs:line 524&#xD;
+   at InvokeStub_RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(Object, Span`1)&#xD;
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="35ad0073-17ac-44dc-b4b6-df89995224c7" testId="7e03e3ee-e422-c3ab-16e3-29ee52055f68" testName="Communication.Tests.RudpTlsTests.DtlsSendOptions_UnknownMethod_FallsBackToReliableOrdered" computerName="BIGSUNGG" duration="00:00:00.0092253" startTime="2026-11-12T00:50:20.6951083+09:00" endTime="2026-11-12T00:50:20.6951576+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="35ad0073-17ac-44dc-b4b6-df89995224c7">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Same() Failure: Values are not the same instance&#xD;
+Expected: RudpSendOptions { DeliveryMethod = ReliableOrdered }&#xD;
+Actual:   RudpSendOptions { DeliveryMethod = 99 }</Message>
+          <StackTrace>   at Communication.Tests.RudpTlsTests.DtlsSendOptions_UnknownMethod_FallsBackToReliableOrdered() in C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs:line 530&#xD;
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="0afa696e-1427-4c46-9bd4-d7209cddc4e5" testId="1ed524cd-254a-f54d-dacb-cd496c1e579a" testName="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableOrdered, sharedProperty: &quot;ReliableOrdered&quot;)" computerName="BIGSUNGG" duration="00:00:00.0002933" startTime="2026-11-12T00:50:20.6992382+09:00" endTime="2026-11-12T00:50:20.6992387+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="0afa696e-1427-4c46-9bd4-d7209cddc4e5">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Same() Failure: Values are not the same instance&#xD;
+Expected: RudpSendOptions { DeliveryMethod = ReliableOrdered }&#xD;
+Actual:   RudpSendOptions { DeliveryMethod = ReliableOrdered }</Message>
+          <StackTrace>   at Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(RudpDeliveryMethod method, String sharedProperty) in C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs:line 524&#xD;
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+   at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="3ddf7ff0-5b24-4a98-91a4-177a9af94384" testId="1ed4e756-d11c-338d-5bb2-cd7c082b8b23" testName="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: Sequenced, sharedProperty: &quot;Sequenced&quot;)" computerName="BIGSUNGG" duration="00:00:00.0001581" startTime="2026-11-12T00:50:20.7005846+09:00" endTime="2026-11-12T00:50:20.7005847+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="3ddf7ff0-5b24-4a98-91a4-177a9af94384">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Same() Failure: Values are not the same instance&#xD;
+Expected: RudpSendOptions { DeliveryMethod = Sequenced }&#xD;
+Actual:   RudpSendOptions { DeliveryMethod = Sequenced }</Message>
+          <StackTrace>   at Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(RudpDeliveryMethod method, String sharedProperty) in C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs:line 524&#xD;
+   at InvokeStub_RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(Object, Span`1)&#xD;
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="dd83400d-d5dc-4fcc-b0a9-44273d1573c9" testId="5445df43-2ff9-173b-b2bc-5a7714ebd2cb" testName="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableSequenced, sharedProperty: &quot;ReliableSequenced&quot;)" computerName="BIGSUNGG" duration="00:00:00.0004165" startTime="2026-11-12T00:50:20.7000405+09:00" endTime="2026-11-12T00:50:20.7000406+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="dd83400d-d5dc-4fcc-b0a9-44273d1573c9">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Same() Failure: Values are not the same instance&#xD;
+Expected: RudpSendOptions { DeliveryMethod = ReliableSequenced }&#xD;
+Actual:   RudpSendOptions { DeliveryMethod = ReliableSequenced }</Message>
+          <StackTrace>   at Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(RudpDeliveryMethod method, String sharedProperty) in C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs:line 524&#xD;
+   at InvokeStub_RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(Object, Span`1)&#xD;
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Communication.Tests.RudpTlsTests.DtlsSendOptions_UnknownMethod_FallsBackToReliableOrdered" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="7e03e3ee-e422-c3ab-16e3-29ee52055f68">
+      <Execution id="35ad0073-17ac-44dc-b4b6-df89995224c7" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="DtlsSendOptions_UnknownMethod_FallsBackToReliableOrdered" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableUnordered, sharedProperty: &quot;ReliableUnordered&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="81a013af-b048-3fb3-b20d-a839f1047cc3">
+      <Execution id="0b12660d-8802-4932-9712-7379f49ac03b" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="DtlsSendOptions_ResolveToSharedInstances" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: Unreliable, sharedProperty: &quot;Unreliable&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="cd675312-ab24-6253-910c-9795c3ca5642">
+      <Execution id="58c46001-b316-4198-859d-331b54cbba40" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="DtlsSendOptions_ResolveToSharedInstances" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableOrdered, sharedProperty: &quot;ReliableOrdered&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="1ed524cd-254a-f54d-dacb-cd496c1e579a">
+      <Execution id="0afa696e-1427-4c46-9bd4-d7209cddc4e5" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="DtlsSendOptions_ResolveToSharedInstances" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: Sequenced, sharedProperty: &quot;Sequenced&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="1ed4e756-d11c-338d-5bb2-cd7c082b8b23">
+      <Execution id="3ddf7ff0-5b24-4a98-91a4-177a9af94384" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="DtlsSendOptions_ResolveToSharedInstances" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableSequenced, sharedProperty: &quot;ReliableSequenced&quot;)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="5445df43-2ff9-173b-b2bc-5a7714ebd2cb">
+      <Execution id="dd83400d-d5dc-4fcc-b0a9-44273d1573c9" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.RudpTlsTests" name="DtlsSendOptions_ResolveToSharedInstances" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="cd675312-ab24-6253-910c-9795c3ca5642" executionId="58c46001-b316-4198-859d-331b54cbba40" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="81a013af-b048-3fb3-b20d-a839f1047cc3" executionId="0b12660d-8802-4932-9712-7379f49ac03b" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="7e03e3ee-e422-c3ab-16e3-29ee52055f68" executionId="35ad0073-17ac-44dc-b4b6-df89995224c7" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="1ed524cd-254a-f54d-dacb-cd496c1e579a" executionId="0afa696e-1427-4c46-9bd4-d7209cddc4e5" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="1ed4e756-d11c-338d-5bb2-cd7c082b8b23" executionId="3ddf7ff0-5b24-4a98-91a4-177a9af94384" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="5445df43-2ff9-173b-b2bc-5a7714ebd2cb" executionId="dd83400d-d5dc-4fcc-b0a9-44273d1573c9" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="목록에 없는 결과" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="로드된 모든 결과" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="6" executed="6" passed="0" failed="6" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 10.0.2)&#xD;
+[xUnit.net 00:00:00.11]   Discovering: Communication.Tests&#xD;
+[xUnit.net 00:00:00.29]   Discovered:  Communication.Tests&#xD;
+[xUnit.net 00:00:00.29]   Starting:    Communication.Tests&#xD;
+[xUnit.net 00:00:00.35]       Assert.Same() Failure: Values are not the same instance&#xD;
+[xUnit.net 00:00:00.35]       Expected: RudpSendOptions { DeliveryMethod = ReliableOrdered }&#xD;
+[xUnit.net 00:00:00.35]       Actual:   RudpSendOptions { DeliveryMethod = 99 }&#xD;
+[xUnit.net 00:00:00.35]       Stack Trace:&#xD;
+[xUnit.net 00:00:00.36]         C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs(530,0): at Communication.Tests.RudpTlsTests.DtlsSendOptions_UnknownMethod_FallsBackToReliableOrdered()&#xD;
+[xUnit.net 00:00:00.36]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+[xUnit.net 00:00:00.36]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)&#xD;
+[xUnit.net 00:00:00.36]       Assert.Same() Failure: Values are not the same instance&#xD;
+[xUnit.net 00:00:00.36]       Expected: RudpSendOptions { DeliveryMethod = ReliableOrdered }&#xD;
+[xUnit.net 00:00:00.36]       Actual:   RudpSendOptions { DeliveryMethod = ReliableOrdered }&#xD;
+[xUnit.net 00:00:00.36]       Stack Trace:&#xD;
+[xUnit.net 00:00:00.36]         C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs(524,0): at Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(RudpDeliveryMethod method, String sharedProperty)&#xD;
+[xUnit.net 00:00:00.36]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)&#xD;
+[xUnit.net 00:00:00.36]            at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)&#xD;
+[xUnit.net 00:00:00.36]       Assert.Same() Failure: Values are not the same instance&#xD;
+[xUnit.net 00:00:00.36]       Expected: RudpSendOptions { DeliveryMethod = ReliableSequenced }&#xD;
+[xUnit.net 00:00:00.36]       Actual:   RudpSendOptions { DeliveryMethod = ReliableSequenced }&#xD;
+[xUnit.net 00:00:00.36]       Stack Trace:&#xD;
+[xUnit.net 00:00:00.36]         C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs(524,0): at Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(RudpDeliveryMethod method, String sharedProperty)&#xD;
+[xUnit.net 00:00:00.36]            at InvokeStub_RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(Object, Span`1)&#xD;
+[xUnit.net 00:00:00.36]            at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)&#xD;
+[xUnit.net 00:00:00.36]       Assert.Same() Failure: Values are not the same instance&#xD;
+[xUnit.net 00:00:00.36]       Expected: RudpSendOptions { DeliveryMethod = Unreliable }&#xD;
+[xUnit.net 00:00:00.36]       Actual:   RudpSendOptions { DeliveryMethod = Unreliable }&#xD;
+[xUnit.net 00:00:00.36]       Stack Trace:&#xD;
+[xUnit.net 00:00:00.36]         C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs(524,0): at Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(RudpDeliveryMethod method, String sharedProperty)&#xD;
+[xUnit.net 00:00:00.36]            at InvokeStub_RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(Object, Span`1)&#xD;
+[xUnit.net 00:00:00.36]            at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)&#xD;
+[xUnit.net 00:00:00.36]       Assert.Same() Failure: Values are not the same instance&#xD;
+[xUnit.net 00:00:00.36]       Expected: RudpSendOptions { DeliveryMethod = Sequenced }&#xD;
+[xUnit.net 00:00:00.36]       Actual:   RudpSendOptions { DeliveryMethod = Sequenced }&#xD;
+[xUnit.net 00:00:00.36]       Stack Trace:&#xD;
+[xUnit.net 00:00:00.36]         C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs(524,0): at Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(RudpDeliveryMethod method, String sharedProperty)&#xD;
+[xUnit.net 00:00:00.36]            at InvokeStub_RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(Object, Span`1)&#xD;
+[xUnit.net 00:00:00.36]            at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)&#xD;
+[xUnit.net 00:00:00.36]       Assert.Same() Failure: Values are not the same instance&#xD;
+[xUnit.net 00:00:00.36]       Expected: RudpSendOptions { DeliveryMethod = ReliableUnordered }&#xD;
+[xUnit.net 00:00:00.36]       Actual:   RudpSendOptions { DeliveryMethod = ReliableUnordered }&#xD;
+[xUnit.net 00:00:00.36]       Stack Trace:&#xD;
+[xUnit.net 00:00:00.36]         C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs(524,0): at Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(RudpDeliveryMethod method, String sharedProperty)&#xD;
+[xUnit.net 00:00:00.36]            at InvokeStub_RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(Object, Span`1)&#xD;
+[xUnit.net 00:00:00.36]            at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)&#xD;
+[xUnit.net 00:00:00.36]   Finished:    Communication.Tests&#xD;
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="BIGSUNGG" outcome="Error" timestamp="2026-11-12T00:50:20.6917374+09:00">
+        <Text>[xUnit.net 00:00:00.35]     Communication.Tests.RudpTlsTests.DtlsSendOptions_UnknownMethod_FallsBackToReliableOrdered [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="BIGSUNGG" outcome="Error" timestamp="2026-11-12T00:50:20.6991425+09:00">
+        <Text>[xUnit.net 00:00:00.36]     Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableOrdered, sharedProperty: "ReliableOrdered") [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="BIGSUNGG" outcome="Error" timestamp="2026-11-12T00:50:20.6998458+09:00">
+        <Text>[xUnit.net 00:00:00.36]     Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableSequenced, sharedProperty: "ReliableSequenced") [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="BIGSUNGG" outcome="Error" timestamp="2026-11-12T00:50:20.7001649+09:00">
+        <Text>[xUnit.net 00:00:00.36]     Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: Unreliable, sharedProperty: "Unreliable") [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="BIGSUNGG" outcome="Error" timestamp="2026-11-12T00:50:20.7004071+09:00">
+        <Text>[xUnit.net 00:00:00.36]     Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: Sequenced, sharedProperty: "Sequenced") [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="BIGSUNGG" outcome="Error" timestamp="2026-11-12T00:50:20.7007041+09:00">
+        <Text>[xUnit.net 00:00:00.36]     Communication.Tests.RudpTlsTests.DtlsSendOptions_ResolveToSharedInstances(method: ReliableUnordered, sharedProperty: "ReliableUnordered") [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>
