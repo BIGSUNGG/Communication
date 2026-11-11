@@ -52,9 +52,11 @@ public sealed class LengthPrefixFrameReader : IDisposable
     private int _offset; // index of the first unprocessed byte
     private int _end;    // one past the last accumulated byte
     private int _compactionCount;
+    private int _framesSinceGrowth; // hysteresis: a single large frame must not trigger a shrink→grow cycle (REG-3)
     private int _returnedBufferCount;      // test hook — pooled arrays handed back (exactly-once pin)
     private int _rented;                   // 1 while _buffer is a pooled array that must go back exactly once
     private int _released;                 // 1 once the owned resources were handed back (Dispose or the owning in-flight read)
+    private const int ShrinkHysteresisFrames = 8;
     private int _readsInFlight;
     private int _disposed;
 
@@ -159,6 +161,7 @@ public sealed class LengthPrefixFrameReader : IDisposable
                             // Whole frame already buffered — zero-copy slice.
                             _offset += frameTotal;
                             ReadOnlyMemory<byte> frame = new(_buffer, _offset - length, length);
+                            _framesSinceGrowth++;
                             ShrinkBufferIfIdle(); // grow back down once the large frame is consumed
                             return frame;
                         }
@@ -316,6 +319,7 @@ public sealed class LengthPrefixFrameReader : IDisposable
         _buffer.AsSpan(0, _end).CopyTo(bigger);
         byte[] previous = _buffer;
         _buffer = bigger;
+        _framesSinceGrowth = 0; // a growth restarts the shrink hysteresis window
         RetireOrReturn(previous);
     }
 
@@ -335,6 +339,15 @@ public sealed class LengthPrefixFrameReader : IDisposable
         {
             return;
         }
+
+        // Hysteresis: hold the larger buffer for a few frames. Shrinking on the first small frame
+        // made every >initial*4 frame re-grow (rent + copy) on the next one (REG-3).
+        if (_framesSinceGrowth < ShrinkHysteresisFrames)
+        {
+            return;
+        }
+
+        _framesSinceGrowth = 0;
 
         byte[] smaller = ArrayPool<byte>.Shared.Rent(_initialBufferSize);
         byte[] previous = _buffer;

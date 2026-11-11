@@ -43,6 +43,7 @@ public sealed class MessagePipeline : IDisposable
     private long _sentCount;
     private long _sendFailedCount;
     private long _droppedCount;
+    private long _pendingReceiveBytes; // bytes held in the dispatch queue — the byte counterpart of MaxPendingMessages
 
     /// <summary>Pipeline over a byte-stream channel (length-prefix framing + coalesced sends).</summary>
     public MessagePipeline(IByteChannel channel, IMessageConverter converter, IMessageHandler handler, MessageQueueOptions? options = null)
@@ -529,10 +530,23 @@ public sealed class MessagePipeline : IDisposable
     /// </summary>
     private ValueTask EnqueueRawForDispatchAsync(byte[] buffer, int length)
     {
+        long queuedBytes = Interlocked.Add(ref _pendingReceiveBytes, length);
+        if (queuedBytes > _options.MaxPendingReceiveBytes)
+        {
+            Interlocked.Add(ref _pendingReceiveBytes, -length);
+            ArrayPool<byte>.Shared.Return(buffer);
+            Interlocked.Increment(ref _droppedCount);
+            RequestDisconnect(DisconnectReason.FlowControl,
+                new InvalidOperationException(
+                    $"{queuedBytes} unprocessed received bytes exceed the limit of {_options.MaxPendingReceiveBytes}; disconnecting (flow control)."));
+            return default;
+        }
+
         int waiting = Interlocked.Increment(ref _pendingReceives);
         if (waiting > _options.MaxPendingMessages)
         {
             Interlocked.Decrement(ref _pendingReceives);
+            Interlocked.Add(ref _pendingReceiveBytes, -length);
             ArrayPool<byte>.Shared.Return(buffer);
             Interlocked.Increment(ref _droppedCount);
             RequestDisconnect(DisconnectReason.FlowControl,
@@ -547,6 +561,7 @@ public sealed class MessagePipeline : IDisposable
             // dispatch queue fails closed instead of waiting for a slot.
             if (!_receiveSlots.Wait(0))
             {
+                Interlocked.Add(ref _pendingReceiveBytes, -length);
                 ArrayPool<byte>.Shared.Return(buffer);
                 Interlocked.Increment(ref _droppedCount);
                 RequestDisconnect(DisconnectReason.FlowControl,
@@ -594,6 +609,7 @@ public sealed class MessagePipeline : IDisposable
                         }
                         finally
                         {
+                            Interlocked.Add(ref _pendingReceiveBytes, -raw.Length);
                             ArrayPool<byte>.Shared.Return(raw.Buffer);
                         }
                     }
@@ -654,6 +670,7 @@ public sealed class MessagePipeline : IDisposable
                     }
                     finally
                     {
+                        Interlocked.Add(ref _pendingReceiveBytes, -raw.Length);
                         ArrayPool<byte>.Shared.Return(raw.Buffer);
                     }
                 }

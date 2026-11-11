@@ -186,13 +186,26 @@ public class FramingTests
 
         ReadOnlyMemory<byte> large = await reader.ReadFrameAsync();
         Assert.Equal(payload, large.ToArray());
+
+        // The next frame must still arrive intact — a shrink that loses or duplicates bytes would
+        // fail right here.
+        Assert.Equal("after-shrink"u8.ToArray(), (await reader.ReadFrameAsync()).ToArray());
+
+        // Shrink is deliberately not immediate: one large frame must not start a shrink→grow thrash
+        // on the next frame (round-2 REG-3). The buffer is held for a few frames, then reclaimed.
+        for (int i = 0; i < 16; i++)
+        {
+            FeedFrame(channel, "small"u8);
+        }
+
+        for (int i = 0; i < 16; i++)
+        {
+            Assert.Equal("small"u8.ToArray(), (await reader.ReadFrameAsync()).ToArray());
+        }
+
         Assert.True(
             reader.BufferCapacity <= initial * 4,
-            $"Buffer is {reader.BufferCapacity} bytes — it did not shrink back after the large frame was consumed");
-
-        // The shrunken buffer must keep reading the stream correctly (no lost/duplicated bytes), and
-        // the array replaced by the shrink goes back to the pool instead of leaking.
-        Assert.Equal("after-shrink"u8.ToArray(), (await reader.ReadFrameAsync()).ToArray());
+            $"Buffer is {reader.BufferCapacity} bytes — it did not shrink back after the hysteresis window");
         Assert.True(reader.ReturnedBufferCount >= 1, "The replaced buffer was never returned to the pool");
     }
 

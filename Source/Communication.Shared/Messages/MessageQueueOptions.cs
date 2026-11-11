@@ -14,6 +14,7 @@ public sealed class MessageQueueOptions
     private int _maxFrameLength = DefaultMaxFrameLength;
     private int _initialReceiveBufferSize = 16 * 1024;
     private TimeSpan? _idleTimeout;
+    private long _maxPendingReceiveBytes = 32L * 1024 * 1024;
 
     /// <summary>
     /// Backpressure cap for the send queue. When the cap is reached, sends await asynchronously
@@ -139,6 +140,23 @@ public sealed class MessageQueueOptions
             }
 
             _initialReceiveBufferSize = value;
+        }
+    }
+
+    /// <summary>
+    /// Byte ceiling for received messages waiting in the dispatch queue. <see cref="MaxPendingMessages"/>
+    /// bounds the count only, so 10,000 queued large frames could hold tens of gigabytes; this bound
+    /// keeps the receive side proportional to bytes. Exceeding it fails closed with a flow-control
+    /// disconnect. Default 32MB.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not positive.</exception>
+    public long MaxPendingReceiveBytes
+    {
+        get => _maxPendingReceiveBytes;
+        set
+        {
+            if (value <= 0) throw new ArgumentOutOfRangeException(nameof(value));
+            _maxPendingReceiveBytes = value;
         }
     }
 }

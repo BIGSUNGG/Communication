@@ -27,7 +27,7 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
 
     private readonly RudpMessageChannel _channel;
     private readonly RudpTlsOptions _options;
-    private readonly ConcurrentQueue<byte[]> _inbound = new();
+    private readonly ConcurrentQueue<(byte[] Buffer, int Length)> _inbound = new(); // pooled copies + true length — returned after Receive consumes them
     private readonly SemaphoreSlim _available = new(0);
     private readonly object _inboundGate = new(); // guards the queued-record accounting (R18)
     private volatile bool _closed;
@@ -77,16 +77,17 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
 
         while (true)
         {
-            if (_inbound.TryDequeue(out byte[]? record))
+            if (_inbound.TryDequeue(out (byte[] Buffer, int Length) record))
             {
                 lock (_inboundGate)
                 {
                     _pendingRecords--; // the record left the queue — its bytes no longer count against the cap
-                    _pendingBytes -= record.Length;
+                    _pendingBytes -= record.Length; // true payload length, not the rented array size
                 }
 
                 int n = Math.Min(buffer.Length, record.Length);
-                record.AsSpan(0, n).CopyTo(buffer);
+                record.Buffer.AsSpan(0, n).CopyTo(buffer);
+                ArrayPool<byte>.Shared.Return(record.Buffer); // consumer took what it needs — the pooled copy goes back
                 return n;
             }
 
@@ -216,8 +217,12 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
                 _pendingRecords++;
                 _pendingBytes += record.Length;
 
-                // The payload is valid only inside the callback (IMessageChannel contract) — copy to take ownership.
-                _inbound.Enqueue(record.ToArray());
+                // The payload is valid only inside the callback (IMessageChannel contract) — copy to
+                // take ownership. Rent from the pool: this path runs on the polling thread and an
+                // unpooled copy per record turns all inbound DTLS traffic into GC garbage (round-2 N-3).
+                byte[] copy = ArrayPool<byte>.Shared.Rent(record.Length);
+                record.Span.CopyTo(copy);
+                _inbound.Enqueue((copy, record.Length));
             }
         }
 

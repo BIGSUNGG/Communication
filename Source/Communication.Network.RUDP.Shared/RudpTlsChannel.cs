@@ -24,6 +24,7 @@ namespace Communication.Network.RUDP;
 internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
 {
     private const int MaxRecordSize = 65_507; // matches RudpDtlsTransport's datagram cap
+    private const int PumpBufferSize = 32 * 1024; // decrypted record buffer — TLS plaintext is <= 16,384B
     private const int MaxRecordPlaintext = 16_384; // TLS spec record plaintext cap (compressed length, uint16)
     private const int EnvelopeSize = 3; // [flags(1)][len(2)] — internal envelope for chunking/boundary preservation
     private const int ChunkDataSize = MaxRecordPlaintext - EnvelopeSize;
@@ -34,7 +35,8 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
     private readonly RudpDtlsTransport _transport;
     private readonly DtlsTransport _dtls;
     private readonly int _maxMessageLength; // receive reassembly cap — from RudpTlsOptions (bounded near MaxFrameLength)
-    private readonly object _gate = new();
+    private readonly object _gate = new(); // BC connection state — send and receive must not interleave inside one record
+    private readonly object _sendGate = new(); // message atomicity: records of one message stay contiguous
     private readonly Task _pump;
     private int _disposed;
     private int _pumpFailed; // 0 = healthy, 1 = the receive pump already failed closed
@@ -100,7 +102,7 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
 
         try
         {
-            lock (_gate)
+            lock (_sendGate)
             {
                 // The dtls.Send → transport.Send call chain is synchronous — setting/clearing
                 // inside the lock means every record of this message carries exactly this
@@ -131,7 +133,13 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
                         record[1] = (byte)(take >> 8);
                         record[2] = (byte)take;
                         payload.Span.Slice(offset, take).CopyTo(record.AsSpan(EnvelopeSize));
-                        _dtls.Send(record, 0, EnvelopeSize + take);
+
+                        // Hold the BC gate per record, not per message: the receive pump can then
+                        // interleave between records instead of stalling for the whole send (N-5a).
+                        lock (_gate)
+                        {
+                            _dtls.Send(record, 0, EnvelopeSize + take);
+                        }
                     }
                 }
                 finally
@@ -167,9 +175,19 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
 
         try
         {
-            lock (_gate)
+            // Try-lock: a dispose triggered from the shared polling thread (remote disconnect) must
+            // not wait for a send in progress. If the gate is busy the BC close is skipped — closing
+            // the transport below aborts any pending send anyway (N-5b).
+            if (Monitor.TryEnter(_gate, TimeSpan.Zero))
             {
-                _dtls.Close();
+                try
+                {
+                    _dtls.Close();
+                }
+                finally
+                {
+                    Monitor.Exit(_gate);
+                }
             }
         }
         catch
@@ -202,7 +220,9 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
     private async Task PumpAsync()
     {
         // Pooled receive buffer (R21) — the contents are ciphertext, so no clearing is required on return.
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(MaxRecordSize);
+        // 32KB covers a full TLS record plaintext (16,384B) with headroom. The old 65,507B
+        // reservation was ~2x the real need and stayed resident for the session's lifetime (N-4).
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(PumpBufferSize);
         try
         {
             while (Volatile.Read(ref _disposed) == 0 && !_transport.IsFaulted)
@@ -253,7 +273,7 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer); // ciphertext only — no clearing required
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true); // holds decrypted plaintext — never hand it to another renter
         }
     }
 

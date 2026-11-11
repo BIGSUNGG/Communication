@@ -37,7 +37,9 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     private const int IdlePollIntervalMs = 15;
 
     /// <summary>Backoff ladder for event-free poll cycles — the last entry is the cap.</summary>
-    private static readonly int[] PollBackoffIntervalsMs = { ActivePollIntervalMs, 5, IdlePollIntervalMs };
+    // Latency budget: a sparse-traffic packet may wait at most one backoff interval, so the
+    // active ladder stops at 5ms — 15ms is reserved for a host with no channels at all (REG-5).
+    private static readonly int[] PollBackoffIntervalsMs = { ActivePollIntervalMs, 5 };
 
     private readonly NetManager _manager;
     private readonly ConcurrentDictionary<int, RudpMessageChannel> _channels = new();
