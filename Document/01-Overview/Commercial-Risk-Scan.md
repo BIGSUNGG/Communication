@@ -65,7 +65,9 @@ updated: 2026-11-10
 
 설계·수정 계획: [[../05-Decisions/0014-commercial-hardening-batch|ADR 0014]]. 라운드 기록: `artifacts/commercial-hardening/review-ledger.md`.
 
-**구현 상태(2026-11-10, 라운드 2 검증 대기)**: R1·R3·R4·R5·R6·R7·R9·R10·R12·R14~R31 구현 완료. R8은 앱 정책(대형 메시지 분할)·R13은 BouncyCastle 스레드 안전성 근거로 잔여. `[해결]` 표기는 리뷰 CLEAN 후에만 한다.
+**구현 상태(2026-11-10, 라운드 2 진행 중)**: R1·R3·R4·R5·R6·R9·R10·R12·R14~R31 구현 완료. 보안 리뷰어가 R3·R12·R15·R16·R18·R28 closed, R4·R7·R19·R25 partial 판정 → 라운드 2 지적 3건(주소 bind 범위·DTLS 봉투 상한·IPC 이름 공유) 수정 완료. R7은 재조립 기본 상한을 4MB 프레임 예산에서 유도해 폐쇄. `[해결]` 표기는 3리뷰어 2연속 CLEAN 이후에만 한다.
+
+**남은 작업**: 속도 리뷰어 라운드 2 중간 지적(DTLS 레코드별 `ToArray`, 세션당 65KB 상주, `_gate` 직렬화, 집계 메모리 상한, 프레임 버퍼 축소 thrash, 1MB+ 수신 복사 LOH, 폴링 백오프 지연) 수정 후 구조 리뷰어 라운드 2 실행 → 3리뷰어 2연속 CLEAN 게이트.
 
 ## 높음 상세
 
