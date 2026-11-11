@@ -99,3 +99,15 @@ Baseline: `main@3d4110c` — Release build 오류 0, `dotnet test` 165/165 통�
 | 구조 | (라운드 5 계속) | opencode-go/deepseek-v4.1-flash | — |
 
 - R38 수정: 인증서별 키 캐시 + `ZeroMemory` 소거. `RudpTlsTests` 17건 통과로 핸드셰이크 경로 회귀 없음 확인.
+
+## 라운드 9 (검토 커밋 `7600641`) — 세 리뷰어 CLEAN
+
+| 분야 | 실행 id | 요청 모델 | 판정 |
+| --- | --- | --- | --- |
+| 구조 | `agent_mwbtlqen_0949420c_1i` | opencode-go/deepseek-v4.1-flash | **CLEAN** (R44/R45 수정 확인: Wake→바운드 join→close_notify 순서, AsyncLocal 자기-join 판별) |
+| 보안 | `agent_mwbttxtw_147f0723_1j` | opencode-go/deepseek-v4.1-flash | **CLEAN** (신규 높음·중간 0) |
+| 속도 | `agent_mwbu45t8_219c721c_1k` | opencode-go/deepseek-v4.1-flash | **CLEAN** (신규 높음·중간 0) |
+
+- 직전 라운드(커밋 `a0f70fd`)에서 구조 ISSUES(R44 부작용 2건) → `7600641`에서 수정, 이번 라운드에서 3분야 모두 CLEAN.
+- 검증: `dotnet build -c Release` 오류 0, `dotnet test -c Release` 196/196 (34s).
+- 모델 근거: 3건 모두 `model=opencode-go/deepseek-v4.1-flash`로 지정해 실행했고, 지정 외 모델 응답은 없었다(폐기 0건).
