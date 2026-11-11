@@ -30,7 +30,7 @@ public class RudpListenerStopTests
                 return new CollectHandlerStub(s);
             });
         };
-        listener.Start();
+        listener.Start(new RudpTransportOptions { AllowInsecurePlaintextDefaults = true });
         int port = listener.LocalPort;
 
         var connector = new RudpConnector();

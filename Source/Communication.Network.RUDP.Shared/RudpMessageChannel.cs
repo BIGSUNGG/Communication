@@ -64,10 +64,14 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
     /// (<see cref="RudpDeliveryMethod.Sequenced"/>, <see cref="RudpDeliveryMethod.ReliableSequenced"/>,
     /// <see cref="RudpDeliveryMethod.Unreliable"/>). Fails immediately instead of silently dropping.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The reliable send queue for this peer already holds <c>RudpTransportOptions.MaxPendingReliablePackets</c>
+    /// packets — the message is <b>not</b> sent (backpressure). The session stays up.
+    /// </exception>
     /// <remarks>
-    /// The <c>MessagePipeline</c> send loop treats this exception as a channel error: the item's
-    /// flush is faulted and the session disconnects with <c>Disconnected(Error)</c> (the cause is
-    /// preserved in <see cref="Exception"/>).
+    /// The <c>MessagePipeline</c> send loop treats a transport refusal as a per-item failure: the
+    /// item's flush is faulted and the failure is reported through <c>MessagePipeline.SendFailed</c>
+    /// (the refusal is not escalated to a disconnect — one saturated peer must not cost the session).
     /// </remarks>
     public ValueTask SendAsync(ReadOnlyMemory<byte> payload, SendOptions? options = null, CancellationToken cancellationToken = default)
     {
@@ -110,6 +114,21 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
                 return Faulted(new ArgumentException(
                     $"Delivery method {requested} does not support fragmentation; the payload must be at most {limit} bytes (got {payload.Length}). " +
                     $"Send larger messages with {nameof(RudpDeliveryMethod.ReliableOrdered)} or {nameof(RudpDeliveryMethod.ReliableUnordered)}."));
+            }
+        }
+
+        // Reliable sends queue inside LiteNetLib and are drained by the shared polling thread; a
+        // peer that stops draining would otherwise grow that queue without bound (LiteNetLib has
+        // no byte counter for it). Bound it in packets: at the cap the send fails locally instead
+        // of queueing more, so the failure costs one message instead of the whole session.
+        if (_host.MaxPendingReliablePackets is { } pendingCap)
+        {
+            int pending = PendingReliablePackets(method);
+            if (pending >= pendingCap)
+            {
+                return Faulted(new InvalidOperationException(
+                    $"Cannot send: the reliable send queue for peer {_peer.Id} already holds {pending} packets (cap {pendingCap}). " +
+                    "The message was not queued — retry once the peer drains its queue, or raise RudpTransportOptions.MaxPendingReliablePackets."));
             }
         }
 
@@ -172,6 +191,19 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
     /// <summary>Whether the method supports fragmentation — in LiteNetLib only ReliableOrdered/ReliableUnordered fragment.</summary>
     private static bool CanFragment(DeliveryMethod method)
         => method is DeliveryMethod.ReliableOrdered or DeliveryMethod.ReliableUnordered;
+
+    /// <summary>
+    /// Packets already waiting in the reliable queue this delivery method uses, or <c>-1</c> when
+    /// the method is not queued reliably. LiteNetLib exposes the ordered and unordered reliable
+    /// queues only (and no byte depth); <c>Unreliable</c>/<c>Sequenced</c> are never queued and
+    /// <c>ReliableSequenced</c> keeps only its last packet, so neither can accumulate.
+    /// </summary>
+    private int PendingReliablePackets(DeliveryMethod method) => method switch
+    {
+        DeliveryMethod.ReliableOrdered => _peer.GetPacketsCountInReliableQueue(0, true),
+        DeliveryMethod.ReliableUnordered => _peer.GetPacketsCountInReliableQueue(0, false),
+        _ => -1,
+    };
 
     // netstandard2.1 lacks ValueTask.FromException (.NET 5+) — build a faulted ValueTask via a Task.
     private static ValueTask Faulted(Exception error) => new(Task.FromException(error));

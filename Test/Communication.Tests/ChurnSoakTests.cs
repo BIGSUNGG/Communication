@@ -108,7 +108,7 @@ public class ChurnSoakTests
         const int rounds = 40;
         using var listener = new Communication.Network.RUDP.RudpListener(IPAddress.Loopback, 0);
         listener.Accepted += channel => _ = new Communication.Network.RUDP.RudpSession(channel, new StringConverter(), s => new TagEchoHandler(s));
-        listener.Start(new Communication.Network.RUDP.RudpTransportOptions { MaxConnections = 4 });
+        listener.Start(new Communication.Network.RUDP.RudpTransportOptions { MaxConnections = 4, AllowInsecurePlaintextDefaults = true });
         int port = listener.LocalPort;
 
         for (int i = 0; i < rounds; i++)
@@ -266,7 +266,7 @@ public class ChurnSoakTests
         const int cap = 4; // smaller than burst — forces the rejection path
         var listener = new Communication.Network.RUDP.RudpListener(IPAddress.Loopback, 0);
         listener.Accepted += channel => _ = new Communication.Network.RUDP.RudpSession(channel, new StringConverter(), s => new TagEchoHandler(s));
-        listener.Start(new Communication.Network.RUDP.RudpTransportOptions { MaxConnections = cap });
+        listener.Start(new Communication.Network.RUDP.RudpTransportOptions { MaxConnections = cap, AllowInsecurePlaintextDefaults = true });
         int port = listener.LocalPort;
 
         int connected = 0;
@@ -294,7 +294,7 @@ public class ChurnSoakTests
         // Port reuse — rebind the just-released port immediately and round-trip
         var rebinder = new Communication.Network.RUDP.RudpListener(IPAddress.Loopback, port);
         rebinder.Accepted += channel => _ = new Communication.Network.RUDP.RudpSession(channel, new StringConverter(), s => new TagEchoHandler(s));
-        rebinder.Start(new Communication.Network.RUDP.RudpTransportOptions());
+        rebinder.Start(new Communication.Network.RUDP.RudpTransportOptions { AllowInsecurePlaintextDefaults = true });
         try
         {
             await EchoRoundAsync(port, "rebind", 15000);

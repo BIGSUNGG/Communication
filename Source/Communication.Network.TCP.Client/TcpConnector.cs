@@ -1,7 +1,6 @@
 using System;
 using System.Net.Security;
 using System.Net.Sockets;
-using System.Security.Authentication;
 using System.Threading;
 using System.Threading.Tasks;
 using Communication.Shared.Channels;
@@ -25,11 +24,18 @@ public sealed class TcpConnector
     public IByteChannel? Channel { get; private set; }
 
     /// <returns>Whether the connection succeeded. Cancellation throws <see cref="OperationCanceledException"/>.</returns>
+    /// <remarks>
+    /// With <paramref name="options"/> <c>null</c>, a fresh <see cref="TcpTransportOptions"/> is used —
+    /// so the safe defaults (keep-alive on, <see cref="TcpTransportOptions.MaxConnections"/> cap)
+    /// apply to the plain overload too.
+    /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="host"/> is <c>null</c>.</exception>
     public async Task<bool> ConnectAsync(string host, int port, TcpTransportOptions? options = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (host is null) throw new ArgumentNullException(nameof(host));
+
+        TcpTransportOptions effective = options ?? new TcpTransportOptions();
 
         // If a previous attempt's channel were left in place, a failed retry would still
         // expose a stale (already disposed) channel — cleared at attempt start to honor the
@@ -59,7 +65,7 @@ public sealed class TcpConnector
             // only observe the in-flight connect's eventual exception (avoiding an unobserved
             // exception). User cancellation never reaches here: the registration above
             // disposes the client, failing connectTask immediately.
-            if (options?.ConnectTimeout is { } connectTimeoutMs)
+            if (effective.ConnectTimeout is { } connectTimeoutMs)
             {
                 Task timeoutTask = Task.Delay(connectTimeoutMs, CancellationToken.None);
                 if (await Task.WhenAny(connectTask, timeoutTask).ConfigureAwait(false) == timeoutTask)
@@ -89,7 +95,7 @@ public sealed class TcpConnector
         }
 
         StreamByteChannel channel;
-        if (options?.Tls is { } tls)
+        if (effective.Tls is { } tls)
         {
             // TLS handshake — failures (certificate rejection, protocol violation, timeout)
             // definitively fail the connect (false). Stream creation (GetStream / SslStream
@@ -100,7 +106,10 @@ public sealed class TcpConnector
             {
                 ssl = new SslStream(client.GetStream(), leaveInnerStreamOpen: false, tls.RemoteCertificateValidation);
                 Task handshake = ssl.AuthenticateAsClientAsync(
-                    tls.TargetHost ?? host, clientCertificates: null, enabledSslProtocols: SslProtocols.None, checkCertificateRevocation: false);
+                    tls.TargetHost ?? host,
+                    clientCertificates: null,
+                    enabledSslProtocols: tls.MinimumTlsVersion,
+                    checkCertificateRevocation: tls.CheckCertificateRevocation);
                 if (!await TlsHandshake.AwaitAsync(ssl, handshake, tls.HandshakeTimeout).ConfigureAwait(false))
                 {
                     throw new TimeoutException($"The TLS handshake did not complete within {tls.HandshakeTimeout}ms.");
@@ -150,8 +159,8 @@ public sealed class TcpConnector
         // the connect (false) — no thrown exception, no leaked resources.
         try
         {
-            channel.Socket.NoDelay = options?.NoDelay ?? true;
-            KeepAliveApplicator.Apply(channel.Socket, options?.KeepAlive);
+            channel.Socket.NoDelay = effective.NoDelay;
+            KeepAliveApplicator.Apply(channel.Socket, effective.KeepAlive);
         }
         catch (Exception)
         {

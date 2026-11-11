@@ -21,15 +21,46 @@ public sealed class RudpTransportOptions
     /// <summary>Default connection key. Unless the app replaces it as a token/handshake identifier, connections are validated against this value.</summary>
     public const string DefaultConnectionKey = "DS_Communication.RUDP";
 
+    /// <summary>
+    /// Whether a <b>plaintext</b> listener may start with the public <see cref="DefaultConnectionKey"/>
+    /// (<c>RudpListener.Start()</c>). Default <c>false</c> — fail-closed.
+    /// </summary>
+    /// <remarks>
+    /// The default key is a published constant, so key validation with it accepts any client that
+    /// read the documentation: the listener would treat an attacker as a peer before the app
+    /// authenticates anything. A plaintext listener therefore refuses to start unless this is set
+    /// or the key is replaced. Setting it is intended for loopback/development setups (and for
+    /// tests that exercise transport behavior, not default security) — on a public network prefer
+    /// <see cref="Tls"/> or at least an app-specific <see cref="ConnectionKey"/>.
+    /// </remarks>
+    public bool AllowInsecurePlaintextDefaults { get; set; }
+
+    /// <summary>
+    /// Default cap on concurrently accepted connections (<see cref="MaxConnections"/>). 1000 is a
+    /// safe public-internet starting point: every accepted request holds a peer slot (and, with
+    /// TLS, a handshake) before the app can authenticate it, so an unbounded default turns a
+    /// connect flood into process memory/thread exhaustion. Raise it explicitly when the server
+    /// really serves more.
+    /// </summary>
+    public const int DefaultMaxConnections = 1000;
+
     /// <summary>Default disconnect-detection time (ms). With no packets from the peer for this long, the peer is considered disconnected.</summary>
     public const int DefaultDisconnectTimeoutMs = 5000;
 
     /// <summary>
-    /// Cap on concurrently accepted connections. At the cap, connection requests are rejected
-    /// immediately and accepting continues (connection-exhaustion defense). <c>null</c> =
-    /// unlimited. A peer leaves the count when disconnected or when the channel is disposed.
-    /// Meaningful on the server side only.
+    /// Default cap on DTLS handshakes running at the same time — <see cref="Environment.ProcessorCount"/> × 2.
+    /// The handshake blocks for up to <see cref="RudpTlsOptions.HandshakeTimeout"/>, so without a
+    /// cap a connect flood can exhaust the process thread budget and stall every session.
     /// </summary>
+    public static int DefaultMaxConcurrentHandshakes => Environment.ProcessorCount * 2;
+
+    /// <summary>
+    /// Cap on concurrently accepted connections. At the cap, connection requests are rejected
+    /// immediately and accepting continues (connection-exhaustion defense). Default
+    /// <see cref="DefaultMaxConnections"/> (1000); <c>null</c> = unlimited. A peer leaves the
+    /// count when disconnected or when the channel is disposed. Meaningful on the server side only.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
     public int? MaxConnections
     {
         get => _maxConnections;
@@ -37,6 +68,77 @@ public sealed class RudpTransportOptions
         {
             if (value is { } v && v <= 0) throw new ArgumentOutOfRangeException(nameof(value));
             _maxConnections = value;
+        }
+    }
+
+    /// <summary>
+    /// Cap on concurrently accepted connections <b>per remote IP address</b> — the narrower
+    /// ceiling next to <see cref="MaxConnections"/>: a single host cannot fill the global budget.
+    /// Counted from the connection request's remote address (IPv4-mapped IPv6 addresses are
+    /// folded onto IPv4, so changing address family does not buy a second budget) and released on
+    /// every path that returns the slot (cap rejection, key mismatch, channel reclaim,
+    /// disconnect before the channel exists). <c>null</c> (default) = no per-address cap.
+    /// Meaningful on the server side only.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
+    public int? MaxConnectionsPerIp
+    {
+        get => _maxConnectionsPerIp;
+        set
+        {
+            if (value is { } v && v <= 0) throw new ArgumentOutOfRangeException(nameof(value));
+            _maxConnectionsPerIp = value;
+        }
+    }
+
+    /// <summary>
+    /// Default cap on packets already waiting in a peer's reliable send queue — see
+    /// <see cref="MaxPendingReliablePackets"/>.
+    /// </summary>
+    public const int DefaultMaxPendingReliablePackets = 2048;
+
+    /// <summary>
+    /// Cap on packets already waiting in a peer's reliable send queue (backpressure in packets).
+    /// A send on a reliable method (<see cref="RudpDeliveryMethod.ReliableOrdered"/>,
+    /// <see cref="RudpDeliveryMethod.ReliableUnordered"/>) whose queue has reached the cap fails
+    /// locally with <see cref="InvalidOperationException"/> instead of queueing more — the message
+    /// never reaches the wire, and the failure surfaces through <c>MessagePipeline.SendFailed</c>.
+    /// LiteNetLib exposes no byte counter for that queue, so the bound is in packets. Unreliable
+    /// sends are unaffected, and so is <see cref="RudpDeliveryMethod.ReliableSequenced"/> (LiteNetLib
+    /// keeps only its last packet). Default <see cref="DefaultMaxPendingReliablePackets"/>;
+    /// <c>null</c> disables the check.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
+    public int? MaxPendingReliablePackets
+    {
+        get => _maxPendingReliablePackets;
+        set
+        {
+            if (value is { } v && v <= 0) throw new ArgumentOutOfRangeException(nameof(value));
+            _maxPendingReliablePackets = value;
+        }
+    }
+
+    /// <summary>
+    /// Reassembly cap in fragments (LiteNetLib's <c>MaxFragmentsCount</c>). A reliable message is
+    /// reassembled up to <c>fragments × (MTU − headers)</c> bytes, and the LiteNetLib default
+    /// (65535 ≈ 90MB at a 1400-byte MTU) lets one peer push far more memory into reassembly than
+    /// <c>MessageQueueOptions.MaxFrameLength</c> ever accepts. Lowering this keeps the reassembly
+    /// bound just above the frame limit: it is the <b>outermost</b> memory ceiling on the receive
+    /// path — it applies <b>before</b> the pipeline-level <c>MaxFrameLength</c> check (which only
+    /// sees the already assembled message, and before deserialization). With TLS the DTLS
+    /// envelope layer reassembles first under its own record caps. <c>null</c> (default) keeps
+    /// the LiteNetLib value; values above 65535 are pointless (the wire fragment counter is
+    /// 16-bit). Applies to whichever host the options are passed to (server or client).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
+    public int? MaxFragmentsCount
+    {
+        get => _maxFragmentsCount;
+        set
+        {
+            if (value is { } v && v <= 0) throw new ArgumentOutOfRangeException(nameof(value));
+            _maxFragmentsCount = value;
         }
     }
 
@@ -106,8 +208,31 @@ public sealed class RudpTransportOptions
         }
     }
 
-    private int? _maxConnections;
+    /// <summary>
+    /// Cap on DTLS handshakes running at the same time. Each handshake blocks for up to
+    /// <see cref="RudpTlsOptions.HandshakeTimeout"/> (15s by default), so an uncapped connect
+    /// flood can starve every other session. Handshakes beyond the cap wait for a free permit
+    /// (they are queued, not rejected); the timeout still applies to the handshake itself.
+    /// <c>null</c> (default) uses <see cref="DefaultMaxConcurrentHandshakes"/>. Meaningful only
+    /// when <see cref="Tls"/> is set.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
+    public int? MaxConcurrentHandshakes
+    {
+        get => _maxConcurrentHandshakes;
+        set
+        {
+            if (value is { } v && v <= 0) throw new ArgumentOutOfRangeException(nameof(value));
+            _maxConcurrentHandshakes = value;
+        }
+    }
+
+    private int? _maxConnections = DefaultMaxConnections;
+    private int? _maxConnectionsPerIp;
+    private int? _maxPendingReliablePackets = DefaultMaxPendingReliablePackets;
+    private int? _maxFragmentsCount;
     private int _disconnectTimeout = DefaultDisconnectTimeoutMs;
     private string _connectionKey = DefaultConnectionKey;
     private int? _connectTimeout;
+    private int? _maxConcurrentHandshakes;
 }

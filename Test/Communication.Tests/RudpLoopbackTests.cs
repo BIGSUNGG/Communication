@@ -32,6 +32,37 @@ public class RudpLoopbackTests
         }
     }
 
+    /// <summary>
+    /// Plaintext listener options with the insecure-defaults opt-in (R3). These tests exercise
+    /// transport behavior, not the default-security guard — that guard is pinned separately by
+    /// <see cref="Listener_PlaintextDefaultKey_Start_Throws"/>.
+    /// </summary>
+    private static RudpTransportOptions Plaintext() => new() { AllowInsecurePlaintextDefaults = true };
+
+    /// <summary>
+    /// R3 — a plaintext listener with the published default connection key refuses to start: the
+    /// key validates any client, so the transport would hand attackers to the app as peers. The
+    /// explicit opt-in starts normally, and a custom key is a valid escape hatch too (covered by
+    /// <see cref="WrongKeyFlood_LeavesNoSlotResidue"/>).
+    /// </summary>
+    [Fact]
+    public void Listener_PlaintextDefaultKey_Start_Throws()
+    {
+        using var listener = new RudpListener(IPAddress.Loopback, 0);
+
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => listener.Start());
+        Assert.Contains("default connection key", error.Message);
+        // Every escape hatch must be named, otherwise the message is not actionable.
+        Assert.Contains(nameof(RudpTransportOptions.Tls), error.Message);
+        Assert.Contains(nameof(RudpTransportOptions.ConnectionKey), error.Message);
+        Assert.Contains(nameof(RudpTransportOptions.AllowInsecurePlaintextDefaults), error.Message);
+        Assert.Equal(0, listener.LocalPort); // refused before binding — no port is left occupied
+
+        using var optedIn = new RudpListener(IPAddress.Loopback, 0);
+        optedIn.Start(new RudpTransportOptions { AllowInsecurePlaintextDefaults = true });
+        Assert.True(optedIn.LocalPort > 0);
+    }
+
     private sealed class CollectHandler : MessageHandler
     {
         private readonly List<object> _received = new();
@@ -87,7 +118,7 @@ public class RudpLoopbackTests
                 serverHandler = new CollectHandler(session);
                 return serverHandler;
             });
-        listener.Start();
+        listener.Start(Plaintext());
         int port = listener.LocalPort;
         Assert.True(port > 0, "Port 0 binding must expose the actual port.");
 
@@ -147,7 +178,7 @@ public class RudpLoopbackTests
                 serverHandlers.Add(handler!);
             }
         };
-        listener.Start();
+        listener.Start(Plaintext());
         int port = listener.LocalPort;
 
         var clientSessions = new List<RudpSession>();
@@ -222,7 +253,7 @@ public class RudpLoopbackTests
                 serverHandler = new CollectHandler(session);
                 return serverHandler;
             });
-        listener.Start();
+        listener.Start(Plaintext());
         int port = listener.LocalPort;
 
         var connector = new RudpConnector();
@@ -273,7 +304,7 @@ public class RudpLoopbackTests
             serverChannel = channel;
             channel.MessageReceived += payload => receivedLengths.Enqueue(payload.Length);
         };
-        listener.Start();
+        listener.Start(Plaintext());
         int port = listener.LocalPort;
 
         var connector = new RudpConnector();
@@ -324,7 +355,7 @@ public class RudpLoopbackTests
                 accepted.Add(channel);
             }
         };
-        listener.Start(new RudpTransportOptions { MaxConnections = 2 });
+        listener.Start(new RudpTransportOptions { MaxConnections = 2, AllowInsecurePlaintextDefaults = true });
         int port = listener.LocalPort;
 
         var sessions = new List<RudpSession>();
@@ -383,6 +414,62 @@ public class RudpLoopbackTests
     }
 
     /// <summary>
+    /// R4 — the per-address ceiling rejects a second peer from the same address while the first one
+    /// holds a slot, and releases the booking on reclaim so the address's budget is free again.
+    /// (Every loopback client is 127.0.0.1, only the port differs — the cap counts addresses, so
+    /// two different clients necessarily collide here.)
+    /// </summary>
+    [Fact]
+    public async Task Server_MaxConnectionsPerIp_RejectsSecondPeerFromSameAddress()
+    {
+        using var listener = new RudpListener(IPAddress.Loopback, 0);
+
+        var accepted = new List<IMessageChannel>();
+        listener.Accepted += channel =>
+        {
+            lock (accepted)
+            {
+                accepted.Add(channel);
+            }
+        };
+        listener.Start(new RudpTransportOptions
+        {
+            MaxConnectionsPerIp = 1, // the global cap (1000) stays far away — only the address cap can reject
+            DisconnectTimeout = 1000,
+            AllowInsecurePlaintextDefaults = true,
+        });
+        int port = listener.LocalPort;
+
+        var first = new RudpConnector();
+        Assert.True(await first.ConnectAsync("127.0.0.1", port));
+        using var firstSession = new RudpSession(first.Channel!, new StringConverter(), s => new CollectHandler(s));
+        await WaitUntilAsync(() =>
+        {
+            lock (accepted) return accepted.Count == 1;
+        });
+
+        // Same address, second peer — rejected up front, so the client fails fast instead of retrying.
+        var second = new RudpConnector();
+        Assert.False(await second.ConnectAsync("127.0.0.1", port).WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Null(second.Channel);
+        Assert.Equal(1, listener.ActiveConnectionCount);
+        lock (accepted) Assert.Single(accepted);
+
+        // Slot reclaim releases the address booking too — the budget must be usable again.
+        lock (accepted) accepted[0].Dispose();
+        await WaitUntilAsync(() => listener.ActiveConnectionCount == 0);
+
+        var third = new RudpConnector();
+        Assert.True(await third.ConnectAsync("127.0.0.1", port));
+        using var thirdSession = new RudpSession(third.Channel!, new StringConverter(), s => new CollectHandler(s));
+        await WaitUntilAsync(() =>
+        {
+            lock (accepted) return accepted.Count == 2;
+        });
+        Assert.Equal(1, listener.ActiveConnectionCount);
+    }
+
+    /// <summary>
     /// Even when <c>InlineDispatch=true</c> is requested, the message channel (RUDP) forces
     /// queued dispatch — the polling thread is shared across sessions, so session B's
     /// round-trip must not stall because session A's dispatch is occupied by a slow handler.
@@ -412,7 +499,7 @@ public class RudpLoopbackTests
                 }
             }
         };
-        listener.Start();
+        listener.Start(Plaintext());
         int port = listener.LocalPort;
 
         var connectorA = new RudpConnector();
@@ -477,7 +564,7 @@ public class RudpLoopbackTests
                 serverSessions.Add(session);
             }
         };
-        listener.Start();
+        listener.Start(Plaintext());
         int port = listener.LocalPort;
 
         var connector = new RudpConnector();
@@ -549,7 +636,7 @@ public class RudpLoopbackTests
                 serverSessions.Add(session);
             }
         };
-        listener.Start();
+        listener.Start(Plaintext());
         int port = listener.LocalPort;
 
         var connector = new RudpConnector();
@@ -601,7 +688,7 @@ public class RudpLoopbackTests
                 serverSessions.Add(session);
             }
         };
-        listener.Start();
+        listener.Start(Plaintext());
         int port = listener.LocalPort;
 
         var connector = new RudpConnector();
@@ -698,7 +785,7 @@ public class RudpLoopbackTests
                 RudpSession session = new(channel, new StringConverter(), s => new CollectHandler(s));
                 lock (serverSessions) serverSessions.Add(session);
             };
-            listener.Start();
+            listener.Start(Plaintext());
 
             Assert.True(await connector.ConnectAsync("127.0.0.1", listener.LocalPort));
             Assert.NotNull(connector.Channel);
@@ -764,7 +851,7 @@ public class RudpLoopbackTests
                 accepted.Add(channel);
             }
         };
-        listener.Start(new RudpTransportOptions { MaxConnections = 1, DisconnectTimeout = 300 });
+        listener.Start(new RudpTransportOptions { MaxConnections = 1, DisconnectTimeout = 300, AllowInsecurePlaintextDefaults = true });
         int port = listener.LocalPort;
 
         // 1) A connects — defer its channel disposal (late-disposal scenario).
@@ -857,7 +944,7 @@ public class RudpLoopbackTests
 
         try
         {
-            listener.Start();
+            listener.Start(Plaintext());
             int firstPort = listener.LocalPort;
             Assert.True(firstPort > 0);
 
@@ -871,7 +958,7 @@ public class RudpLoopbackTests
             connector1.Channel!.Dispose();
 
             listener.Stop();
-            listener.Start(); // restart — new host and binding
+            listener.Start(Plaintext()); // restart — new host and binding
 
             int secondPort = listener.LocalPort;
             Assert.True(secondPort > 0);
@@ -956,7 +1043,7 @@ public class RudpLoopbackTests
                 accepted.Add(channel);
             }
         };
-        listener.Start(new RudpTransportOptions { MaxConnections = 1, DisconnectTimeout = 1000 });
+        listener.Start(new RudpTransportOptions { MaxConnections = 1, DisconnectTimeout = 1000, AllowInsecurePlaintextDefaults = true });
         int port = listener.LocalPort;
 
         // Send only a keyed connection request, then never respond — an exhaustion attack that
@@ -1054,7 +1141,7 @@ public class RudpLoopbackTests
     public async Task Crc32c_Enabled_RoundTrip()
     {
         using var listener = new RudpListener(IPAddress.Loopback, 0);
-        var options = new RudpTransportOptions { Crc32cEnabled = true };
+        var options = new RudpTransportOptions { Crc32cEnabled = true, AllowInsecurePlaintextDefaults = true };
 
         RudpSession? serverSession = null;
         CollectHandler? serverHandler = null;
@@ -1101,7 +1188,7 @@ public class RudpLoopbackTests
         RudpSession? serverSession = null;
         listener.Accepted += channel =>
             serverSession = new RudpSession(channel, new StringConverter(), s => new CollectHandler(s));
-        listener.Start(new RudpTransportOptions { MaxConnections = 1, Crc32cEnabled = true });
+        listener.Start(new RudpTransportOptions { MaxConnections = 1, Crc32cEnabled = true, AllowInsecurePlaintextDefaults = true });
         int port = listener.LocalPort;
 
         // Hand-built packet (no checksum) — sits in the same position as a corrupted/tampered packet.
@@ -1138,7 +1225,7 @@ public class RudpLoopbackTests
         {
             using (var defaultListener = new RudpListener(IPAddress.Loopback, 0))
             {
-                defaultListener.Start(); // default key
+                defaultListener.Start(new RudpTransportOptions { AllowInsecurePlaintextDefaults = true }); // default key (opt-in)
             }
 
             using (var customListener = new RudpListener(IPAddress.Loopback, 0))
@@ -1167,7 +1254,7 @@ public class RudpLoopbackTests
 
         RudpMessageChannel? captured = null;
         listener.Accepted += channel => captured = channel as RudpMessageChannel; // no session created — reproduces the window
-        listener.Start();
+        listener.Start(Plaintext());
         int port = listener.LocalPort;
 
         var connector = new RudpConnector();
@@ -1191,6 +1278,60 @@ public class RudpLoopbackTests
 
         Assert.Equal(1, fired); // late-subscriber replay — cause preserved
         Assert.Equal(DisconnectReason.Remote, observed);
+    }
+
+    /// <summary>
+    /// R15 — a peer that completes the connection request (reserving a slot) and then vanishes
+    /// before it becomes a channel must return the reserved slot. Without that reclaim path a
+    /// single such peer permanently consumes a slot, so the cap could only be recovered by a
+    /// restart.
+    /// </summary>
+    [Fact]
+    public async Task Server_ReclaimsSlot_WhenPeerVanishesBeforeChannel()
+    {
+        const string key = "reclaim-slot-key";
+        using var listener = new RudpListener(IPAddress.Loopback, 0);
+
+        var accepted = new List<IMessageChannel>();
+        listener.Accepted += channel =>
+        {
+            lock (accepted)
+            {
+                accepted.Add(channel);
+            }
+        };
+        listener.Start(new RudpTransportOptions { MaxConnections = 1, DisconnectTimeout = 500, ConnectionKey = key });
+        int port = listener.LocalPort;
+
+        // A keyed connection request from a raw socket — it reserves the only slot, then the socket
+        // is closed so the peer disappears instead of completing the connection.
+        using (var attacker = new UdpClient())
+        {
+            attacker.Connect(IPAddress.Loopback, port);
+            IPEndPoint attackerEndpoint = (IPEndPoint)attacker.Client.LocalEndPoint!;
+            byte[] request = BuildConnectRequest(key, attackerEndpoint);
+            await attacker.SendAsync(request, request.Length);
+
+            await WaitUntilAsync(() => listener.ActiveConnectionCount == 1); // the reserved slot
+        }
+
+        // The reservation must come back even though no channel was ever delivered to Accepted.
+        await WaitUntilAsync(() => listener.ActiveConnectionCount == 0, timeoutMs: 10_000);
+
+        // The cap is therefore free again — a normal client connects and stays connected.
+        var connector = new RudpConnector();
+        Assert.True(await connector.ConnectAsync("127.0.0.1", port, new RudpTransportOptions { ConnectionKey = key, DisconnectTimeout = 1000 }));
+        using var session = new RudpSession(connector.Channel!, new StringConverter(), s => new CollectHandler(s));
+        Assert.True(session.IsConnected());
+        Assert.Equal(1, listener.ActiveConnectionCount);
+
+        lock (accepted)
+        {
+            foreach (IMessageChannel channel in accepted)
+            {
+                channel.Dispose();
+            }
+        }
     }
 
     /// <summary>

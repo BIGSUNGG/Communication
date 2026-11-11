@@ -37,6 +37,7 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
     private readonly object _gate = new();
     private readonly Task _pump;
     private int _disposed;
+    private int _pumpFailed; // 0 = healthy, 1 = the receive pump already failed closed
 
     internal RudpTlsChannel(RudpMessageChannel inner, RudpDtlsTransport transport, DtlsTransport dtls)
     {
@@ -137,7 +138,9 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
                     _transport.SetNextDelivery(null);
                     if (record is not null)
                     {
-                        ArrayPool<byte>.Shared.Return(record);
+                        // The chunk buffer holds decrypted plaintext — clear it before pooling so
+                        // the next renter never sees another session's message contents (R27).
+                        ArrayPool<byte>.Shared.Return(record, clearArray: true);
                     }
                 }
             }
@@ -182,6 +185,9 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
     bool IRudpTransportEvents.TryConsumeLatchedDisconnect(out SharedDisconnectReason reason)
         => ((IRudpTransportEvents)_inner).TryConsumeLatchedDisconnect(out reason);
 
+    /// <summary>Test seam — the DTLS transport under this wrapper (raw record injection for fail-closed coverage).</summary>
+    internal RudpDtlsTransport TransportForTests => _transport;
+
     /// <summary>Proxy for adding a session subscription — attaches to the inner event.</summary>
     void IRudpTransportEvents.AddTransportDisconnectedHandler(Action<SharedDisconnectReason> handler)
         => TransportDisconnected += handler;
@@ -194,45 +200,94 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
 
     private async Task PumpAsync()
     {
-        byte[] buffer = new byte[MaxRecordSize];
-        while (Volatile.Read(ref _disposed) == 0)
+        // Pooled receive buffer (R21) — the contents are ciphertext, so no clearing is required on return.
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(MaxRecordSize);
+        try
         {
-            await _transport.WaitDataAsync().ConfigureAwait(false); // arrival or close signal — costs nothing while waiting
-
-            try
+            while (Volatile.Read(ref _disposed) == 0 && !_transport.IsFaulted)
             {
-                // Receive only while raw records remain queued — calling into an empty queue
-                // triggers BC's indefinite receive block (holding the pump lock → send
-                // deadlock). The semaphore signal and the queue remainder can skew in time.
-                while (_transport.HasPendingData)
+                try
                 {
-                    int n;
-                    lock (_gate)
-                    {
-                        n = _dtls.Receive(buffer, 0, buffer.Length, 0);
-                    }
+                    // The wait belongs inside the try: a closed/disposed transport, or a decryption
+                    // failure on the next receive, must take the same fail-closed path (R16).
+                    await _transport.WaitDataAsync().ConfigureAwait(false); // arrival or close signal — costs nothing while waiting
 
-                    if (n <= 0)
+                    // Receive only while raw records remain queued — calling into an empty queue
+                    // triggers BC's indefinite receive block (holding the pump lock → send
+                    // deadlock). The semaphore signal and the queue remainder can skew in time.
+                    // A faulted transport (inbound cap exceeded) ends the pump instead of draining.
+                    while (_transport.HasPendingData && !_transport.IsFaulted)
                     {
-                        break; // BC hasn't consumed it yet — retry on the next arrival signal
-                    }
+                        int n;
+                        lock (_gate)
+                        {
+                            n = _dtls.Receive(buffer, 0, buffer.Length, 0);
+                        }
 
-                    try
-                    {
-                        ProcessRecord(buffer, n); // unwraps the envelope ([flags][len][data]) to restore message boundaries
-                    }
-                    catch (Exception e)
-                    {
-                        // A subscriber exception that killed the pump would silently lose all
-                        // later receives — isolate and continue (same principle as the polling path).
-                        Trace.TraceError($"RUDP TLS receive handler exception — isolated, continuing: {e}");
+                        if (n <= 0)
+                        {
+                            break; // BC hasn't consumed it yet — retry on the next arrival signal
+                        }
+
+                        try
+                        {
+                            ProcessRecord(buffer, n); // unwraps the envelope ([flags][len][data]) to restore message boundaries
+                        }
+                        catch (Exception e)
+                        {
+                            // A subscriber exception that killed the pump would silently lose all
+                            // later receives — isolate and continue (same principle as the polling path).
+                            Trace.TraceError($"RUDP TLS receive handler exception — isolated, continuing: {e}");
+                        }
                     }
                 }
+                catch (Exception e)
+                {
+                    // A dead receive pump behind a session that still reports connected would lose
+                    // every later record without any notification — fail closed instead (R16).
+                    FailReceivePump(e);
+                    return;
+                }
             }
-            catch (Exception)
-            {
-                return; // transport closed or decryption failed — pump exits (the disconnect was already delivered via TransportDisconnected)
-            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer); // ciphertext only — no clearing required
+        }
+    }
+
+    /// <summary>
+    /// Terminal receive-pump failure (transport closed, or a record that could not be decrypted).
+    /// Signals the disconnect once so the session ends instead of staying "connected" with a dead
+    /// receive path; a local <see cref="Dispose"/> and the transport's own fail-closed path
+    /// already notify, so they are left alone.
+    /// </summary>
+    private void FailReceivePump(Exception error)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return; // a local Dispose already notified the session — do not notify twice
+        }
+
+        if (_transport.IsFaulted)
+        {
+            return; // the transport already failed closed (inbound cap exceeded, FlowControl notified)
+        }
+
+        if (Interlocked.Exchange(ref _pumpFailed, 1) != 0)
+        {
+            return; // exactly one fail-closed notification
+        }
+
+        Trace.TraceError($"RUDP TLS receive pump failed — closing the channel (fail-closed): {error}");
+
+        try
+        {
+            TransportDisconnected?.Invoke(SharedDisconnectReason.Error);
+        }
+        finally
+        {
+            _transport.Close(); // stop the receive path for good — the pump is exiting
         }
     }
 

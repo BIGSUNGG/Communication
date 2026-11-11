@@ -28,36 +28,67 @@ namespace Communication.Network.RUDP;
 /// </remarks>
 internal sealed class RudpNetHost : INetEventListener, IDisposable
 {
-    // ponytail: fixed 1ms polling while any connection exists (minimizes game-traffic latency).
-    //            Back off to 15ms only with zero connections to cut idle CPU on an empty server —
-    //            ≤15ms extra delay for connect requests is negligible vs handshake RTT.
-    //            Expose via RudpTransportOptions if low idle latency is ever needed.
+    // Poll cadence. An event-free cycle backs the sleep off along the ladder below (R9) so an
+    // idle-but-connected host stops waking ~1000 times per second; any event (receive, connect,
+    // disconnect, latency update) resets it to the shortest interval. With zero connections the
+    // loop always polls at the idle interval — ≤15ms extra delay for a connect request is
+    // negligible vs handshake RTT.
     private const int ActivePollIntervalMs = 1;
     private const int IdlePollIntervalMs = 15;
 
+    /// <summary>Backoff ladder for event-free poll cycles — the last entry is the cap.</summary>
+    private static readonly int[] PollBackoffIntervalsMs = { ActivePollIntervalMs, 5, IdlePollIntervalMs };
+
     private readonly NetManager _manager;
     private readonly ConcurrentDictionary<int, RudpMessageChannel> _channels = new();
+
+    // Per-IP ceiling (R4): each accepted peer holds one booking against its remote address for as
+    // long as it occupies a slot, and every release path removes the pairing exactly once.
+    private readonly ConcurrentDictionary<IPAddress, PerIpCounter> _perIpCounts = new();
+    private readonly ConcurrentDictionary<int, IPAddress> _perIpPeerAddress = new();
+
+    // Address booked for the connection request currently being processed. Written and read only
+    // from INetEventListener callbacks, which all run on the polling thread (see the class doc) —
+    // no lock, no interleaving, and OnPeerConnected may claim it from inside AcceptIfKey.
+    private IPAddress? _pendingRequestAddress;
+
+    // Accepted peers that have no channel yet — each one holds a slot reserved by
+    // OnConnectionRequest, so a disconnect before channel creation returns it exactly once (R15).
+    private readonly ConcurrentDictionary<int, byte> _reservedSlots = new();
+    private readonly SemaphoreSlim _handshakeGate; // bounds simultaneous DTLS handshakes (R17)
     private readonly string _connectionKey;
     private readonly int? _maxConnections;
+    private readonly int? _maxConnectionsPerIp;
     private readonly RudpTlsOptions? _tls;
     private Thread? _pollThread;
     private volatile bool _running;
     private bool _isServer;
     private int _connectionCount; // slots reserved on accept but not yet reclaimed — basis for MaxConnections enforcement
     private int _disposed;
+    private int _pollEvents; // set by any event callback on the polling thread — resets the poll backoff (R9)
     private long _lastPollErrorTick; // throttles repeated polling-error logs (once per second)
     private long _lastNetworkErrorTick; // throttles socket-error logs (ICMP unreachable storms etc.) to once per second
 
     internal RudpNetHost(RudpTransportOptions? options)
     {
         _connectionKey = options?.ConnectionKey ?? RudpTransportOptions.DefaultConnectionKey;
-        _maxConnections = options?.MaxConnections;
+        _maxConnections = options?.MaxConnections ?? RudpTransportOptions.DefaultMaxConnections;
+        _maxConnectionsPerIp = options?.MaxConnectionsPerIp;
+        MaxPendingReliablePackets = options?.MaxPendingReliablePackets ?? RudpTransportOptions.DefaultMaxPendingReliablePackets;
         _tls = options?.Tls;
         _manager = new NetManager(this, options?.Crc32cEnabled == true ? new Crc32cLayer() : null)
         {
             DisconnectTimeout = options?.DisconnectTimeout ?? RudpTransportOptions.DefaultDisconnectTimeoutMs,
             IPv6Enabled = options?.IPv6 ?? false,
         };
+
+        // Reassembly ceiling (R7): LiteNetLib's default fragment cap (~65k fragments ≈ 90MB) is
+        // far above the pipeline's MaxFrameLength, so memory is already committed during
+        // reassembly — long before the pipeline-level frame check can reject the message.
+        if (options?.MaxFragmentsCount is { } maxFragments)
+        {
+            _manager.MaxFragmentsCount = (ushort)Math.Min(maxFragments, ushort.MaxValue);
+        }
 
         // Connect attempt cap: pulls failure against a silent host (black hole) within the
         // configured time. The LiteNetLib default is 500ms × 10 ≈ 5s fixed — converted to an
@@ -67,6 +98,11 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
             _manager.ReconnectDelay = 100;
             _manager.MaxConnectAttempts = Math.Max(1, connectTimeoutMs / 100);
         }
+
+        // A DTLS handshake blocks synchronously for up to HandshakeTimeout, so its concurrency is
+        // capped — a connect flood waits for a permit instead of spawning unbounded blocking work.
+        int maxHandshakes = options?.MaxConcurrentHandshakes ?? RudpTransportOptions.DefaultMaxConcurrentHandshakes;
+        _handshakeGate = new SemaphoreSlim(maxHandshakes, maxHandshakes);
     }
 
     /// <summary>The actual bound port. Used for tests/registration when accepting/connecting on port 0 (ephemeral port).</summary>
@@ -74,6 +110,15 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
 
     /// <summary>Channels accepted but not yet reclaimed. The basis for enforcing the <c>MaxConnections</c> cap.</summary>
     internal int ActiveConnectionCount => Volatile.Read(ref _connectionCount);
+
+    /// <summary>
+    /// Cap on packets already waiting in a peer's reliable send queue — enforced per send by
+    /// <see cref="RudpMessageChannel"/> (R5). <c>null</c> disables the check.
+    /// </summary>
+    internal int? MaxPendingReliablePackets { get; }
+
+    /// <summary>Whether the per-address ceiling is configured — booking and release are skipped entirely when it is not.</summary>
+    private bool PerIpCapped => _maxConnectionsPerIp is not null;
 
     /// <summary>Creates and announces a channel per established peer. With TLS set, arrives as the wrapped channel <b>after a successful handshake</b>.</summary>
     internal Action<IMessageChannel>? PeerAccepted { get; set; }
@@ -168,6 +213,8 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
 
         Stop();
         _channels.Clear();
+        _perIpPeerAddress.Clear(); // the host is dead — nothing left to account for
+        _perIpCounts.Clear();
     }
 
     /// <summary>
@@ -194,10 +241,117 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
 
         if (_isServer)
         {
-            Interlocked.Decrement(ref _connectionCount);
+            ReturnReservedSlot();
+            ReleasePeerAddress(channel.PeerId);
         }
 
+        _reservedSlots.TryRemove(channel.PeerId, out _); // a reservation can never outlive the channel (R15)
         channel.NotifyTransportDisconnected(reason);
+    }
+
+    /// <summary>
+    /// Returns one accepted-connection slot. Deliberately a clamped decrement: whichever return
+    /// path fires (cap rejection, key mismatch, channel reclaim, pre-channel disconnect), the
+    /// counter can never go negative (R15).
+    /// </summary>
+    private void ReturnReservedSlot()
+    {
+        while (true)
+        {
+            int current = Volatile.Read(ref _connectionCount);
+            if (current <= 0)
+            {
+                return; // nothing reserved — a late/duplicate event must not underflow the counter
+            }
+
+            if (Interlocked.CompareExchange(ref _connectionCount, current - 1, current) == current)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Folds IPv4-mapped IPv6 addresses onto IPv4 so one host cannot double its per-address
+    /// budget by switching address family (R4).
+    /// </summary>
+    private static IPAddress NormalizeAddress(IPAddress address)
+        => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+
+    /// <summary>
+    /// Books one live connection against the address and returns the running count (0 when the
+    /// per-address cap is unset — nothing is tracked then).
+    /// </summary>
+    private int BookAddress(IPAddress address)
+    {
+        if (!PerIpCapped)
+        {
+            return 0;
+        }
+
+        return Interlocked.Increment(ref _perIpCounts.GetOrAdd(address, static _ => new PerIpCounter()).Count);
+    }
+
+    /// <summary>
+    /// Releases one booking. A clamped decrement, like <see cref="ReturnReservedSlot"/>: a duplicate
+    /// release can never underflow the count. The entry is dropped at zero so the map stays bounded
+    /// by the live address count; a booking racing that drop can lose at most its own increment for
+    /// the duration of the window, which only makes the per-address cap momentarily looser — the
+    /// global <c>MaxConnections</c> ceiling is unaffected (R4).
+    /// </summary>
+    private void ReleaseAddress(IPAddress address)
+    {
+        if (!PerIpCapped)
+        {
+            return;
+        }
+
+        while (true)
+        {
+            if (!_perIpCounts.TryGetValue(address, out PerIpCounter? counter))
+            {
+                return;
+            }
+
+            int current = Volatile.Read(ref counter.Count);
+            if (current <= 0)
+            {
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref counter.Count, current - 1, current) != current)
+            {
+                continue;
+            }
+
+            if (current == 1)
+            {
+                // Removing the exact key/value pair keeps a concurrent booking that grabbed a
+                // fresh counter for the same address intact (R4).
+                ((ICollection<KeyValuePair<IPAddress, PerIpCounter>>)_perIpCounts)
+                    .Remove(new KeyValuePair<IPAddress, PerIpCounter>(address, counter));
+            }
+
+            return;
+        }
+    }
+
+    /// <summary>
+    /// Releases the per-address booking paired with a peer. The <c>TryRemove</c> is the
+    /// exactly-once guard shared by the channel-reclaim and pre-channel-disconnect paths (R4) —
+    /// the same shape as <see cref="ReturnReservedSlot"/>.
+    /// </summary>
+    private void ReleasePeerAddress(int peerId)
+    {
+        if (!PerIpCapped)
+        {
+            return;
+        }
+
+        if (_perIpPeerAddress.TryRemove(peerId, out IPAddress? address))
+        {
+            ReleaseAddress(address);
+        }
     }
 
     private void StartPollLoop()
@@ -214,8 +368,11 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     /// <summary>The dedicated polling thread — one loop per host, so thread count does not grow with connections.</summary>
     private void PollLoop()
     {
+        int backoffStep = 0; // index into PollBackoffIntervalsMs — advances on event-free cycles
         while (_running)
         {
+            Volatile.Write(ref _pollEvents, 0);
+
             try
             {
                 _manager.PollEvents();
@@ -223,8 +380,8 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
             catch (Exception e)
             {
                 // A polling exception that kills the thread would stall receiving for every
-                // connection — isolate and continue. To keep repeated failures (1ms retries)
-                // from flooding the log, the same error is logged at most once per second.
+                // connection — isolate and continue. To keep repeated failures from flooding
+                // the log, the same error is logged at most once per second.
                 long now = DateTime.UtcNow.Ticks;
                 long last = Interlocked.Read(ref _lastPollErrorTick);
                 if (now - last >= TimeSpan.TicksPerSecond && Interlocked.CompareExchange(ref _lastPollErrorTick, now, last) == last)
@@ -233,11 +390,30 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
                 }
             }
 
+            int sleepMs;
+            if (_channels.IsEmpty)
+            {
+                // Empty host: poll slowly — nothing to lose but connect-request latency.
+                sleepMs = IdlePollIntervalMs;
+                backoffStep = 0;
+            }
+            else if (Volatile.Read(ref _pollEvents) != 0)
+            {
+                sleepMs = ActivePollIntervalMs;
+                backoffStep = 0; // traffic — go back to the low-latency interval
+            }
+            else
+            {
+                sleepMs = PollBackoffIntervalsMs[backoffStep];
+                if (backoffStep < PollBackoffIntervalsMs.Length - 1)
+                {
+                    backoffStep++;
+                }
+            }
+
             try
             {
-                // With at least one connection, always poll at 1ms (no traffic latency) —
-                // the backoff applies only with zero connections (empty host).
-                Thread.Sleep(_channels.IsEmpty ? IdlePollIntervalMs : ActivePollIntervalMs);
+                Thread.Sleep(sleepMs);
             }
             catch (ThreadInterruptedException)
             {
@@ -256,23 +432,77 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
             return;
         }
 
+        Volatile.Write(ref _pollEvents, 1);
+
+        // Book the request against its remote address before accepting, so several requests in the
+        // same polling batch cannot race past the per-address ceiling together (R4).
+        IPAddress remoteAddress = NormalizeAddress(request.RemoteEndPoint.Address);
+        int perIpActive = BookAddress(remoteAddress);
+
         // Reserve a slot before accepting — prevents several requests in the same polling batch from racing past the cap together.
         int active = Interlocked.Increment(ref _connectionCount);
-        if (_maxConnections is { } max && active > max)
+        if ((_maxConnections is { } max && active > max)
+            || (_maxConnectionsPerIp is { } perIpMax && perIpActive > perIpMax))
         {
-            Interlocked.Decrement(ref _connectionCount);
+            ReleaseAddress(remoteAddress);
+            ReturnReservedSlot();
             request.Reject();
             return;
         }
 
-        if (request.AcceptIfKey(_connectionKey) is null)
+        // From here the booking is paired with the peer that the accept produces: OnPeerConnected
+        // claims it (it normally runs inside AcceptIfKey), and when the notification is deferred the
+        // claim happens right after the accept — either way a peer that never becomes a channel
+        // still releases its booking on disconnect (R4).
+        if (PerIpCapped)
         {
-            Interlocked.Decrement(ref _connectionCount); // key mismatch — not accepted, so the slot is returned
+            _pendingRequestAddress = remoteAddress;
+        }
+
+        NetPeer? peer = request.AcceptIfKey(_connectionKey);
+        if (peer is null)
+        {
+            _pendingRequestAddress = null;
+            ReleaseAddress(remoteAddress); // key mismatch — not accepted, so the booking is returned
+            ReturnReservedSlot(); // key mismatch — not accepted, so the slot is returned
+            return;
+        }
+
+        if (_pendingRequestAddress is { } booked)
+        {
+            // OnPeerConnected did not run inside AcceptIfKey (deferred event drain) — pair the
+            // booking here so the pre-channel disconnect path can find it (R4).
+            _pendingRequestAddress = null;
+            _perIpPeerAddress[peer.Id] = booked;
+        }
+
+        // Accepted — the peer now owns the reserved slot until it becomes a channel. LiteNetLib
+        // normally raises OnPeerConnected from inside AcceptIfKey (the channel already owns the
+        // slot then); when it does not, the reservation is tracked here so that a peer which
+        // vanishes before becoming a channel still returns its slot (R15).
+        if (!_channels.ContainsKey(peer.Id))
+        {
+            _reservedSlots[peer.Id] = 0;
         }
     }
 
     public void OnPeerConnected(NetPeer peer)
     {
+        Volatile.Write(ref _pollEvents, 1);
+
+        // Pair the per-address booking from OnConnectionRequest with this peer before the channel
+        // exists, so every release path can find it (R4). Client hosts never book — the field is
+        // only set on the server accept path.
+        if (_isServer && _pendingRequestAddress is { } bookedAddress)
+        {
+            _pendingRequestAddress = null;
+            _perIpPeerAddress[peer.Id] = bookedAddress;
+        }
+
+        // The channel takes over the slot reserved by OnConnectionRequest — from here only the
+        // channel path (ReleaseChannel) returns it (R15).
+        _reservedSlots.TryRemove(peer.Id, out _);
+
         // The client host has exactly one peer, so the channel owns the host (polling thread +
         // NetManager) too — disposing just the session/channel leaves nothing behind. A server
         // shares one host across many peers, so it does not take ownership.
@@ -316,15 +546,32 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     /// </summary>
     private void StartTlsHandshake(RudpMessageChannel channel)
     {
-        RudpDtlsTransport transport = new(channel);
-        RudpTlsOptions tls = _tls!;
+        RudpDtlsTransport transport = new(channel, _tls!);
 
-        _ = Task.Run(async () =>
+        // LongRunning: the handshake blocks synchronously for up to HandshakeTimeout (15s default),
+        // so a pool thread per handshake would starve the pool under a connect flood (R17).
+        _ = Task.Factory.StartNew(
+                () => RunTlsHandshakeAsync(channel, transport),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default)
+            .Unwrap();
+    }
+
+    /// <summary>
+    /// Runs one DTLS handshake under the concurrency gate — on success the wrapped channel is
+    /// delivered; on failure/timeout the channel is discarded. The permit wait happens here, on
+    /// the dedicated task, never on the polling thread.
+    /// </summary>
+    private async Task RunTlsHandshakeAsync(RudpMessageChannel channel, RudpDtlsTransport transport)
+    {
+        await _handshakeGate.WaitAsync().ConfigureAwait(false);
+        try
         {
             Org.BouncyCastle.Tls.DtlsTransport dtls;
             try
             {
-                dtls = await RudpDtlsHandshake.RunAsync(transport, tls, _isServer).ConfigureAwait(false);
+                dtls = await RudpDtlsHandshake.RunAsync(transport, _tls!, _isServer).ConfigureAwait(false);
             }
             catch (Exception e)
             {
@@ -343,14 +590,35 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
             // Success — even if the channel was already reclaimed (e.g. by Stop), the latch
             // reclaim at the session-creation window reports the disconnect.
             DeliverAccepted(new RudpTlsChannel(channel, transport, dtls));
-        });
+        }
+        finally
+        {
+            _handshakeGate.Release(); // the gate is never disposed, so this cannot throw
+        }
     }
 
     public void OnPeerDisconnected(NetPeer peer, DisconnectInfo disconnectInfo)
     {
+        Volatile.Write(ref _pollEvents, 1);
+
         if (_channels.TryGetValue(peer.Id, out RudpMessageChannel? channel))
         {
             ReleaseChannel(channel, MapDisconnectReason(disconnectInfo.Reason));
+            return;
+        }
+
+        if (_isServer)
+        {
+            // R15 — the peer vanished after its connection request was accepted but before it
+            // became a channel, so the slot reserved by OnConnectionRequest is still held. The
+            // channel path (ReleaseChannel) and this path are mutually exclusive: a peer either
+            // has a channel, or holds only a reservation, never both.
+            if (_reservedSlots.TryRemove(peer.Id, out _))
+            {
+                ReturnReservedSlot();
+                ReleasePeerAddress(peer.Id); // tied to the reservation so a late event for a reused peer id cannot steal the new peer's booking (R4)
+            }
+
             return;
         }
 
@@ -359,6 +627,8 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
 
     public void OnNetworkReceive(NetPeer peer, NetPacketReader reader, byte channelNumber, DeliveryMethod deliveryMethod)
     {
+        Volatile.Write(ref _pollEvents, 1);
+
         try
         {
             if (_channels.TryGetValue(peer.Id, out RudpMessageChannel? channel))
@@ -393,6 +663,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
 
     public void OnNetworkLatencyUpdate(NetPeer peer, int latency)
     {
+        Volatile.Write(ref _pollEvents, 1);
     }
 
     public void OnNetworkReceiveUnconnected(IPEndPoint remoteEndPoint, NetPacketReader reader, UnconnectedMessageType messageType)
@@ -417,4 +688,10 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         DisconnectReason.DisconnectPeerCalled => SharedDisconnectReason.Local,
         _ => SharedDisconnectReason.Error, // ConnectionFailed, HostUnreachable, InvalidProtocol, UnknownHost, etc.
     };
+
+    /// <summary>Mutable counter behind one address's booking count — the dictionary key is the address, the value must be mutable for Interlocked (R4).</summary>
+    private sealed class PerIpCounter
+    {
+        internal int Count;
+    }
 }

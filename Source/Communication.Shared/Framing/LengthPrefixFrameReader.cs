@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,7 +14,10 @@ namespace Communication.Shared.Framing;
 /// Partial reads accumulate into a single pooled buffer (ArrayPool); completed frames are
 /// returned as zero-copy slices of that buffer. The buffer grows based only on data actually
 /// accumulated, never on the declared frame length — defeating memory-amplification attacks
-/// that pre-allocate huge buffers from a header alone.
+/// that pre-allocate huge buffers from a header alone. After a large frame has been consumed the
+/// buffer shrinks back to the configured initial size, so one oversized frame does not pin the
+/// grown buffer for the lifetime of the connection (R20), and the rented array is returned to the
+/// pool on dispose instead of being left to the GC (R10).
 /// </summary>
 /// <remarks>
 /// Compaction (pulling unprocessed data to the front of the buffer) runs **only when the
@@ -22,7 +26,12 @@ namespace Communication.Shared.Framing;
 /// </remarks>
 public sealed class LengthPrefixFrameReader : IDisposable
 {
-    private const int DefaultBufferSize = 64 * 1024;
+    /// <summary>
+    /// Fallback initial accumulation-buffer size. Kept for compatibility; the per-connection size
+    /// now comes from the owning pipeline (<c>MessageQueueOptions.InitialReceiveBufferSize</c>,
+    /// passed to the constructor), so this is a default value, not a hard-wired size.
+    /// </summary>
+    public const int DefaultBufferSize = 64 * 1024;
 
     // Lower bound for the socket read window — when free space at the tail falls below this,
     // compact (and grow if still short).
@@ -30,12 +39,29 @@ public sealed class LengthPrefixFrameReader : IDisposable
 
     private readonly IByteChannel _channel;
     private readonly TimeSpan? _frameTimeout;
+    private readonly TimeSpan? _idleTimeout;
     private readonly int _maxFrameLength;
+    private readonly int _initialBufferSize;
     private byte[] _buffer;
+
+    // Previous generation's array. Callers hold zero-copy slices of the buffer we just replaced, so
+    // a replaced array is retired for one generation and only returned to the pool at the start of
+    // the next read (when those slices have expired by contract).
+    private byte[]? _retiredBuffer;
+
     private int _offset; // index of the first unprocessed byte
     private int _end;    // one past the last accumulated byte
     private int _compactionCount;
-    private bool _disposed;
+    private int _returnedBufferCount;      // test hook — pooled arrays handed back (exactly-once pin)
+    private int _rented;                   // 1 while _buffer is a pooled array that must go back exactly once
+    private int _released;                 // 1 once the owned resources were handed back (Dispose or the owning in-flight read)
+    private int _readsInFlight;
+    private int _disposed;
+
+    // One CancellationTokenSource per reader, reused across frames (R30) instead of a linked source
+    // plus a CancelAfter timer per read. The frame deadline is a Stopwatch timestamp so expiry is
+    // judged deterministically even when data keeps arriving.
+    private CancellationTokenSource? _deadlineSource;
 
     /// <param name="channel">The byte channel to read from.</param>
     /// <param name="frameTimeout">
@@ -48,17 +74,38 @@ public sealed class LengthPrefixFrameReader : IDisposable
     /// <see cref="System.IO.InvalidDataException"/>. Defaults to the absolute cap
     /// (<see cref="LengthPrefixFramer.MaxFrameLength"/>) — the pipeline passes a lower value via options.
     /// </param>
-    public LengthPrefixFrameReader(IByteChannel channel, TimeSpan? frameTimeout = null, int maxFrameLength = LengthPrefixFramer.MaxFrameLength)
+    /// <param name="initialReceiveBufferSize">
+    /// Initial accumulation-buffer size. The buffer grows as frames arrive and shrinks back to this
+    /// size after a large frame is consumed. Defaults to <see cref="DefaultBufferSize"/>; the
+    /// pipeline passes <c>MessageQueueOptions.InitialReceiveBufferSize</c>.
+    /// </param>
+    /// <param name="idleTimeout">
+    /// Absolute silence deadline: when no bytes at all arrive for this long, throws
+    /// <see cref="TimeoutException"/>. This is the complement of <paramref name="frameTimeout"/>
+    /// (which only measures a frame already in progress). <c>null</c> or a non-positive value disables it.
+    /// </param>
+    public LengthPrefixFrameReader(IByteChannel channel, TimeSpan? frameTimeout = null, int maxFrameLength = LengthPrefixFramer.MaxFrameLength, int initialReceiveBufferSize = DefaultBufferSize, TimeSpan? idleTimeout = null)
     {
         _channel = channel ?? throw new ArgumentNullException(nameof(channel));
         _frameTimeout = frameTimeout is { } t && t > TimeSpan.Zero ? t : null;
+        _idleTimeout = idleTimeout is { } i && i > TimeSpan.Zero ? i : null;
         if (maxFrameLength <= 0 || maxFrameLength > LengthPrefixFramer.MaxFrameLength)
         {
             throw new ArgumentOutOfRangeException(nameof(maxFrameLength));
         }
 
+        // Deliberately not coupled to maxFrameLength: one buffer may hold several frames, so a
+        // large frame cap with a small initial buffer is a valid, memory-friendly combination.
+        // (The options setter validates the pairing for the pipeline path.)
+        if (initialReceiveBufferSize <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(initialReceiveBufferSize));
+        }
+
         _maxFrameLength = maxFrameLength;
-        _buffer = ArrayPool<byte>.Shared.Rent(DefaultBufferSize);
+        _initialBufferSize = initialReceiveBufferSize;
+        _buffer = ArrayPool<byte>.Shared.Rent(initialReceiveBufferSize);
+        _rented = 1;
     }
 
     /// <summary>
@@ -73,95 +120,170 @@ public sealed class LengthPrefixFrameReader : IDisposable
     /// <exception cref="TimeoutException">The frame deadline is enabled and the frame did not complete in time.</exception>
     public async ValueTask<ReadOnlyMemory<byte>> ReadFrameAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposed)
-        {
-            throw new ObjectDisposedException(nameof(LengthPrefixFrameReader));
-        }
-
-        CancellationTokenSource? deadlineCts = null;
+        Interlocked.Increment(ref _readsInFlight);
         try
         {
-            while (true)
+            if (Volatile.Read(ref _disposed) != 0)
             {
-                int buffered = _end - _offset; // unprocessed (not yet consumed) bytes
-                if (buffered >= LengthPrefixFramer.HeaderSize)
+                throw new ObjectDisposedException(nameof(LengthPrefixFrameReader));
+            }
+
+            // The previous frame's slice expires when a new read starts — hand its array back now.
+            ReleaseRetiredBuffer();
+
+            bool deadlineArmed = false;
+            TimeSpan? armedLimit = null;
+            long frameStartedAt = 0;
+            CancellationTokenRegistration callerRegistration = default;
+            try
+            {
+                while (true)
                 {
-                    int length = BinaryPrimitives.ReadInt32LittleEndian(_buffer.AsSpan(_offset, LengthPrefixFramer.HeaderSize));
-                    if (length <= 0)
+                    int buffered = _end - _offset; // unprocessed (not yet consumed) bytes
+                    if (buffered >= LengthPrefixFramer.HeaderSize)
                     {
-                        throw new InvalidDataException($"Invalid frame length: {length}");
+                        int length = BinaryPrimitives.ReadInt32LittleEndian(_buffer.AsSpan(_offset, LengthPrefixFramer.HeaderSize));
+                        if (length <= 0)
+                        {
+                            throw new InvalidDataException($"Invalid frame length: {length}");
+                        }
+
+                        if (length > _maxFrameLength)
+                        {
+                            throw new InvalidDataException($"Invalid frame length: {length} (limit {_maxFrameLength})");
+                        }
+
+                        int frameTotal = LengthPrefixFramer.HeaderSize + length;
+                        if (buffered >= frameTotal)
+                        {
+                            // Whole frame already buffered — zero-copy slice.
+                            _offset += frameTotal;
+                            ReadOnlyMemory<byte> frame = new(_buffer, _offset - length, length);
+                            ShrinkBufferIfIdle(); // grow back down once the large frame is consumed
+                            return frame;
+                        }
                     }
 
-                    if (length > _maxFrameLength)
-                    {
-                        throw new InvalidDataException($"Invalid frame length: {length} (limit {_maxFrameLength})");
-                    }
-
-                    int frameTotal = LengthPrefixFramer.HeaderSize + length;
-                    if (buffered >= frameTotal)
-                    {
-                        // Whole frame already buffered — zero-copy slice.
-                        _offset += frameTotal;
-                        return new ReadOnlyMemory<byte>(_buffer, _offset - length, length);
-                    }
-                }
-
-                // Secure the read window — compact when the tail is short, grow if compaction
-                // still leaves the window short (buffer full of unprocessed data). Never
-                // pre-allocates from the declared length (defense against slow amplification
-                // attacks that send a header and trickle the body).
-                if (_buffer.Length - _end < MinReadWindow)
-                {
-                    Compact();
+                    // Secure the read window — compact when the tail is short, grow if compaction
+                    // still leaves the window short (buffer full of unprocessed data). Never
+                    // pre-allocates from the declared length (defense against slow amplification
+                    // attacks that send a header and trickle the body).
                     if (_buffer.Length - _end < MinReadWindow)
                     {
-                        EnsureCapacity(_buffer.Length + MinReadWindow);
+                        Compact();
+                        if (_buffer.Length - _end < MinReadWindow)
+                        {
+                            EnsureCapacity(_buffer.Length + MinReadWindow);
+                        }
                     }
-                }
 
-                // Frame deadline — armed once, starting when unprocessed bytes exist (a frame
-                // is in flight). A fully idle connection with zero buffered bytes is not subject
-                // to the deadline (keep-alive is the app's responsibility).
-                CancellationToken readToken = cancellationToken;
-                if (_frameTimeout.HasValue && _end - _offset > 0)
-                {
-                    if (deadlineCts is null)
+                    // Two deadlines, one timer. A frame already in progress is bounded by
+                    // FrameTimeout (slowloris); a connection that sends nothing at all is bounded by
+                    // IdleTimeout (silent slot hoarding). Switching between them (bytes arrived, then
+                    // stopped) re-arms from the moment the state changed.
+                    TimeSpan? deadline = _end - _offset > 0 ? _frameTimeout : _idleTimeout;
+                    CancellationToken readToken = cancellationToken;
+                    if (deadline.HasValue)
                     {
-                        deadlineCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                        deadlineCts.CancelAfter(_frameTimeout.Value);
+                        if (!deadlineArmed || armedLimit != deadline)
+                        {
+                            callerRegistration.Dispose();
+                            deadlineArmed = true;
+                            armedLimit = deadline;
+                            (frameStartedAt, callerRegistration) = ArmDeadline(cancellationToken, deadline.Value);
+                        }
+                        else if (ElapsedSince(frameStartedAt) >= deadline.Value)
+                        {
+                            throw DeadlineException(deadline.Value);
+                        }
+
+                        readToken = _deadlineSource!.Token;
                     }
 
-                    readToken = deadlineCts.Token;
-                }
-
-                int read;
-                try
-                {
-                    read = await _channel.ReadAsync(_buffer.AsMemory(_end), readToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (deadlineCts is not null && deadlineCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-                {
-                    throw new TimeoutException($"Frame did not complete within {_frameTimeout!.Value}.");
-                }
-
-                if (read <= 0)
-                {
-                    if (_end - _offset == 0)
+                    int read;
+                    try
                     {
-                        return ReadOnlyMemory<byte>.Empty; // EOF at a frame boundary
+                        read = await _channel.ReadAsync(_buffer.AsMemory(_end), readToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (deadlineArmed && _deadlineSource is { IsCancellationRequested: true } && !cancellationToken.IsCancellationRequested)
+                    {
+                        throw DeadlineException(armedLimit ?? _frameTimeout ?? _idleTimeout ?? TimeSpan.Zero);
                     }
 
-                    throw new EndOfStreamException("The stream ended in the middle of a frame.");
-                }
+                    if (read <= 0)
+                    {
+                        if (_end - _offset == 0)
+                        {
+                            return ReadOnlyMemory<byte>.Empty; // EOF at a frame boundary
+                        }
 
-                _end += read;
+                        throw new EndOfStreamException("The stream ended in the middle of a frame.");
+                    }
+
+                    _end += read;
+                }
+            }
+            finally
+            {
+                callerRegistration.Dispose();
             }
         }
         finally
         {
-            deadlineCts?.Dispose();
+            if (Interlocked.Decrement(ref _readsInFlight) == 0 && Volatile.Read(ref _disposed) != 0)
+            {
+                // Dispose deferred the release to us — the channel may still write into the array
+                // until this read unwinds, so the owning read is the one that hands it back.
+                ReleaseOwnedResources();
+            }
         }
     }
+
+    /// <summary>
+    /// Arms the reused timeout source for this frame and returns the frame's start timestamp / any
+    /// caller-cancellation registration. Caller cancellation is forwarded through a registration
+    /// rather than a linked source, so no extra source is allocated per frame.
+    /// </summary>
+    private (long StartedAt, CancellationTokenRegistration CallerRegistration) ArmDeadline(CancellationToken cancellationToken, TimeSpan limit)
+    {
+        CancellationTokenSource source = _deadlineSource ??= new CancellationTokenSource();
+        if (source.IsCancellationRequested)
+        {
+            // A previous frame left the source canceled (timeout or caller cancel). netstandard2.1
+            // has no TryReset, so recreating is the only way to get a clean source back.
+            source.Dispose();
+            source = _deadlineSource = new CancellationTokenSource();
+        }
+
+        long startedAt = Stopwatch.GetTimestamp();
+        source.CancelAfter(limit); // one timer per frame, replaced on the next arm
+        CancellationTokenRegistration registration = default;
+        if (cancellationToken.CanBeCanceled)
+        {
+            registration = cancellationToken.Register(static state => CancelQuietly((CancellationTokenSource)state!), source);
+        }
+
+        return (startedAt, registration);
+    }
+
+    private static void CancelQuietly(CancellationTokenSource source)
+    {
+        try
+        {
+            source.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The reader was disposed while the caller token fired — nothing left to cancel.
+        }
+    }
+
+    private static TimeoutException DeadlineException(TimeSpan limit)
+        => new($"The connection deadline of {limit} elapsed (frame or idle timeout).");
+
+    /// <summary>Time elapsed since a <see cref="Stopwatch"/> timestamp (<c>Stopwatch.GetElapsedTime</c> is not in netstandard2.1).</summary>
+    private static TimeSpan ElapsedSince(long startedAt)
+        => TimeSpan.FromSeconds((double)(Stopwatch.GetTimestamp() - startedAt) / Stopwatch.Frequency);
 
     /// <summary>Pulls unprocessed data to the front of the buffer. Call only when the window is short — compacting every frame is O(N²) copying.</summary>
     private void Compact()
@@ -192,8 +314,60 @@ public sealed class LengthPrefixFrameReader : IDisposable
         int target = Math.Max(_buffer.Length * 2, required);
         byte[] bigger = ArrayPool<byte>.Shared.Rent(target);
         _buffer.AsSpan(0, _end).CopyTo(bigger);
-        ArrayPool<byte>.Shared.Return(_buffer);
+        byte[] previous = _buffer;
         _buffer = bigger;
+        RetireOrReturn(previous);
+    }
+
+    /// <summary>
+    /// Drops back to the initial buffer size once a large frame has been fully consumed (R20).
+    /// Never shrinks while unprocessed bytes remain, and the replaced array is only retired — a
+    /// caller still holds a zero-copy slice of it, so it goes back to the pool one read later.
+    /// </summary>
+    private void ShrinkBufferIfIdle()
+    {
+        if (_end != _offset)
+        {
+            return; // pending bytes — a shrink would have to copy and cannot happen mid-stream
+        }
+
+        if ((long)_buffer.Length <= (long)_initialBufferSize * 4)
+        {
+            return;
+        }
+
+        byte[] smaller = ArrayPool<byte>.Shared.Rent(_initialBufferSize);
+        byte[] previous = _buffer;
+        _buffer = smaller;
+        _offset = 0;
+        _end = 0;
+        RetireOrReturn(previous);
+    }
+
+    /// <summary>Retires the array we just stopped using; the previous generation's array is safe to return (no caller can still reach it).</summary>
+    private void RetireOrReturn(byte[] released)
+    {
+        byte[]? retired = _retiredBuffer;
+        _retiredBuffer = released;
+        if (retired is not null)
+        {
+            Interlocked.Increment(ref _returnedBufferCount);
+            ArrayPool<byte>.Shared.Return(retired);
+        }
+    }
+
+    /// <summary>Hands the retired generation back to the pool — called when its slices have expired (next read, or dispose).</summary>
+    private void ReleaseRetiredBuffer()
+    {
+        byte[]? retired = _retiredBuffer;
+        if (retired is null)
+        {
+            return;
+        }
+
+        _retiredBuffer = null;
+        Interlocked.Increment(ref _returnedBufferCount);
+        ArrayPool<byte>.Shared.Return(retired);
     }
 
     /// <summary>Test hook — current capacity of the accumulation buffer.</summary>
@@ -202,18 +376,46 @@ public sealed class LengthPrefixFrameReader : IDisposable
     /// <summary>Test hook — number of compactions performed (detects regressions to per-frame compaction).</summary>
     internal int CompactionCount => _compactionCount;
 
-    /// <summary>Disposes the reader. The accumulation buffer is left to the GC — see the note below.</summary>
+    /// <summary>Test hook — number of pooled arrays handed back to the <c>ArrayPool</c> (exactly-once pin).</summary>
+    internal int ReturnedBufferCount => Volatile.Read(ref _returnedBufferCount);
+
+    /// <summary>
+    /// Disposes the reader and returns the rented buffer to the pool (R10).
+    /// Invariant: the current array goes back **exactly once** — either here, or by the read that is
+    /// still in flight on it (the channel may keep writing into the array until that read unwinds).
+    /// </summary>
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
-            return;
+            return; // double dispose — the buffer was already handed back exactly once
         }
 
-        _disposed = true;
-        // Do not return the accumulation buffer to the pool: the receive loop may still be in
-        // ReadAsync on it (cancellation does not abort in-flight I/O immediately), and returning
-        // it could let another component write into the same array. Leave it to the GC.
-        _buffer = Array.Empty<byte>();
+        if (Volatile.Read(ref _readsInFlight) == 0)
+        {
+            ReleaseOwnedResources();
+        }
+    }
+
+    private void ReleaseOwnedResources()
+    {
+        if (Interlocked.Exchange(ref _released, 1) != 0)
+        {
+            return; // already released by the other owner (Dispose or the in-flight read)
+        }
+
+        ReleaseRetiredBuffer();
+
+        // `_rented` is cleared exactly once, so the array is returned to the pool at most one time.
+        if (Interlocked.Exchange(ref _rented, 0) != 0)
+        {
+            byte[] current = _buffer;
+            _buffer = Array.Empty<byte>();
+            Interlocked.Increment(ref _returnedBufferCount);
+            ArrayPool<byte>.Shared.Return(current);
+        }
+
+        _deadlineSource?.Dispose();
+        _deadlineSource = null;
     }
 }

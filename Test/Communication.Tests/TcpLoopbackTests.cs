@@ -394,6 +394,44 @@ public class TcpLoopbackTests
         connector.Channel!.Dispose();
     }
 
+    /// <summary>
+    /// Stopping the listener also stops the sessions it accepted (symmetric with RUDP): the app
+    /// observes <c>Disconnected(Local)</c> instead of a session silently surviving its listener,
+    /// and the cap count returns to zero (R24).
+    /// </summary>
+    [Fact]
+    public async Task ListenerDispose_StopsAcceptedSessions()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+
+        TcpSession? serverSession = null;
+        var serverDisconnected = new TaskCompletionSource<DisconnectReason>(TaskCreationOptions.RunContinuationsAsynchronously);
+        listener.Accepted += channel =>
+            serverSession = new TcpSession(channel, new StringConverter(), session =>
+            {
+                session.Disconnected += (_, e) => serverDisconnected.TrySetResult(e.Reason);
+                return new EchoHandler(session);
+            });
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+
+        var connector = new TcpConnector();
+        Assert.True(await connector.ConnectAsync("127.0.0.1", port));
+        using var clientSession = new TcpSession(connector.Channel!, new StringConverter(), session => new EchoHandler(session));
+
+        // Round-trip first — both sides are demonstrably live before the listener goes away.
+        await clientSession.SendAndFlushAsync("ping");
+        await WaitUntilAsync(() => serverSession is { } s && s.IsConnected());
+        Assert.Equal(1, listener.ActiveConnectionCount);
+
+        listener.Dispose(); // the accepted session must end with Local, not survive silently
+
+        DisconnectReason reason = await serverDisconnected.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(DisconnectReason.Local, reason);
+        Assert.False(serverSession!.IsConnected());
+        Assert.Equal(0, listener.ActiveConnectionCount);
+    }
+
     /// <summary>Stop then start resumes accepting on a fresh binding (listener reconfiguration lifecycle).</summary>
     [Fact]
     public async Task Restart_AfterStop_AcceptsOnNewPort()

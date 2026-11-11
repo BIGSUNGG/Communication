@@ -348,6 +348,45 @@ public class IpcStreamTests
         }
     }
 
+    /// <summary>
+    /// The connect timeout defaults to 5 seconds (R26): an absent pipe fails the connect instead of
+    /// blocking forever, so a reconnection loop cannot pin a thread-pool thread per attempt. No
+    /// options object is passed — the default must apply to the plain overload too.
+    /// </summary>
+    [Fact]
+    public async Task Connect_AbsentPipe_FailsWithinTimeout()
+    {
+        Assert.Equal(IpcTransportOptions.DefaultConnectTimeoutMs, new IpcTransportOptions().ConnectTimeout);
+
+        var connector = new IpcConnector();
+        DateTime started = DateTime.UtcNow;
+        bool connected = await connector.ConnectAsync(NewPipeName())
+            .WaitAsync(TimeSpan.FromSeconds(15)); // generous: a missing default timeout would hang here rather than fail
+        TimeSpan elapsed = DateTime.UtcNow - started;
+
+        Assert.False(connected);
+        Assert.Null(connector.Channel);
+        Assert.True(elapsed < TimeSpan.FromSeconds(10),
+            $"The absent-pipe connect took {elapsed} — the default ConnectTimeout was not applied (an unbounded wait would hang)");
+    }
+
+    /// <summary>
+    /// Listener options default to the safe side without capping concurrency (R19): only the
+    /// creator's account may connect (<see cref="IpcListenerOptions.CurrentUserOnly"/>) and the
+    /// instance budget stays unbounded, because netstandard2.1 has no
+    /// <c>PipeOptions.FirstPipeInstance</c> and a cap of 1 would serialize a multi-client server.
+    /// </summary>
+    [Fact]
+    public void ListenerOptions_Defaults_AreCurrentUserOnlyAndUnbounded()
+    {
+        var options = new IpcListenerOptions();
+
+        Assert.True(options.CurrentUserOnly);
+        Assert.Equal(IpcListenerOptions.UnboundedInstances, options.MaxInstances);
+        Assert.Throws<ArgumentOutOfRangeException>(() => options.MaxInstances = 0);
+        Assert.Throws<ArgumentOutOfRangeException>(() => options.MaxInstances = -2);
+    }
+
     /// <summary>Starting twice fails loudly (same contract as the TCP listener).</summary>
     [Fact]
     public void StartTwice_ThrowsInvalidOperationException()

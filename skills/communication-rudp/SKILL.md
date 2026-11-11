@@ -69,13 +69,13 @@ await session.SendAsync(position, RudpSendOptions.Unreliable);      // frequent 
 | Member | Contract |
 | --- | --- |
 | `RudpListener(IPAddress address, int port)` | bind target; port 0 = OS-assigned |
-| `Start(RudpTransportOptions? options = null)` | starts the internal host + its polling thread; `InvalidOperationException` if already started; **bind failure** (port in use) → `InvalidOperationException` |
+| `Start(RudpTransportOptions? options = null)` | starts the internal host + its polling thread; `InvalidOperationException` if already started; **bind failure** (port in use) → `InvalidOperationException`; **insecure defaults refused** (2026-11-10): `Tls == null` + default `ConnectionKey` + `AllowInsecurePlaintextDefaults == false` → `InvalidOperationException` naming the three escape hatches |
 | `event Accepted` → `Action<IMessageChannel>?` | fires per accepted peer. Latest-subscriber semantics like TCP. **Create the `RudpSession` synchronously in the callback** |
 | `LocalPort` → `int` | real port (0 until started) |
 | `ActiveConnectionCount` → `int` | current connections (basis for `MaxConnections`) |
 | `Stop()` / `Dispose()` | stops the host; peers are notified of the disconnect (`NetManager.Stop(true)`) |
 
-`MaxConnections` is enforced by **slot reservation at connection-request time**: a burst of requests in one polling batch cannot collectively overshoot the cap; excess requests are `Reject()`ed immediately (no `Accepted` fires for them). Slots are reclaimed on peer disconnect or channel `Dispose()`. Wrong-key requests are rejected the same way. `null` = unlimited; server-side only.
+`MaxConnections` is enforced by **slot reservation at connection-request time**: a burst of requests in one polling batch cannot collectively overshoot the cap; excess requests are `Reject()`ed immediately (no `Accepted` fires for them). Slots are reclaimed on peer disconnect or channel `Dispose()`, including peers that vanish before becoming a channel. Wrong-key requests are rejected the same way. Default **1000** (was unlimited before 2026-11-10); server-side only. `MaxConnectionsPerIp` adds a per-remote-IP cap on top.
 
 ## `RudpMessageChannel`
 
@@ -85,13 +85,13 @@ The `IMessageChannel` a peer connection surfaces as:
 | --- | --- |
 | `IsConnected` | current peer state |
 | `SendAsync(ReadOnlyMemory<byte> payload, SendOptions? options = null, CancellationToken ct = default)` | hands the payload to the delivery method; **returns a faulted `ValueTask` on rejection** (peer gone, MTU guard, chunking violation) — never throws synchronously |
-| `event MessageReceived` → `Action<ReadOnlyMemory<byte>>` | fires on the **polling thread**; the payload is valid **only inside the callback** — the pipeline deserializes within it |
+| `event MessageReceived` → `Action<ReadOnlyMemory<byte>>` | fires on the **polling thread**; the payload is valid **only inside the callback** — the pipeline copies it into a pooled buffer there and deserializes later on the session's dispatch worker (2026-11-10), so do not hold the span either |
 | `Dispose()` | client-side: also tears down the internal host (polling thread + NetManager). Server-side: frees the connection slot only — the host belongs to the listener |
 
 ### Threading model
 
-- **One dedicated polling thread per host** (listener or connector), regardless of connection count; drains `PollEvents()` at 1 ms while connected, 15 ms idle backoff — **not configurable**, and `UnsyncedEvents` is deliberately not exposed (a callback on the socket thread would freeze every connection if your code blocked once).
-- Your handlers run on the pipeline's per-session dispatch queues, so slow app code never blocks the polling thread; but never block inside `MessageReceived`-driven code paths that run on it.
+- **One dedicated polling thread per host** (listener or connector), regardless of connection count; drains `PollEvents()` at 1 ms while events keep coming, backing off 1 ms → 5 ms → 15 ms over cycles that see no events (2026-11-10; was a fixed 1 ms) — **not configurable**, and `UnsyncedEvents` is deliberately not exposed (a callback on the socket thread would freeze every connection if your code blocked once).
+- Your handlers run on the pipeline's per-session dispatch queues, so slow app code never blocks the polling thread; **deserialization also runs there** (not on the polling thread) — but never block inside `MessageReceived`-driven code paths that still run on it.
 - Options never expose poll intervals.
 
 ## Delivery methods — `RudpDeliveryMethod` / `RudpSendOptions`
@@ -118,15 +118,20 @@ Given to `RudpListener.Start(options)` and `RudpConnector.ConnectAsync(..., opti
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `MaxConnections` | `null` (unlimited) | server-side cap with **slot reservation at request time**; excess/wrong-key requests `Reject()`ed silently; slots reclaimed on disconnect/dispose |
+| `MaxConnections` | `1000` | server-side cap with **slot reservation at request time**; excess/wrong-key requests `Reject()`ed silently; slots reclaimed on disconnect/dispose, including peers that die before becoming a channel. **Default changed from `null` (unlimited) to `1000` (2026-11-10)** — assign `null` for unlimited |
+| `MaxConnectionsPerIp` | `null` | **new (2026-11-10)** — per-remote-IP concurrent-connection cap (IPv4-mapped IPv6 normalized to IPv4). Stops one host from consuming the whole `MaxConnections` budget. `null` = no per-IP limit; server-side only |
+| `AllowInsecurePlaintextDefaults` | `false` | **new (2026-11-10)** — explicit escape hatch: allow starting a server with **no `Tls` and the public default `ConnectionKey`**. Leaving it `false` makes `RudpListener.Start` throw instead of silently serving a plaintext server on a public constant key |
+| `MaxPendingReliablePackets` | `2048` | **new (2026-11-10)** — per-peer LiteNetLib reliable-queue depth cap (packets, the only unit LiteNetLib exposes). Reliable sends (`ReliableOrdered`, `ReliableUnordered`) attempted while the queue is at the cap fail **locally**: that message is isolated (`SendFailed`), the session stays up. `Unreliable`/`ReliableSequenced` are unaffected (the latter keeps only its last packet). `null` disables the check. This is the enforced bound against unbounded growth toward a slow peer |
+| `MaxFragmentsCount` | `null` (LiteNetLib default) | **new (2026-11-10)** — applied to `NetManager.MaxFragmentsCount`, the reassembly ceiling **below** the pipeline's `MaxFrameLength` check. LiteNetLib's default (65535 fragments, ≈90 MB at a 1400-byte MTU) far exceeds the 4 MB frame limit; lower it to bring reassembly near your frame size. Values above 65535 are pointless (the wire fragment counter is 16-bit) |
+| `MaxConcurrentHandshakes` | `ProcessorCount * 2` | **new (2026-11-10)** — cap on concurrent DTLS handshakes; excess handshakes **queue** for a permit instead of being rejected (`HandshakeTimeout` still applies). They run on dedicated long-running threads (not the thread pool), so a flood of slow handshakes cannot starve pool threads. `null` = `ProcessorCount * 2`; only meaningful with `Tls` |
 | `DisconnectTimeout` | 5000 | ms of silence before the peer is declared dead — on UDP this is the **only** half-open signal; `<= 0` refused. Not a heartbeat: app pings remain your job |
 | `ConnectTimeout` | `null` (≈5 s) | bounds the client connect attempt against black-holed hosts |
-| `ConnectionKey` | `"DS_Communication.RUDP"` | accept filter (`AcceptIfKey`): server accepts only matching requests. `null`/empty refused. **The default is a public constant** — replace on public networks (a filter, not authentication). Running a server on the default key logs a Trace warning (key value itself never logged) |
+| `ConnectionKey` | `"DS_Communication.RUDP"` | accept filter (`AcceptIfKey`): server accepts only matching requests. `null`/empty refused. **The default is a public constant** — replace on public networks (a filter, not authentication). Since 2026-11-10 a server with **no `Tls` and this default key refuses to start** (`RudpListener.Start` throws; opt in with `AllowInsecurePlaintextDefaults = true`) |
 | `IPv6` | `false` | also bind an IPv6 socket |
 | `Crc32cEnabled` | `false` | per-packet CRC32c (4 bytes): corrupted/forged packets dropped **before protocol processing** (bogus connect requests never reserve slots). Detection only — keyless CRC, an active attacker can recompute. **Both ends must match (wire-incompatible)** |
 | `Tls` | `null` (plain) | `RudpTlsOptions` — DTLS 1.2; **both ends must match (wire-incompatible)** |
 
-Invalid values (non-positive `DisconnectTimeout`, null/empty `ConnectionKey`) throw at set time.
+Invalid values (non-positive `DisconnectTimeout`, null/empty `ConnectionKey`, `0`/negative on the new caps) throw at set time.
 
 ## DTLS 1.2 — `RudpTlsOptions`
 
@@ -138,10 +143,14 @@ Handshake runs over the established UDP channel before the `IMessageChannel` is 
 | `RemoteCertificateValidation` | client-only; `delegate bool RudpRemoteCertificateValidation(byte[] serverCertificateDer)`. **Unset with no `TargetHost` validation → every connection refused (fail-closed)**; set either this (pinning, recommended) or `TargetHost` name matching. Pinning helper: `RudpTlsOptions.GetSha256Fingerprint(der)` (hex, colon-separated) compared to a known value |
 | `TargetHost` | client-only; SAN/CN name match. Name-only matching requires `AllowNameOnlyCertificateMatch = true` (opt-in since 2.7.0; certificate expiry checks stay enforced even when opted in) |
 | `HandshakeTimeout` | default 15000 ms — slowloris defense |
+| `MaxPendingRecords` | **new (2026-11-10)** — cap on the inbound DTLS record queue (default `256`). The polling thread enqueues and the session pump drains; overflow fails closed with `DisconnectReason.FlowControl` |
+| `MaxPendingBytes` | **new (2026-11-10)** — byte cap on the same queue (default `1048576` = 1 MB). Whichever cap is hit first disconnects with `FlowControl` |
 
 ### Chunking rule under DTLS
 
 Payloads over 16,381 bytes are chunked+reassembled **only for `ReliableOrdered`** (hard cap 64 MB; oversized inbound is fail-closed). Other methods over 16,381 B: the send faults with `ArgumentException` and the session closes with `Error`.
+
+Known DTLS limits (2026-11-10, unchanged by the hardening batch): the 64 MB envelope-reassembly ceiling is an internal constant — there is **no** `RudpTlsOptions.MaxMessageLength`; encryption of large messages is synchronous (BouncyCastle), so one big payload occupies that session's send path; `SecureRandom` is still created per connection (sharing needs a transport-level lease because BouncyCastle documents no thread-safety guarantee). Keep messages moderate and split large payloads in the application.
 
 ### DTLS and CRC32c in practice
 
@@ -207,8 +216,8 @@ session.Disconnected += (_, e) =>
 | --- | --- | --- |
 | `ArgumentNullException` | connectors/listeners/options | `host == null` on `ConnectAsync`; null channel/converter/session args; null `ConnectionKey` |
 | `ArgumentException` | option setters | empty `ConnectionKey` |
-| `ArgumentOutOfRangeException` | option setters | non-positive `DisconnectTimeout` |
-| `InvalidOperationException` | `RudpListener.Start` | already started, or **bind failure** (port in use) |
+| `ArgumentOutOfRangeException` | option setters | non-positive `DisconnectTimeout`; `MaxConnections`/`MaxConnectionsPerIp`/`MaxPendingReliablePackets`/`MaxFragmentsCount`/`MaxConcurrentHandshakes` at `0` or below |
+| `InvalidOperationException` | `RudpListener.Start` | already started; **bind failure** (port in use); **insecure plaintext defaults** (no `Tls` + default `ConnectionKey` + `AllowInsecurePlaintextDefaults = false`) |
 
 (Shared-layer throws apply unchanged — see `communication-shared`.)
 
@@ -221,6 +230,7 @@ session.Disconnected += (_, e) =>
 | **MTU guard**: payload > peer max single-packet size with `Sequenced`/`ReliableSequenced`/`Unreliable` | send faults (`ArgumentException`) **and session disconnects with `Disconnected(Error)`**; the exception is preserved in `DisconnectedEventArgs.Exception` |
 | **Chunking violation** (under DTLS): payload > 16,381 B with a method other than `ReliableOrdered` | same escalation as the MTU guard |
 | Peer already disconnected | send faults (`InvalidOperationException`); session disconnect follows |
+| Per-peer reliable queue at `MaxPendingReliablePackets` | that send is isolated (`SendFailed`), **session stays connected** — the app decides whether to slow down or drop the peer |
 | With plain `SendAsync` (no flush) | the exception is **unobservable** — the `Disconnected(Error)` event is the only signal |
 
 ### Disconnect semantics
@@ -232,6 +242,8 @@ session.Disconnected += (_, e) =>
 | Peer called disconnect (`DisconnectPeerCalled`) | `Disconnected(Local)` |
 | Any other LiteNetLib reason | `Disconnected(Error)` |
 | Receive path above `MaxPendingMessages` bounded wait | `Disconnected(FlowControl)` (fail-closed) |
+| DTLS inbound record queue above `MaxPendingRecords`/`MaxPendingBytes` | `Disconnected(FlowControl)` (fail-closed) |
+| DTLS receive pump hits an unexpected exception | `Disconnected(Error)` — the pump fails closed instead of leaving a half-alive session |
 | Excess or wrong-key connect request | silently `Reject()`ed — **no `Accepted` fires** |
 | Oversized inbound (reassembled > 64 MB) | fail-closed: connection dropped |
 | Handshake failure/timeout (DTLS) | channel disposed, slot freed, accepting continues (client: connect `false`) |
@@ -244,7 +256,9 @@ session.Disconnected += (_, e) =>
 | Big payloads on `Unreliable`/`Sequenced`/`ReliableSequenced` | send faults + **session dies with `Error`** — self-DoS | keep them small; use `ReliableOrdered`/`ReliableUnordered` for large messages; app-side size caps |
 | `catch (ArgumentException)` around plain `SendAsync` for the MTU guard | dead code — never executes | observe `SendAndFlushAsync`, and handle the `Disconnected(Error)` event |
 | Blocking inside `MessageReceived` callback code | the host's single polling thread stalls → **all** its connections freeze | never block; the pipeline already queues for you |
-| Public server with default `ConnectionKey` | key filter decorative (public constant); Trace warning logged | app-specific key (still not authentication) |
+| Public server with default `ConnectionKey` and no TLS | **`RudpListener.Start` throws** `InvalidOperationException` | set `Tls`, change the key, or opt in with `AllowInsecurePlaintextDefaults = true` (still not authentication) |
+| Sending reliably to a peer that stopped reading | reliable queue hits `MaxPendingReliablePackets`; those sends fail locally | observe `SendFailed`/`SendAndFlushAsync`, then throttle or drop the peer in app code |
+| Expecting `MaxFrameLength` to bound reassembly memory | LiteNetLib reassembles up to ≈90 MB **before** the pipeline sees the payload | lower `MaxFragmentsCount` to your real message ceiling |
 | Expecting CRC32c to provide confidentiality/authenticity | false security — keyless CRC detects corruption only | DTLS (or VPN) for confidentiality; pin certificates |
 | `Crc32c`/`Tls` enabled on one end only | wire-incompatible — connection fails | identical settings both ends |
 | Replacing `DisconnectTimeout` with "heartbeat handles it" | dead peers linger 5 s+ | app ping + explicit `Disconnect()` on ping timeout; `DisconnectTimeout` is the transport backstop |
@@ -253,10 +267,10 @@ session.Disconnected += (_, e) =>
 
 ## Advanced
 
-- **Polling internals**: 1 ms `PollEvents()` drain while any peer is connected, 15 ms idle backoff; one thread per host, connection count irrelevant. Handshakes (connection key, DTLS) gate the channel before `Accepted`/`Channel` surface it.
-- **Slot lifecycle**: reserved at request time → consumed on accept → freed on `Disconnected` or channel `Dispose()`; connection-flood attacks cannot wedge the cap (regression-tested: non-completing attackers' slots return after `DisconnectTimeout`).
+- **Polling internals**: 1 ms `PollEvents()` drain while events keep arriving, backing off 1 → 5 → 15 ms over empty cycles (2026-11-10); one thread per host, connection count irrelevant. Handshakes (connection key, DTLS) gate the channel before `Accepted`/`Channel` surface it, and their concurrency is bounded by `MaxConcurrentHandshakes` on dedicated threads.
+- **Slot lifecycle**: reserved at request time → consumed on accept → freed on `Disconnected` or channel `Dispose()`, **including peers that die before becoming a channel** (fixed 2026-11-10 — previously leaked, making cap exhaustion unrecoverable); connection-flood attacks cannot wedge the cap (regression-tested: non-completing attackers' slots return after `DisconnectTimeout`).
 - **Heartbeat/reconnect for UDP**: same canonical loop as the shared skill, but remember disconnect detection = silence. A ping interval comfortably below `DisconnectTimeout` (e.g. 1–2 s) keeps idle sessions alive *and* detects death quickly. Server-side reconnect: token-in-first-message + player registry swap (see shared skill).
-- **Production checklist (RUDP-specific)**: app-specific `ConnectionKey` on public networks; `Crc32cEnabled` for corruption screening; DTLS with certificate **pinning** for confidentiality; keep `AllowNameOnlyCertificateMatch` off unless you understand the MITM trade-off; sanitize exception text in logs; enforce app-level payload size caps to avoid MTU-guard self-disconnects.
+- **Production checklist (RUDP-specific)**: app-specific `ConnectionKey` on public networks (no TLS + default key now refuses to start); `MaxConnectionsPerIp` for per-host fairness; `Crc32cEnabled` for corruption screening; DTLS with certificate **pinning** for confidentiality; lower `MaxFragmentsCount` near your frame size; keep `AllowNameOnlyCertificateMatch` off unless you understand the MITM trade-off; sanitize exception text in logs; enforce app-level payload size caps to avoid MTU-guard self-disconnects.
 - **Session-level tuning**: same `MessageQueueOptions` as TCP (see `communication-shared`), but note the RUDP-specific semantics: `InlineDispatch` is **ignored** (the shared polling thread forces queue dispatch), and the receive path enforces the `MaxPendingMessages` cap with `FlowControl` disconnect — raise the cap or speed up handlers if you see `FlowControl` closes.
 
 ## Related skills

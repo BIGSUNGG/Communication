@@ -21,7 +21,7 @@ Sister projects: **DS_MessageProtocol** (serialization) and **DS_RPC** (distribu
 | `Communication.Network.RUDP.Shared` | `RudpSession`, `RudpMessageChannel`, `RudpSendOptions`/`RudpDeliveryMethod`, `RudpTransportOptions`, `RudpTlsOptions` (internal LiteNetLib/BouncyCastle hosts) | Shared, LiteNetLib 2.1.4, BouncyCastle.Cryptography 2.7.0 |
 | `Communication.Network.RUDP.Server` | `RudpListener` accept loop | RUDP.Shared |
 | `Communication.Network.RUDP.Client` | `RudpConnector` connect | RUDP.Shared |
-| `Communication.IPC.Stream` | `IpcConnector`, `IpcListener`, `IpcSession`, `NamedPipeByteChannel`, `IpcTransportOptions` (named pipes; UDS is a possible follow-up transport) | Shared |
+| `Communication.IPC.Stream` | `IpcConnector`, `IpcListener`, `IpcSession`, `NamedPipeByteChannel`, `IpcTransportOptions`, `IpcListenerOptions` (named pipes; UDS is a possible follow-up transport) | Shared |
 
 ## Installation
 
@@ -134,7 +134,7 @@ Runnable end-to-end samples live in [`Sandbox/Chat.TCP`](Sandbox/Chat.TCP/) and 
 - Connectors/listeners only open channels (`ConnectAsync` → `bool`, then `Channel`; `Accepted` event). The **application creates every session** (`new TcpSession(channel, converter, handlerFactory)`), injecting converter, handler factory, and queue options (ADR 0006).
 - Disconnect is observed through exactly one event: `Session.Disconnected` with `DisconnectReason` — `Local`, `Remote`, `Error`, `Timeout`, or `FlowControl` (plus `DisconnectedEventArgs.Exception` where applicable). Fires exactly once per session; a subscriber added after the disconnect is replayed once immediately, so late subscription can never miss it. Subscriber exceptions are isolated.
 - `session.Disconnect()` and `Dispose()` produce `Disconnected(Local)`. Sending on a disconnected (or not-yet-attached) session returns an already-faulted `Task` — it never throws synchronously and never silently drops.
-- **No reconnect, no heartbeat.** After `Disconnected`, the app reconnects (`ConnectAsync` + a new session; on the server side, a fresh session per accept) and implements ping/keep-alive at the application level. TCP keep-alive is available as a user-configured socket option.
+- **No reconnect, no heartbeat.** After `Disconnected`, the app reconnects (`ConnectAsync` + a new session; on the server side, a fresh session per accept) and implements ping/keep-alive at the application level. TCP keep-alive is **on by default** (60 s idle, 15 s interval, 4 retries) so the OS reaps dead peers; a live-but-idle connection is unaffected, and keep-alive says nothing about application health.
 
 ### Serialization injection (`IMessageConverter`)
 
@@ -146,20 +146,21 @@ Runnable end-to-end samples live in [`Sandbox/Chat.TCP`](Sandbox/Chat.TCP/) and 
 
 - Wire format: 4-byte little-endian length prefix + payload (`LengthPrefixFramer`).
 - `MessageQueueOptions.MaxFrameLength` (default **4 MB**, absolute ceiling 64 MB) — oversized frames are isolated on send and rejected with an `Error` disconnect on receive. Message channels (RUDP) enforce the same limit before deserialization.
-- The receive buffer grows only with actually accumulated bytes (never pre-allocates from a declared length), defending against memory-amplification attacks.
-- `MessageQueueOptions.FrameTimeout` (default **30 s**, from the first byte of a frame) — an incomplete frame disconnects with `DisconnectReason.Timeout` (slowloris defense). Fully idle connections are not affected; heartbeat remains an app concern.
+- The receive buffer grows only with actually accumulated bytes (never pre-allocates from a declared length), defending against memory-amplification attacks. `MessageQueueOptions.InitialReceiveBufferSize` (default **16 KB** per connection) sets the starting size; the buffer shrinks back after a large frame and its pooled array is returned on dispose.
+- `MessageQueueOptions.FrameTimeout` (default **30 s**, from the first byte of a frame) — an incomplete frame disconnects with `DisconnectReason.Timeout` (slowloris defense). Fully idle connections are not affected; heartbeat remains an app concern. `MessageQueueOptions.IdleTimeout` (default **`null`** = off) adds the absolute-silence deadline: set it (together with an app heartbeat) to reap connections that connect and never send.
 
 ### Send queue, backpressure, and coalesce batching
 
 - Sends are queued; at `MessageQueueOptions.MaxPendingMessages` (default **10,000**) the sender asynchronously waits for space — no drops, no exceptions.
 - Byte-channel sends are coalesced: queued frames are batched into a single channel write up to `CoalesceLimitBytes` (default **65,536** bytes; a batch may overshoot by at most one frame).
 - A failing serialization or length check isolates only that item — its `SendAndFlushAsync` faults, slots are returned, and the send loop keeps running. A send failure never tears down the session.
+- **`MessagePipeline.SendFailed`** (`EventHandler<SendFailureEventArgs>`, `args.Error`) reports each isolated outbound message — serialization failure, empty/over-limit payload, or a transport refusal (e.g. the RUDP per-peer reliable queue at its cap). Without it a fire-and-forget `SendAsync` failure is invisible; `SentCount`, `SendFailedCount`, and `DroppedCount` expose the same picture as counters.
 - `SendAndFlushAsync` completes only after the message is on the wire; `SendAsync` is the fire-and-forget queueing path.
 
 ### Receive path
 
 - Byte channels: EOF at a frame boundary → `Disconnected(Remote)`; mid-frame EOF or malformed length (≤ 0, over limit) → `Disconnected(Error)`.
-- Message channels: payloads arrive with boundaries preserved (no framer); the over-limit pending-receive guard force-closes with `DisconnectReason.FlowControl` instead of accumulating without bound.
+- Message channels: payloads arrive with boundaries preserved (no framer); the transport callback only copies the payload into a pooled buffer and deserialization runs on the per-session dispatch worker, so a slow converter no longer blocks the RUDP polling thread. The over-limit pending-receive guard force-closes with `DisconnectReason.FlowControl` instead of accumulating without bound.
 - Deserialized messages go to your `IMessageHandler`. Handlers are synchronous (`void HandleMessage(object)`); `MessageHandler` provides concurrent-safe `Register<T>()` and falls back to the most specific registered base type/interface. Handler exceptions are traced and isolated — the receive loop survives.
 - `MessageQueueOptions.InlineDispatch` (default `false`) runs handlers directly on the receive loop for hot paths; the message-channel (RUDP) path always queues because receive callbacks share the transport's polling thread.
 
@@ -169,12 +170,14 @@ Runnable end-to-end samples live in [`Sandbox/Chat.TCP`](Sandbox/Chat.TCP/) and 
 
 ## Security overview
 
-Transport security is optional and opt-in; plain text remains the default for backward compatibility.
+Transport security is optional and opt-in, but the insecure *defaults* are no longer silent: a plaintext RUDP server on the public default key now refuses to start.
 
-- **TCP TLS (`SslStream`)** — set `TcpTransportOptions.Tls` (`TcpTlsOptions`). The server sets `ServerCertificate`; the TLS handshake completes before the channel reaches `Accepted`/`Channel`. Client certificate validation defaults to OS policy; `TargetHost` and `RemoteCertificateValidation` allow overrides (never install an always-true callback). `HandshakeTimeout` defaults to 15 s (slowloris defense); failed/timed-out handshakes close the connection without affecting the accept loop.
+- **TCP TLS (`SslStream`)** — set `TcpTransportOptions.Tls` (`TcpTlsOptions`). The server sets `ServerCertificate`; the TLS handshake completes before the channel reaches `Accepted`/`Channel`. Client certificate validation defaults to OS policy; `TargetHost` and `RemoteCertificateValidation` allow overrides (never install an always-true callback). `HandshakeTimeout` defaults to 15 s (slowloris defense); failed/timed-out handshakes close the connection without affecting the accept loop. `MinimumTlsVersion` defaults to `Tls12` (the handshake no longer passes `SslProtocols.None`); `CheckCertificateRevocation` is available but defaults to `false` — pinning makes revocation checks moot.
 - **RUDP packet integrity (CRC32c)** — `RudpTransportOptions.Crc32cEnabled` (default `false`; **both ends must match** — wire-incompatible). Each packet carries a CRC32c checksum and checksum-violating packets (corrupted or forged) are discarded before protocol processing. Detection only: an unkeyed CRC can be recomputed by an active attacker; no confidentiality or authentication.
-- **RUDP connection key** — `RudpTransportOptions.ConnectionKey` gates connection requests. The default value `"DS_Communication.RUDP"` is a public constant; starting a server with it logs a Trace warning. Replace it per app on public networks (it is a filter, not authentication).
+- **RUDP connection key** — `RudpTransportOptions.ConnectionKey` gates connection requests. The default value `"DS_Communication.RUDP"` is a public constant, so `RudpListener.Start()` now throws `InvalidOperationException` when there is no `Tls`, the key is still that default, and `AllowInsecurePlaintextDefaults` is `false` (the message names all three escape hatches). Replace the key per app on public networks — it is a filter, not authentication.
 - **RUDP DTLS** — set `RudpTransportOptions.Tls` (`RudpTlsOptions`, BouncyCastle, DTLS 1.2). The handshake runs on the established connection before the channel is delivered. The client must provide pinning (`RemoteCertificateValidation`, e.g. via `RudpTlsOptions.GetSha256Fingerprint`, recommended) or `TargetHost` name matching — name matching alone now requires an explicit opt-in (`AllowNameOnlyCertificateMatch = true`, 2.7.0+; without it the certificate is rejected, and even when opted in the certificate validity period is enforced, since name-only matching cannot stop a self-signed MITM). With neither, the server certificate is rejected by default (fail-closed). Messages over 16,381 bytes travel only as `ReliableOrdered` (internal chunking, 64 MB reassembly ceiling).
+- **Bounded resources (defaults, not extras)** — `MaxConnections` defaults to `1000` on TCP and RUDP; `MaxConnectionsPerIp` caps a single remote IP; `MaxConcurrentHandshakes` (default `ProcessorCount * 2`) bounds DTLS handshakes on dedicated threads; `MaxFragmentsCount` lets you pull LiteNetLib's ~90 MB reassembly ceiling down near `MaxFrameLength`; `MaxPendingReliablePackets` (default `2048`) bounds the per-peer reliable queue; `RudpTlsOptions.MaxPendingRecords`/`MaxPendingBytes` bound the DTLS inbound queue and fail closed with `FlowControl`.
+- **IPC (same machine)** — `new IpcListener(pipeName, new IpcListenerOptions())` creates the pipe with `PipeOptions.CurrentUserOnly` (default `true`, Windows only) and can cap instances via `MaxInstances` (default unbounded). The library still addresses the pipe **by name only** — a shared secret or peer-account check in the application protocol remains your job.
 
 Details: [Document/04-Guides/Security.md](Document/04-Guides/Security.md) · TCP TLS: [TCP.md](TCP.md#security-tls-via-sslstream) · RUDP security: [RUDP.md](RUDP.md#security-crc32c-connection-key-and-dtls) · ADRs [0008](Document/05-Decisions/0008-tcp-tls-sslstream.md), [0009](Document/05-Decisions/0009-rudp-tls-dtls.md).
 
@@ -189,7 +192,7 @@ Details: [Document/04-Guides/Security.md](Document/04-Guides/Security.md) · TCP
 | [Document/02-Architecture/Overview.md](Document/02-Architecture/Overview.md) | Architecture — layers, channels, pipeline ([Session](Document/02-Architecture/Session.md), [Pipeline](Document/02-Architecture/Pipeline.md), [Channel](Document/02-Architecture/Channel.md), [Handler](Document/02-Architecture/Handler.md)) |
 | [Document/04-Guides/Getting-Started.md](Document/04-Guides/Getting-Started.md) | More usage patterns (keep-alive, reconnect loop, heartbeat) |
 | [Document/04-Guides/Security.md](Document/04-Guides/Security.md) | Converter safety constraints and production checklist |
-| [Document/05-Decisions/](Document/05-Decisions/) | ADRs 0001–0013 — why the stack is shaped this way |
+| [Document/05-Decisions/](Document/05-Decisions/) | ADRs 0001–0014 — why the stack is shaped this way |
 
 ## Repository layout
 

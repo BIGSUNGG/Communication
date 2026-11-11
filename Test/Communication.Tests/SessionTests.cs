@@ -156,4 +156,40 @@ public class SessionTests
 
         Assert.True(secondCalled); // a throwing subscriber must not skip the rest
     }
+
+    /// <summary>
+    /// R14 pin: a subscriber that adds *while* the disconnect transition runs must still be
+    /// notified exactly once. Before the fix the flag flipped before the replay arguments were
+    /// published, so a subscriber landing in that window registered nothing and never fired.
+    /// </summary>
+    [Fact]
+    public async Task Disconnected_ConcurrentSubscribe_DuringDisconnect_IsNeverLost()
+    {
+        const int iterations = 200;
+
+        for (int i = 0; i < iterations; i++)
+        {
+            var channel = new FakeByteChannel();
+            using var session = new TestSession(channel, new StringConverter(), new RecordingHandler());
+
+            int fired = 0;
+            using Barrier start = new(participantCount: 2);
+
+            Task subscribe = Task.Run(() =>
+            {
+                start.SignalAndWait();
+                session.Disconnected += (_, _) => Interlocked.Increment(ref fired);
+            });
+
+            Task disconnect = Task.Run(() =>
+            {
+                start.SignalAndWait();
+                session.Disconnect();
+            });
+
+            await Task.WhenAll(subscribe, disconnect).WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(1, Volatile.Read(ref fired)); // neither lost (0) nor duplicated (2)
+        }
+    }
 }

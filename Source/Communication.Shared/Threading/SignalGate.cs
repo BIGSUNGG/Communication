@@ -9,7 +9,11 @@ namespace Communication.Shared.Threading;
 /// consecutive <see cref="Signal"/> calls never throw <see cref="SemaphoreFullException"/>.
 /// Used to wake the send and dispatch loops.
 /// </summary>
-public sealed class SignalGate : IDisposable
+/// <remarks>
+/// Internal utility — not part of the public contract (visible to tests through
+/// <c>InternalsVisibleTo</c>).
+/// </remarks>
+internal sealed class SignalGate : IDisposable
 {
     private readonly SemaphoreSlim _signal = new(0, 1);
     private int _pending;

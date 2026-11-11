@@ -5,13 +5,21 @@ using System.Runtime.InteropServices;
 namespace Communication.Network.TCP;
 
 /// <summary>
-/// TCP transport options. Unset properties keep OS/platform defaults (untouched) — except
-/// <see cref="NoDelay"/> (default <c>true</c>).
+/// TCP transport options. Defaults are the safe side for a public network (see each property) —
+/// unset properties in that list keep the OS/platform default (untouched).
 /// </summary>
 public sealed class TcpTransportOptions
 {
-    /// <summary>OS keep-alive settings. With <c>null</c>, keep-alive is left untouched (OS default).</summary>
-    public SocketKeepAliveOptions? KeepAlive { get; set; }
+    /// <summary>Default cap on concurrently accepted connections (public-internet safety).</summary>
+    public const int DefaultMaxConnections = 1000;
+
+    /// <summary>
+    /// OS keep-alive settings. **Default: enabled, idle 60s, interval 15s, 4 retries** — a peer that
+    /// vanishes without a FIN (power loss, NAT timeout) is reaped by the OS instead of holding a
+    /// connection slot forever, while a live-but-idle session survives (public-internet safety).
+    /// With <c>null</c>, keep-alive is left untouched (OS default).
+    /// </summary>
+    public SocketKeepAliveOptions? KeepAlive { get; set; } = CreateDefaultKeepAlive();
 
     /// <summary>
     /// Whether to disable Nagle's algorithm (TCP_NODELAY). Default <c>true</c> — the library
@@ -22,8 +30,10 @@ public sealed class TcpTransportOptions
 
     /// <summary>
     /// Cap on concurrently accepted connections. At the cap, newly accepted connections close
-    /// immediately and accepting continues (connection-exhaustion defense). <c>null</c> =
-    /// unlimited. A channel (session) leaves the count when disposed.
+    /// immediately and accepting continues (connection-exhaustion defense). Default
+    /// <see cref="DefaultMaxConnections"/> — shipping an uncapped listener is a slot-exhaustion
+    /// surface on a public network (public-internet safety). <c>null</c> = unlimited. A channel
+    /// (session) leaves the count when disposed.
     /// </summary>
     public int? MaxConnections
     {
@@ -61,8 +71,16 @@ public sealed class TcpTransportOptions
     /// </summary>
     public TcpTlsOptions? Tls { get; set; }
 
-    private int? _maxConnections;
+    private int? _maxConnections = DefaultMaxConnections;
     private int? _connectTimeout;
+
+    private static SocketKeepAliveOptions CreateDefaultKeepAlive() => new()
+    {
+        Enabled = true,
+        IdleTime = TimeSpan.FromSeconds(60),
+        Interval = TimeSpan.FromSeconds(15),
+        RetryCount = 4,
+    };
 }
 
 /// <summary>
@@ -80,6 +98,12 @@ public sealed class SocketKeepAliveOptions
 
     /// <summary>Interval between probes. <see cref="TimeSpan.Zero"/> keeps the default (only on platforms that support it).</summary>
     public TimeSpan Interval { get; set; } = TimeSpan.Zero;
+
+    /// <summary>
+    /// Number of unanswered probes before the OS reports the connection as dead (TCP_KEEPCNT).
+    /// <c>0</c> keeps the platform default. Ignored on platforms that do not expose the setting.
+    /// </summary>
+    public int RetryCount { get; set; }
 }
 
 /// <summary>
@@ -107,7 +131,7 @@ internal static class KeepAliveApplicator
             return; // if keep-alive itself can't be enabled, the detailed values are moot.
         }
 
-        if (options.IdleTime <= TimeSpan.Zero && options.Interval <= TimeSpan.Zero)
+        if (options.IdleTime <= TimeSpan.Zero && options.Interval <= TimeSpan.Zero && options.RetryCount <= 0)
         {
             return; // only "enable" was requested.
         }
@@ -141,6 +165,10 @@ internal static class KeepAliveApplicator
         {
             // ignored — covered by the platform note.
         }
+
+        // SIO_KEEPALIVE_VALS has no retry count, so it is set separately (TCP_KEEPCNT=16 on
+        // Windows 10 1709+; older builds reject it and keep the default).
+        TrySetRaw(socket, 16, options.RetryCount);
     }
 
     private static void ApplyUnix(Socket socket, SocketKeepAliveOptions options)
@@ -158,6 +186,11 @@ internal static class KeepAliveApplicator
         {
             TrySetRaw(socket, 5, (int)options.Interval.TotalSeconds);
         }
+
+        // Retry count: Linux TCP_KEEPCNT=6 / macOS TCP_KEEPCNT=0x102. Unsupported numbers are
+        // quietly filtered out via exceptions.
+        TrySetRaw(socket, 6, options.RetryCount);
+        TrySetRaw(socket, 0x102, options.RetryCount);
     }
 
     private static void TrySetRaw(Socket socket, int optionNumber, int value)

@@ -9,6 +9,7 @@ namespace Communication.Network.RUDP;
 /// <summary>
 /// RUDP session. Created by the app directly on top of a channel —
 /// <c>new RudpSession(connector.Channel!, converter, s => new MyHandler(s))</c>.
+/// If construction fails, the channel passed in is disposed.
 /// </summary>
 /// <remarks>
 /// The message-channel path has no receive loop, so remote disconnects cannot be detected on
@@ -41,7 +42,17 @@ public class RudpSession : Session
             transportEvents.AddTransportDisconnectedHandler(OnTransportDisconnected);
         }
 
-        AttachPipeline(new MessagePipeline(channel, converter, handlerFactory(this), queueOptions));
+        try
+        {
+            AttachPipeline(new MessagePipeline(channel, converter, handlerFactory(this), queueOptions));
+        }
+        catch
+        {
+            // The session never became usable, so the channel (peer slot, polling-thread entry) must
+            // not leak. Give it back before the original exception propagates — `throw;` keeps the stack.
+            DisposeChannelQuietly(channel);
+            throw;
+        }
 
         // If a disconnect already happened before subscribing (the accept → session-creation
         // window), consume it from the latch — this path's disconnect never arrives as an
@@ -53,4 +64,17 @@ public class RudpSession : Session
     }
 
     private void OnTransportDisconnected(DisconnectReason reason) => MarkDisconnected(reason, null);
+
+    /// <summary>Closes the channel without masking the original construction failure.</summary>
+    private static void DisposeChannelQuietly(IDisposable channel)
+    {
+        try
+        {
+            channel.Dispose();
+        }
+        catch
+        {
+            // A close failure must not replace the exception the caller has to see.
+        }
+    }
 }

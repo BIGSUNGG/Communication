@@ -7,12 +7,20 @@ namespace Communication.Network.RUDP;
 
 /// <summary>
 /// RUDP accept. Accepted channels are delivered via <see cref="Accepted"/>; the app creates sessions.
-/// With <c>RudpTransportOptions.MaxConnections</c> set, connection requests beyond the cap are
-/// rejected immediately and accepting continues.
+/// With <c>RudpTransportOptions.MaxConnections</c> (default 1000) and optionally
+/// <c>MaxConnectionsPerIp</c> set, connection requests beyond the cap are rejected immediately and
+/// accepting continues.
 /// </summary>
 /// <remarks>
 /// Runs exactly one dedicated polling thread regardless of connection count. Receives move to
 /// per-session dispatch queues, so app handlers never occupy the polling thread.
+/// <para>
+/// <b>Plaintext default is refused</b> (R3): <see cref="Start"/> throws when no TLS is configured
+/// and the connection key is still the published <see cref="RudpTransportOptions.DefaultConnectionKey"/>.
+/// That key validates any client, so the transport would hand attackers to the app as peers. Opt in
+/// explicitly with <see cref="RudpTransportOptions.AllowInsecurePlaintextDefaults"/>
+/// (loopback/development), or configure TLS / an app-specific key.
+/// </para>
 /// </remarks>
 public sealed class RudpListener : IDisposable
 {
@@ -44,12 +52,30 @@ public sealed class RudpListener : IDisposable
     /// <summary>Channels accepted but not yet reclaimed. The basis for enforcing the <c>MaxConnections</c> cap.</summary>
     public int ActiveConnectionCount => _host?.ActiveConnectionCount ?? 0;
 
-    /// <exception cref="InvalidOperationException">Already started, or binding failed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Already started; binding failed; or the listener is plaintext with the public default
+    /// connection key while <see cref="RudpTransportOptions.AllowInsecurePlaintextDefaults"/> is unset.
+    /// </exception>
     public void Start(RudpTransportOptions? options = null)
     {
         if (_host != null)
         {
             throw new InvalidOperationException("The listener has already been started.");
+        }
+
+        // Fail closed (R3): a plaintext listener with the published default key accepts any client,
+        // so refuse to start instead of relying on a log line nobody reads. Checked before binding —
+        // a misconfigured listener must not occupy the port either.
+        string connectionKey = options?.ConnectionKey ?? RudpTransportOptions.DefaultConnectionKey;
+        if (options?.Tls is null
+            && options?.AllowInsecurePlaintextDefaults != true
+            && connectionKey == RudpTransportOptions.DefaultConnectionKey)
+        {
+            throw new InvalidOperationException(
+                "Refusing to start a plaintext RUDP listener with the public default connection key: the key is a published constant, so any client passes key validation and the transport would treat an attacker as a peer. Use one of: " +
+                "(1) enable TLS by setting RudpTransportOptions.Tls (RudpTlsOptions.ServerCertificate) — recommended on public networks; " +
+                "(2) set RudpTransportOptions.ConnectionKey to an app-specific secret shared with the client; " +
+                "or (3) explicitly accept the insecure default with RudpTransportOptions.AllowInsecurePlaintextDefaults = true (loopback/development only).");
         }
 
         RudpNetHost host = new(options);
@@ -74,9 +100,10 @@ public sealed class RudpListener : IDisposable
         }
 
         // The default connection key is a public constant, so key validation is not a real
-        // defense — surface it to the operator at startup. Never log the key value itself
-        // (secret-handling rule).
-        if ((options?.ConnectionKey ?? RudpTransportOptions.DefaultConnectionKey) == RudpTransportOptions.DefaultConnectionKey)
+        // defense — surface it to the operator at startup. Reaching this point with the default key
+        // means the app opted in (AllowInsecurePlaintextDefaults) or configured TLS. Never log the
+        // key value itself (secret-handling rule).
+        if (connectionKey == RudpTransportOptions.DefaultConnectionKey)
         {
             Trace.TraceWarning(
                 "The RUDP connection key started with the public default — replace RudpTransportOptions.ConnectionKey with an app-specific value on public networks.");

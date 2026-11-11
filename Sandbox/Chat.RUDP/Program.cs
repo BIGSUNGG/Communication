@@ -69,7 +69,7 @@ static async Task<int> RunSelfTestAsync()
 
         Console.WriteLine($"selftest: peer accepted ({listener.ActiveConnectionCount} active)");
     };
-    listener.Start();
+    listener.Start(new Communication.Network.RUDP.RudpTransportOptions { AllowInsecurePlaintextDefaults = true });
     int serverPort = listener.LocalPort;
 
     RudpConnector connector = new();
@@ -336,7 +336,7 @@ static async Task<int> RunServerAsync(int port)
         Console.WriteLine($"client accepted — total {ChatHandler.RoomCount}");
     };
 
-    listener.Start();
+    listener.Start(new Communication.Network.RUDP.RudpTransportOptions { AllowInsecurePlaintextDefaults = true });
     Console.WriteLine($"RUDP server listening on {listener.LocalPort} — Ctrl+C to stop");
     await Task.Delay(Timeout.Infinite);
     return 0;

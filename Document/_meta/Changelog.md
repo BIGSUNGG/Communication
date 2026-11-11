@@ -3,12 +3,67 @@ project: DS_Communication
 type: overview
 status: draft
 tags: [meta, changelog]
-updated: 2026-10-01
+updated: 2026-11-10
 ---
 
 # Changelog
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
+
+## 2026-11-10 (상용 하드닝 배치 1)
+
+[[../05-Decisions/0014-commercial-hardening-batch|ADR 0014]]의 위험 봉쇄 배치 구현·문서화. 호환 정책은 **공개 API 삭제·이름 변경 금지, 추가형 API와 더 안전한 기본값 변경 허용** — 아래 `기본값 변경` 항목은 업그레이드 시 관측 가능한 동작 변화다. 검증: Release 빌드 오류 0, `dotnet test -c Release` **187 통과**.
+
+### Shared (R1·R5·R6·R10·R14·R20·R22·R25·R29·R30·R31)
+
+- **R14 [해결] 끊김 상태 전이 경합** — `Session`의 끊김 플래그·재생 인자·구독자 스냅샷을 모두 `_disconnectGate` 안에서 바꾸게 직렬화했다. 이전에는 플래그 설정이 인자 대입보다 먼저라 그 창에 구독한 앱이 재생 인자를 null로 받을 수 있었다. 공개 표면 불변, 동작 계약만 수정
+- **R1 [해결] 침묵 연결 점유** — `MessageQueueOptions.IdleTimeout`(`TimeSpan?`, 기본 `null`) 신설: 바이트가 전혀 오지 않는 절대 침묵 마감(`Timeout` 단절). `FrameTimeout`은 이미 시작된 프레임만 재므로 보완 관계다. **기본 옵트인인 이유**: 정당하게 유휴한 세션을 라이브러리가 끊지 않기 위해서 — 켤 때는 앱 하트비트와 함께 켜라는 가이드를 `Security`에 명시. TCP 측은 `KeepAlive` 기본 활성(아래)
+- **R5 [해결 — 패킷 수 기준] 느린 피어 송신 누적** — `RudpTransportOptions.MaxPendingReliablePackets`(기본 `2048`)로 피어별 LiteNetLib 신뢰 큐 깊이를 상한, 초과 송신은 그 메시지만 로컬 실패(세션 유지) + `SendFailed` 통지. LiteNetLib이 노출하는 것은 바이트가 아니라 패킷 수이므로 이것이 강제 가능한 경계다. **잔여**: ADR 0014가 설계한 `MessageQueueOptions.MaxPendingBytes`(직렬화 바이트 상한)는 이 배치에 없다
+- **R6 [해결] 폴링 스레드 역직렬화 집중** — 메시지 단위 채널 수신 콜백은 payload를 풀 버퍼로 **복사만** 하고, 역직렬화는 세션별 디스패치 워커에서 수행한다. 느린 컨버터가 호스트 공유 폴링 스레드를 막아 전 세션 수신을 지연시키던 경로 폐쇄. 공개 API 불변(스레드 계약만 변화)
+- **R10·R20 [해결] 프레임 버퍼 선할당·미축소** — `MessageQueueOptions.InitialReceiveBufferSize`(`int`, 기본 `16384`) 신설(이전 사실상 연결당 64KB). 버퍼는 `MaxFrameLength`까지 성장하고 큰 프레임 처리 후 다시 축소되며 Dispose 시 `ArrayPool`로 반납된다
+- **R22 [해결] 세션 생성자 누수** — `handlerFactory`/파이프라인 부착이 실패하면 채널을 Dispose하고 rethrow — 예외 시 소켓·폴링 스레드 잔류 없음. 동작 계약(문서) 변경, 시그니처 불변
+- **R25 [해결] 격리된 송신 실패 관측 불가** — `MessagePipeline.SendFailed`(`EventHandler<SendFailureEventArgs>`, `args.Error`) + 카운터 `SentCount`·`SendFailedCount`·`DroppedCount` 신설. 직렬화 실패·빈/초과 payload·전송 거부로 **한 메시지가 격리**될 때마다 올라온다(`SendFailureEventArgs` 신규 공개 타입)
+- **R29 [해결] 미등록 타입 경고 폭주** — `MessageHandler`가 미등록 메시지 타입당 `TraceWarning` **1회만** 남긴다(타입별 중복 제거). 이전에는 메시지마다 경고해 피어가 로그·IO를 무한 증폭시킬 수 있었다
+- **R30 [해결] read별 CTS 생성** — 프레임 리더가 `CancellationTokenSource` 1개를 재사용하고 `Stopwatch`로 만료를 판정한다(linked CTS + `CancelAfter` 타이머 제거). 내부 변경
+- **R31 [해결] `SignalGate` 공개 노출** — `internal`로 축소(`InternalsVisibleTo`로 테스트만 노출). **공개 표면 축소** — 커스텀 전송 저자가 `SignalGate`를 직접 쓸 수 없게 됐으므로 스킬의 해당 안내를 제거했다
+
+### TCP (R4·R12·R24·R28)
+
+- **R1 보조 [기본값 변경] `TcpTransportOptions.KeepAlive` 활성화** — 기본 `null` → `Enabled=true, IdleTime=60초, Interval=15초, RetryCount=4`. 죽은 피어를 OS가 회수하고, 살아 있는 유휴 연결은 영향받지 않는다(트래픽이 있으면 probe가 나가지 않는다). 명시 `null` 대입으로 이전 동작 유지 가능
+- **R4 [기본값 변경] `TcpTransportOptions.MaxConnections` 기본 `null` → `1000`** — 상한 없는 서버가 기본이던 상태 제거. 무제한은 명시적으로 `null`
+- **R28 [해결] TLS 하한 부재** — `TcpTlsOptions.MinimumTlsVersion` 신설, 기본 `SslProtocols.Tls12`. 핸드셰이크가 더 이상 `SslProtocols.None`을 넘기지 않는다
+- **R12 [해결] 폐기 검사 하드코딩** — `TcpTlsOptions.CheckCertificateRevocation`(기본 `false`)로 노출 — 이전에는 코드에 `false` 고정
+- **R24 [해결] 리스너 종료 계약 비대칭** — `TcpListener.Stop()`/`Dispose()`가 수용 세션까지 끊고 `Disconnected(Local)`을 발행한다(RUDP와 대칭). 기존 문서는 "기존 세션 영향 없음"이었으므로 **동작 계약 변경** — 앱이 세션을 재사용하던 코드가 있으면 갱신 필요
+
+### RUDP (R3·R4·R7·R8·R9·R13·R15·R16·R17·R18·R21·R27)
+
+- **R3 [해결 — 기본 fail-closed] 평문 + 공개 기본 키** — `RudpListener.Start()`가 `Tls == null` + 기본 `ConnectionKey` + `AllowInsecurePlaintextDefaults == false`일 때 `InvalidOperationException`을 던진다(메시지에 탈출구 3종 명시). `AllowInsecurePlaintextDefaults`(bool, 기본 `false`) 신설. **기본값 변경(공개 동작 변화)** — 기본 키로 시작하던 기존 서버는 업그레이드 즉시 실패한다(의도)
+- **R4 [해결 — 자원 상한] 인증 전 자원 소모** — `MaxConnections` 기본 `null` → `1000`, `MaxConnectionsPerIp`(`int?`, 기본 `null`) 신설(IPv4-mapped IPv6 정규화 후 IP당 집계), `MaxConcurrentHandshakes`(기본 `ProcessorCount*2`)로 DTLS 핸드셰이크 동시성 상한. 핸드셰이크는 스레드풀 대신 전용 long-running 스레드에서 돌아 풀 고갈을 차단
+- **R7 [부분 해결] 파이프라인 아래 재조립 메모리** — `MaxFragmentsCount`(`int?`, 기본 `null` = LiteNetLib 기본)를 `NetManager.MaxFragmentsCount`에 적용 가능하게 노출 — LiteNetLib 기본(≈90MB)이 `MaxFrameLength`(4MB)보다 훨씬 크던 격차를 앱이 줄일 수 있다. **잔여**: DTLS 봉투 재조립 상한은 내부 64MB 상수이고 `RudpTlsOptions.MaxMessageLength`는 없다
+- **R8 [수용 — 앱 정책] 대형 메시지 동기 암호화** — 구조 변경 없음. BouncyCastle 암호화는 동기이므로 메시지를 적당한 크기로 유지하고 큰 payload는 앱이 분할한다(`Security`·스킬 명시)
+- **R9 [해결] 고정 1ms 폴링** — 이벤트가 없는 사이클에서 1ms → 5ms → 15ms 백오프, 이벤트가 보이면 즉시 1ms 복귀. 접속 중 게임 트래픽 지연은 그대로
+- **R13 [잔여 — 부분] DTLS `SecureRandom` 연결당 생성** — 공유하지 못한 이유를 코드에 기록: BouncyCastle이 `SecureRandom`의 스레드 안전성을 보장하지 않고, 인스턴스가 핸드셰이크 이후까지 TLS crypto 객체 안에서 살아남아 공유하려면 전송 계층 차원의 대여·반납 훅이 필요하다. 핸드셰이크율이 높은 서버에서는 접속당 비용으로 남는다
+- **R15 [해결] 슬롯 누수** — 채널이 되기 전에 사라진 피어의 예약 슬롯을 반납한다. 이전에는 누수가 누적되면 상한 고갈 후 프로세스 재시작 전까지 복구 불가
+- **R16 [해결] DTLS 수신 펌프 무음 종료** — 예외에서 조용히 `return`하지 않고 `Disconnected(Error)` 1회 + `Close()`로 fail-closed(이전: `IsConnected()==true`인 채 수신만 영구 정지)
+- **R17 [해결] 핸드셰이크 스레드 점유** — 전용 long-running 스레드 + `MaxConcurrentHandshakes` 상한(위 R4 항목과 동일 구현)
+- **R18 [해결] DTLS 수신 큐 무제한** — `RudpTlsOptions.MaxPendingRecords`(기본 `256`)·`MaxPendingBytes`(기본 `1048576`)로 상한, 초과 시 `DisconnectReason.FlowControl` 단절(fail-closed)
+- **R21 [해결] 세션당 65,507B 비풀 버퍼** — `ArrayPool` 대여로 교체(수신 버퍼는 암호문이라 clear 불필요)
+- **R27 [해결] 송신 평문 풀 잔류** — 청크 버퍼 반납 시 `clearArray: true` — 평문이 `ArrayPool`에 남지 않는다
+- 동작 변경(공개 API 불변): 서버가 채널화 전에 죽은 피어의 슬롯 반납(R15), 폴링 백오프(R9), DTLS 펌프 fail-closed(R16)
+
+### IPC.Stream (R19·R26)
+
+- **R19 [해결 — 부분] 파이프 접근제어·서버 신원** — `IpcListenerOptions` 신규 타입: `CurrentUserOnly`(bool, 기본 `true` — Windows 전용, Unix 무시), `MaxInstances`(int, 기본 `-1` = 무제한, 양수면 동시성 상한). `new IpcListener(pipeName, IpcListenerOptions)` 오버로드 추가. **`MaxInstances` 기본이 1이 아닌 이유**: netstandard2.1에 `PipeOptions.FirstPipeInstance`가 없어 이름 선점을 원자적으로 할 수 없고, 기본 1이면 다중 클라이언트 IPC 서버가 직렬화된다 — 남는 공백은 앱 핸드셰이크(공유 비밀·피어 계정)로 메운다는 전제를 `Security`에 명시
+- **R26 [기본값 변경] `IpcTransportOptions.ConnectTimeout` 무한 → `5000`ms** — 블로킹 연결 호출이 재접속 루프에서 스레드풀 스레드를 무한 점유하던 경로 차단. 무한 대기는 명시 `null`
+
+### 문서·스킬·결정
+
+- [[../03-Reference/Configuration|Configuration]] — Shared·TCP·RUDP·IPC 옵션 표에 신규 옵션과 **변경된 기본값** 반영, `RudpTlsOptions`·`IpcListenerOptions` 표 신설
+- [[../04-Guides/Security|Security]] — "라이브러리가 강제하는 안전장치 (2026-11-10)"·"앱이 반드시 이행할 것 (2026-11-10)"·"남아 있는 구멍" 섹션 추가(잔여를 과장 없이 명시), 기존 체크리스트의 낡은 `ConnectionKey` 서술 현행화
+- `README.md` — 기본값·`SendFailed` 관측 훅·IPC 리스너 옵션을 기능·보안 절에 반영(구조 재편 없음)
+- `skills/communication-{shared,tcp,rudp,ipc-stream}/SKILL.md` — 공개 계약 변경분(옵션·기본값, `RudpListener.Start` fail-closed 규칙, `IpcListenerOptions`, `SendFailed`, `SignalGate` 공개 제거)
+- [[../05-Decisions/0014-commercial-hardening-batch|ADR 0014]] `status: draft` → `stable` + `## 구현 편차` 추가(IPC anti-squat 불가·`MaxInstances` 기본 무제한, R13 이연, DTLS 봉투 상수 유지)
+- **미해결**: `R8`(대형 메시지 동기 암호화)은 코드로 봉쇄하지 않고 앱 정책으로 수용 — 리스크 표(`Commercial-Risk-Scan`)는 리뷰 담당이 갱신
 
 ## 2026-10-01 (IPC.Stream 스택 신규 — Named Pipe, TCP_IOCP 대신 5단계)
 

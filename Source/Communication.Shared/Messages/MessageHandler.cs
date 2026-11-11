@@ -15,6 +15,9 @@ namespace Communication.Shared.Messages;
 /// </summary>
 public abstract class MessageHandler : IMessageHandler
 {
+    // Unregistered-type warnings are logged once per type: a peer can flood unknown types and an
+    // unthrottled warning per message becomes unbounded log/IO growth (R29).
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Type, byte> _warnedTypes = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Type, Action<object>> _handlers = new();
 
     /// <summary>The session this handler serves.</summary>
@@ -85,7 +88,12 @@ public abstract class MessageHandler : IMessageHandler
             return;
         }
 
-        System.Diagnostics.Trace.TraceWarning($"Unregistered message type {messageType.Name} — skipping");
+        // Warn once per type: a peer can flood unregistered types, and an unthrottled warning per
+        // message turns that into unbounded log/IO growth (R29).
+        if (_warnedTypes.TryAdd(messageType, 0))
+        {
+            System.Diagnostics.Trace.TraceWarning($"Unregistered message type {messageType.Name} — skipping (further occurrences are not logged)");
+        }
     }
 
     private static void InvokeHandler(Action<object> handler, object message)

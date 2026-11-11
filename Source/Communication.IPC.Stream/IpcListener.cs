@@ -12,28 +12,52 @@ namespace Communication.IPC.Stream;
 /// Named-pipe accept loop. Accepted channels are delivered via <see cref="Accepted"/>; the app
 /// creates sessions. With <c>IpcTransportOptions.MaxConnections</c> set, connections accepted
 /// beyond the cap are closed immediately.
+/// **The library only addresses the pipe by name — it applies no ACL and no authentication**:
+/// tightening the ACL and any shared-secret handshake are the application's responsibility
+/// (see <see cref="IpcListenerOptions"/>). The first instance is created synchronously, so a name this
+/// account cannot create fails <see cref="Start"/> with <see cref="InvalidOperationException"/> instead
+/// of retrying forever. netstandard2.1 has no <c>PipeOptions.FirstPipeInstance</c>, so name squatting
+/// by the *same* account is not prevented by the library — use a peer-account check or a shared
+/// secret in the application handshake.
 /// </summary>
 /// <remarks>
-/// <b>Platform note</b> — Windows supports multiple concurrent server instances per pipe name
-/// (accepting keeps up as instances free up). Unix (where <c>System.IO.Pipes</c> is backed by
-/// a single domain socket per name) allows one active server instance at a time: while a
-/// connection is active, creating the next instance fails and the loop retries with a short
-/// backoff until the active channel is disposed — effectively one concurrent connection per
-/// pipe name on Unix. Multi-connection Unix IPC is a follow-up transport (UDS), not a named-pipe
-/// concern.
+/// <b>Platform note</b> — how many connections the listener serves at the same time follows
+/// <see cref="IpcListenerOptions.MaxInstances"/> (one server instance per connection): the default
+/// allows the platform maximum (unbounded budget), and a positive value caps it (a quiet wait, logged
+/// once per burst, then the next instance is created when one is released). Unix (where
+/// <c>System.IO.Pipes</c> is backed by a single domain socket per name) always allows one active
+/// server instance per name — <see cref="IpcListenerOptions.MaxInstances"/> is ignored there.
+/// Multi-connection Unix IPC is a follow-up transport (UDS), not a named-pipe concern.
 /// </remarks>
 public sealed class IpcListener : IDisposable
 {
+    // Bounded retry for transient instance-creation failures (≈1s at the poll interval below).
+    // A persistent failure stops accepting loudly instead of spinning forever (documented bound).
+    private const int InstanceCreateRetryLimit = 20;
+    private const int InstanceRetryDelayMs = 50;
+
     private readonly string _pipeName;
+    private readonly IpcListenerOptions _listenerOptions;
+    private readonly bool _windows;
     private CancellationTokenSource? _cts;
     private Task? _acceptLoop;
     private int _connectionCount; // accepted-but-not-yet-disposed channels — basis for cap enforcement
-    private bool _loggedInstanceWait; // Unix single-instance backoff — trace once per wait burst
+    private int _liveInstances;   // created-but-not-yet-disposed server instances (pending + connected) — basis for MaxInstances
+    private bool _loggedInstanceWait; // instance-budget wait — trace once per wait burst
 
     /// <param name="pipeName">The pipe name clients connect to (server machine local).</param>
     public IpcListener(string pipeName)
+        : this(pipeName, null)
+    {
+    }
+
+    /// <param name="pipeName">The pipe name clients connect to (server machine local).</param>
+    /// <param name="listenerOptions">Listener security options — <c>null</c> uses the <see cref="IpcListenerOptions"/> defaults.</param>
+    public IpcListener(string pipeName, IpcListenerOptions? listenerOptions)
     {
         _pipeName = pipeName ?? throw new ArgumentNullException(nameof(pipeName));
+        _listenerOptions = listenerOptions ?? new IpcListenerOptions();
+        _windows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
     }
 
     /// <summary>The pipe name this listener serves.</summary>
@@ -45,6 +69,14 @@ public sealed class IpcListener : IDisposable
     /// <summary>Channels accepted but not yet disposed. The basis for enforcing the <c>MaxConnections</c> cap.</summary>
     public int ActiveConnectionCount => Volatile.Read(ref _connectionCount);
 
+    /// <summary>
+    /// Server instances this listener may hold at the same time. Unix enforces one active instance
+    /// per pipe name itself, so the configured value is ignored there (documented platform note).
+    /// </summary>
+    private int MaxInstances => _windows ? _listenerOptions.MaxInstances : 1;
+
+    /// <param name="options">Connection cap options — <c>null</c> uses the <see cref="IpcTransportOptions"/> defaults.</param>
+    /// <exception cref="InvalidOperationException">Already started, or the pipe name is already taken (another server instance exists for it).</exception>
     public void Start(IpcTransportOptions? options = null)
     {
         if (_cts != null)
@@ -52,8 +84,24 @@ public sealed class IpcListener : IDisposable
             throw new InvalidOperationException("The listener has already been started.");
         }
 
+        IpcTransportOptions effective = options ?? new IpcTransportOptions();
+
+        // The first instance is created synchronously so that a pipe name this account cannot create
+        // fails Start() loudly instead of leaving the accept loop retrying forever.
+        NamedPipeServerStream first;
+        try
+        {
+            first = CreateServerInstance();
+        }
+        catch (Exception e)
+        {
+            throw new InvalidOperationException(
+                $"Failed to create the named pipe '{_pipeName}' — the name is already taken by another server instance, or this account cannot create it (see the inner exception for the platform error).",
+                e);
+        }
+
         _cts = new CancellationTokenSource();
-        _acceptLoop = AcceptLoopAsync(_cts.Token, options);
+        _acceptLoop = AcceptLoopAsync(first, _cts.Token, effective);
     }
 
     /// <summary>
@@ -102,61 +150,67 @@ public sealed class IpcListener : IDisposable
 
     public void Dispose() => Stop();
 
-    private async Task AcceptLoopAsync(CancellationToken token, IpcTransportOptions? options)
+    private async Task AcceptLoopAsync(NamedPipeServerStream firstInstance, CancellationToken token, IpcTransportOptions options)
     {
-        bool windows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        NamedPipeServerStream? server = firstInstance;
+        int consecutiveCreateFailures = 0;
+
         while (!token.IsCancellationRequested)
         {
-            // Windows serves any number of concurrent instances; Unix caps at one per name.
-            int maxInstances = windows ? NamedPipeServerStream.MaxAllowedServerInstances : 1;
-            NamedPipeServerStream server;
-            try
+            if (server is null)
             {
-                server = new NamedPipeServerStream(_pipeName, PipeDirection.InOut, maxInstances, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-                _loggedInstanceWait = false;
-            }
-            catch (Exception e) when (!windows && IsNameHeldByActiveInstance(e))
-            {
-                // Unix: the single per-name instance is held by an active connection — wait for
-                // it to end, then retry. Trace once per wait burst (the retry cadence is short).
-                if (!_loggedInstanceWait)
+                // Instance budget — only when a positive cap was configured (the default is
+                // unbounded, so a normal server accepts concurrent connections).
+                if (MaxInstances > 0 && Volatile.Read(ref _liveInstances) >= MaxInstances)
                 {
-                    Trace.TraceInformation($"IPC listener: the pipe '{_pipeName}' has one active connection (Unix single-instance) — waiting for it to free the name before accepting the next.");
-                    _loggedInstanceWait = true;
+                    if (!_loggedInstanceWait)
+                    {
+                        Trace.TraceInformation($"IPC listener: every server instance for the pipe '{_pipeName}' is in use (MaxInstances={MaxInstances}) — waiting for one to be released before accepting the next connection.");
+                        _loggedInstanceWait = true;
+                    }
+
+                    if (!await DelayAsync(token).ConfigureAwait(false))
+                    {
+                        return;
+                    }
+
+                    continue;
                 }
 
                 try
                 {
-                    await Task.Delay(50, token).ConfigureAwait(false);
+                    server = CreateServerInstance();
+                    _loggedInstanceWait = false;
+                    consecutiveCreateFailures = 0;
                 }
-                catch (OperationCanceledException)
+                catch (Exception e)
                 {
-                    return;
-                }
+                    if (token.IsCancellationRequested)
+                    {
+                        return;
+                    }
 
-                continue;
+                    // Bounded retry — a creation failure that keeps repeating means accepting can
+                    // never continue, so stop loudly instead of retrying forever (documented bound).
+                    if (++consecutiveCreateFailures > InstanceCreateRetryLimit)
+                    {
+                        Trace.TraceError($"IPC listener: creating a server instance for the pipe '{_pipeName}' failed {consecutiveCreateFailures} times in a row — accepting is stopped: {e}");
+                        return;
+                    }
+
+                    Trace.TraceError($"IPC accept exception — retrying in {InstanceRetryDelayMs}ms: {e}");
+                    if (!await DelayAsync(token).ConfigureAwait(false))
+                    {
+                        return;
+                    }
+
+                    continue;
+                }
             }
-            catch (Exception e)
+
+            if (server is null)
             {
-                if (token.IsCancellationRequested)
-                {
-                    return;
-                }
-
-                // Transient instance-creation error — back off briefly, then retry. A persistent
-                // failure would silently stop accepting, so leave a diagnostic (same convention
-                // as the TCP accept loop's exception logging).
-                Trace.TraceError($"IPC accept exception — retrying in 50ms: {e}");
-                try
-                {
-                    await Task.Delay(50, token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-
-                continue;
+                continue; // unreachable — documents the invariant above for the nullable flow analysis
             }
 
             try
@@ -165,24 +219,21 @@ public sealed class IpcListener : IDisposable
             }
             catch (OperationCanceledException)
             {
-                TryDispose(server);
+                DisposeInstance(server);
                 return;
             }
             catch (Exception e)
             {
                 if (token.IsCancellationRequested)
                 {
-                    TryDispose(server);
+                    DisposeInstance(server);
                     return;
                 }
 
-                Trace.TraceError($"IPC WaitForConnection exception — retrying in 50ms: {e}");
-                TryDispose(server);
-                try
-                {
-                    await Task.Delay(50, token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
+                Trace.TraceError($"IPC WaitForConnection exception — retrying in {InstanceRetryDelayMs}ms: {e}");
+                DisposeInstance(server);
+                server = null;
+                if (!await DelayAsync(token).ConfigureAwait(false))
                 {
                     return;
                 }
@@ -194,16 +245,83 @@ public sealed class IpcListener : IDisposable
             // connect may have succeeded at the pipe level; closing the server side breaks that
             // connection right away (same semantics as the TCP accept-and-close cap).
             int active = Interlocked.Increment(ref _connectionCount);
-            if (options?.MaxConnections is { } max && active > max)
+            if (options.MaxConnections is { } max && active > max)
             {
                 Interlocked.Decrement(ref _connectionCount);
-                TryDispose(server);
+                DisposeInstance(server);
+                server = null;
                 continue;
             }
 
-            // The cap slot is released on Dispose — once the session disposes the channel (or
-            // the session itself), the count drops.
-            HandOff(new NamedPipeByteChannel(server, () => Interlocked.Decrement(ref _connectionCount)));
+            // The cap slot and the instance budget are released on Dispose — once the session
+            // disposes the channel (or the session itself), the counts drop.
+            HandOff(new NamedPipeByteChannel(server, ReleaseConnection));
+            server = null;
+        }
+
+        // Cancelled between creating an instance and waiting on it — release the pending one.
+        if (server is not null)
+        {
+            DisposeInstance(server);
+        }
+    }
+
+    /// <summary>
+    /// Creates one server instance and reserves its instance budget.
+    /// </summary>
+    private NamedPipeServerStream CreateServerInstance()
+    {
+        PipeOptions pipeOptions = PipeOptions.Asynchronous;
+
+        if (_windows && _listenerOptions.CurrentUserOnly)
+        {
+            pipeOptions |= PipeOptions.CurrentUserOnly;
+        }
+
+        NamedPipeServerStream server = new(_pipeName, PipeDirection.InOut, MaxInstances, PipeTransmissionMode.Byte, pipeOptions);
+        Interlocked.Increment(ref _liveInstances);
+        return server;
+    }
+
+    /// <summary>Disposes a server instance that was not handed off (its instance budget returns immediately).</summary>
+    private void DisposeInstance(NamedPipeServerStream server)
+    {
+        try
+        {
+            server.Dispose();
+        }
+        catch
+        {
+            // An exception during closing must not block the accept loop.
+        }
+
+        Interlocked.Decrement(ref _liveInstances);
+    }
+
+    /// <summary>
+    /// Reclaims the connection slot and the instance budget when a handed-off channel is disposed —
+    /// whether the session, the listener or the app closed it.
+    /// </summary>
+    private void ReleaseConnection()
+    {
+        Interlocked.Decrement(ref _connectionCount);
+        Interlocked.Decrement(ref _liveInstances);
+    }
+
+    /// <summary>
+    /// Waits one retry/poll interval. Returns <c>false</c> when the listener was cancelled meanwhile
+    /// (not an error — the loop exits quietly).
+    /// </summary>
+    private static async Task<bool> DelayAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(InstanceRetryDelayMs, token).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
     }
 
@@ -226,28 +344,6 @@ public sealed class IpcListener : IDisposable
         {
             Trace.TraceError($"Accept handler exception — disposing the channel and continuing to accept: {e}");
             channel.Dispose();
-        }
-    }
-
-    /// <summary>
-    /// Whether an instance-creation failure means "the pipe name is held by an active instance"
-    /// (Unix single-instance platform limit) — the wait-and-retry path. Anything else is a
-    /// genuine creation error and takes the diagnostic retry path instead of masquerading as
-    /// an active-connection wait.
-    /// </summary>
-    private static bool IsNameHeldByActiveInstance(Exception e)
-        => e is IOException && e.InnerException is System.Net.Sockets.SocketException se
-            && se.SocketErrorCode == System.Net.Sockets.SocketError.AddressAlreadyInUse;
-
-    private static void TryDispose(NamedPipeServerStream server)
-    {
-        try
-        {
-            server.Dispose();
-        }
-        catch
-        {
-            // An exception during closing must not block the accept loop.
         }
     }
 }

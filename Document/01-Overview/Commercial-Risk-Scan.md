@@ -65,6 +65,8 @@ updated: 2026-11-10
 
 설계·수정 계획: [[../05-Decisions/0014-commercial-hardening-batch|ADR 0014]]. 라운드 기록: `artifacts/commercial-hardening/review-ledger.md`.
 
+**구현 상태(2026-11-10, 라운드 2 검증 대기)**: R1·R3·R4·R5·R6·R7·R9·R10·R12·R14~R31 구현 완료. R8은 앱 정책(대형 메시지 분할)·R13은 BouncyCastle 스레드 안전성 근거로 잔여. `[해결]` 표기는 리뷰 CLEAN 후에만 한다.
+
 ## 높음 상세
 
 ### R1 — TCP 침묵 연결 영구 점유

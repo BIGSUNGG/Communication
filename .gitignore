@@ -443,3 +443,13 @@ Document/.obsidian/cache
 # Obsidian 개인 워크스페이스 상태 (모든 vault 루트)
 **/.obsidian/workspace.json
 **/.obsidian/workspace-mobile.json
+
+/.pi/teams/
+
+/.pi/teams/state/
+/.pi/teams/cache/
+/.pi/teams/worktrees/
+/.pi/teams/imports/
+/.pi/teams/audit/
+!/.pi/teams/artifacts/
+!/.pi/teams/graphs/

@@ -20,7 +20,11 @@ public abstract class Session : ISession
     private EventHandler<DisconnectedEventArgs>? _disconnectedSubscribers;
     private DisconnectedEventArgs? _finalDisconnectArgs;
     private MessagePipeline? _pipeline;
-    private int _disconnected; // 0 = connected, 1 = disconnected (notification done or in progress)
+
+    // 0 = connected, 1 = disconnected (notification done or in progress).
+    // Guarded by _disconnectGate — never read or written outside the lock, so the flag, the replay
+    // arguments and the subscriber snapshot always change as one atomic state transition.
+    private int _disconnected;
 
     /// <param name="channel">The channel the session owns and disposes.</param>
     protected Session(IDisposable channel)
@@ -45,9 +49,12 @@ public abstract class Session : ISession
             DisconnectedEventArgs? replay = null;
             lock (_disconnectGate)
             {
-                if (Volatile.Read(ref _disconnected) != 0)
+                if (_disconnected != 0)
                 {
-                    replay = _finalDisconnectArgs; // already disconnected — replay instantly instead of adding to the subscriber list (no duplicates)
+                    // Already disconnected — replay instantly instead of adding to the subscriber
+                    // list (no duplicates). The replay arguments are published while the flag is
+                    // set, so they are never null here.
+                    replay = _finalDisconnectArgs;
                 }
                 else
                 {
@@ -70,7 +77,20 @@ public abstract class Session : ISession
         }
     }
 
-    public bool IsConnected() => Volatile.Read(ref _disconnected) == 0 && (_pipeline?.IsChannelConnected ?? false);
+    public bool IsConnected()
+    {
+        lock (_disconnectGate)
+        {
+            if (_disconnected != 0)
+            {
+                return false;
+            }
+        }
+
+        // Checked outside the lock: the channel has its own state and must not be probed while
+        // the disconnect transition holds the gate.
+        return _pipeline?.IsChannelConnected ?? false;
+    }
 
     /// <summary>Attaches the send pipeline and starts the receive loop. Call once, from the derived constructor.</summary>
     protected void AttachPipeline(MessagePipeline pipeline)
@@ -131,17 +151,23 @@ public abstract class Session : ISession
     /// </summary>
     protected void MarkDisconnected(DisconnectReason reason, Exception? exception)
     {
-        if (Interlocked.Exchange(ref _disconnected, 1) != 0)
-        {
-            return;
-        }
-
+        // The whole state transition runs under one lock: the replay arguments are published
+        // *before* the flag, and the subscriber snapshot is taken in the same critical section.
+        // A subscriber racing in between therefore either lands in the snapshot (normal raise) or
+        // sees the flag together with non-null replay arguments (instant replay) — never a lost
+        // notification.
         DisconnectedEventArgs args = new(reason, exception);
         EventHandler<DisconnectedEventArgs>? subscribers;
         lock (_disconnectGate)
         {
-            _finalDisconnectArgs = args; // for late-subscriber replay — finalized before raising (under lock)
-            subscribers = _disconnectedSubscribers;
+            if (_disconnected != 0)
+            {
+                return; // exactly-once — a repeat call is ignored
+            }
+
+            _finalDisconnectArgs = args; // replay state published before the flag
+            _disconnected = 1;
+            subscribers = _disconnectedSubscribers; // snapshot under the same lock
         }
 
         try
@@ -188,13 +214,25 @@ public abstract class Session : ISession
     }
 
     private MessagePipeline? GetLivePipeline()
-        => Volatile.Read(ref _disconnected) != 0 ? null : _pipeline;
+    {
+        // _pipeline is assigned once during construction (AttachPipeline), so only the disconnect
+        // flag needs the gate — an uncontended Monitor acquisition.
+        lock (_disconnectGate)
+        {
+            return _disconnected != 0 ? null : _pipeline;
+        }
+    }
 
     /// <summary>The exception returned when no live pipeline exists — distinguishes disconnect from never-attached (returned as a faulted task, not thrown synchronously).</summary>
     private InvalidOperationException NoLivePipelineException()
-        => Volatile.Read(ref _disconnected) != 0
-            ? SendAfterDisconnectException()
-            : new InvalidOperationException("The session has no attached pipeline.");
+    {
+        lock (_disconnectGate)
+        {
+            return _disconnected != 0
+                ? SendAfterDisconnectException()
+                : new InvalidOperationException("The session has no attached pipeline.");
+        }
+    }
 
     private static InvalidOperationException SendAfterDisconnectException()
         => new("Cannot send: the session is disconnected.");

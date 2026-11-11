@@ -4,6 +4,9 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Communication.Network.RUDP;
 using Communication.Shared.Channels;
+using Communication.Shared.Connection;
+using Communication.Shared.Messages;
+using Communication.Shared.Sessions;
 using Xunit;
 
 namespace Communication.Tests;
@@ -347,5 +350,121 @@ public class RudpTlsTests
         ArgumentException? error = await Assert.ThrowsAsync<ArgumentException>(
             () => connector.Channel.SendAsync(Payload(66_000), RudpSendOptions.Unreliable).AsTask());
         Assert.Contains("cannot be chunked", error.Message);
+    }
+
+    /// <summary>
+    /// R16 — a decryption/MAC failure on the receive path must not leave a session that still
+    /// reports "connected" while never receiving again. The pump fails closed: exactly one
+    /// disconnect reaches the session and it reports not-connected.
+    /// </summary>
+    [Fact]
+    public async Task FaultedTransport_ReportsDisconnected_AndStopsReceiving()
+    {
+        using X509Certificate2 certificate = CreateRsaTestCertificate();
+        using RudpListener listener = StartEchoListener(ServerOptions(certificate));
+
+        RudpConnector connector = await ConnectPinnedClientAsync(listener.LocalPort, certificate.GetRawCertData());
+        IMessageChannel channel = connector.Channel!;
+        using var session = new RudpSession(channel, new StringConverter(), s => new NullHandler(s));
+        Assert.True(session.IsConnected()); // the DTLS handshake completed — the session is live
+
+        int disconnectCount = 0;
+        DisconnectReason? observedReason = null;
+        session.Disconnected += (_, e) =>
+        {
+            Interlocked.Increment(ref disconnectCount);
+            observedReason = e.Reason;
+        };
+
+        // Fault injection into the receive path: the next record the pump pulls from the DTLS
+        // transport fails the way an undecryptable record (bad MAC) does — the pump must fail
+        // closed instead of dying silently (R16).
+        RudpDtlsTransport transport = ((RudpTlsChannel)channel).TransportForTests;
+        transport.InjectReceiveFault(new IOException("simulated DTLS record decryption failure (bad record MAC)"));
+        transport.InjectRecord(new byte[] { 23, 0xFE, 0xFD, 0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x01, 0x00 });
+
+        await WaitUntilAsync(() => Volatile.Read(ref disconnectCount) > 0, timeoutMs: 5000);
+        Assert.False(session.IsConnected()); // reports not-connected instead of silently dead
+        Assert.Equal(DisconnectReason.Error, observedReason);
+
+        // Exactly one disconnect — the fail-closed path must not notify on top of the close path —
+        // and the receive path stays dead: later records are not delivered.
+        int messagesAfterFault = 0;
+        channel.MessageReceived += _ => Interlocked.Increment(ref messagesAfterFault);
+        transport.InjectRecord(new byte[] { 23, 0xFE, 0xFD, 0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x01, 0x00 });
+
+        await Task.Delay(200);
+        Assert.Equal(1, Volatile.Read(ref disconnectCount));
+        Assert.Equal(0, Volatile.Read(ref messagesAfterFault));
+    }
+
+    /// <summary>
+    /// R18 — a peer that outruns the decrypt pump must not grow memory without bound: exceeding
+    /// <see cref="RudpTlsOptions.MaxPendingRecords"/> / <see cref="RudpTlsOptions.MaxPendingBytes"/>
+    /// fails closed (FlowControl) and the queue stops growing.
+    /// </summary>
+    [Fact]
+    public async Task InboundQueueOverflow_FailsClosed()
+    {
+        using X509Certificate2 certificate = CreateRsaTestCertificate();
+        using RudpListener listener = StartEchoListener(ServerOptions(certificate));
+
+        // The same options object sizes the inbound queue for the whole session, so the caps are
+        // tightened only after the handshake (a tiny cap would abort the handshake itself).
+        RudpTlsOptions clientTls = new()
+        {
+            RemoteCertificateValidation = der => der.AsSpan().SequenceEqual(certificate.GetRawCertData()),
+        };
+        RudpConnector connector = new();
+        Assert.True(await connector.ConnectAsync("127.0.0.1", listener.LocalPort, new RudpTransportOptions { Tls = clientTls }));
+
+        IMessageChannel channel = connector.Channel!;
+        using var session = new RudpSession(channel, new StringConverter(), s => new NullHandler(s));
+        Assert.True(session.IsConnected());
+
+        int disconnectCount = 0;
+        DisconnectReason? observedReason = null;
+        session.Disconnected += (_, e) =>
+        {
+            Interlocked.Increment(ref disconnectCount);
+            observedReason = e.Reason;
+        };
+
+        RudpDtlsTransport transport = ((RudpTlsChannel)channel).TransportForTests;
+        Assert.False(transport.IsFaulted);
+
+        // Below a single record — the next record cannot be queued, so the transport must fail closed.
+        clientTls.MaxPendingRecords = 1;
+        clientTls.MaxPendingBytes = 1;
+
+        byte[] record = new byte[64];
+        transport.InjectRecord(record);
+
+        await WaitUntilAsync(() => Volatile.Read(ref disconnectCount) > 0, timeoutMs: 5000);
+        Assert.True(transport.IsFaulted);
+        Assert.False(session.IsConnected());
+        Assert.Equal(DisconnectReason.FlowControl, observedReason);
+
+        // The queue really stops growing — later records are dropped, not buffered.
+        int pendingAfterFault = transport.PendingRecordCount;
+        for (int i = 0; i < 32; i++)
+        {
+            transport.InjectRecord(record);
+        }
+
+        await Task.Delay(200);
+        Assert.True(
+            transport.PendingRecordCount <= pendingAfterFault,
+            $"the queue grew after the fail-closed overflow ({pendingAfterFault} → {transport.PendingRecordCount})");
+        Assert.Equal(1, Volatile.Read(ref disconnectCount));
+    }
+
+    /// <summary>Minimal handler — the fail-closed tests only observe the session lifecycle.</summary>
+    private sealed class NullHandler : MessageHandler
+    {
+        public NullHandler(ISession session)
+            : base(session)
+        {
+        }
     }
 }

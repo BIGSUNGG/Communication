@@ -3,7 +3,7 @@ project: DS_Communication
 type: guide
 status: stable
 tags: [guide, security, production]
-updated: 2026-09-09
+updated: 2026-11-10
 ---
 
 # Security & Production Checklist
@@ -48,15 +48,52 @@ updated: 2026-09-09
 | ✅ 옵션(RUDP TLS) | **`RudpTransportOptions.Tls`**(DTLS 1.2, BouncyCastle — 2.5.0+) — 연결 확립 후 핸드셰이크 선행 완료(상한 15초, 실패·초과 폐기+슬롯 회수). 서버 `ServerCertificate`(개인 키 포함), 클라는 **핀닝(`RemoteCertificateValidation`) 권장** — `TargetHost` 이름 일치는 2.7.0부터 `AllowNameOnlyCertificateMatch=true` 옵트인 필요(기본 거부 — 자체서명 인증서 MITM 차단, 옵트인해도 유효기간 검사 강제). 검증 수단 없으면 기본 거부. 16,381B 초과 메시지는 `ReliableOrdered`만(청킹·재조립 64MB 상한, 위반 fail-closed). **양단 같은 설정 필요**(와이어 비호환) — [[../05-Decisions/0009-rudp-tls-dtls | ADR 0009]] |
 | ✅ 옵션 | `FrameTimeout`(기본 30초) — 슬로로리스(부분 프레임 끌어안기) 방어 |
 | ✅ 옵션 | `MaxFrameLength`(기본 4MB, 절대 상한 64MB) — 수신 메모리 증폭 방어. 바이트 경로는 프레이머, **메시지 단위 채널(RUDP)은 역직렬화 전 거부**(LiteNetLib 재조립 자체 상한 ≒90MB) |
-| ✅ 옵션 | `MaxConnections` — 연결 고갈 방어. TCP는 수락 후 즉시 닫음, **RUDP는 접속 요청 시점에 슬롯을 예약**해 같은 폴링 배치의 다수 요청이 상한을 함께 넘지 못하게 하고 `Reject()` |
+| ✅ 옵션 | `MaxConnections`(TCP·RUDP 기본 `1000`) — 연결 고갈 방어. TCP는 수락 후 즉시 닫음, **RUDP는 접속 요청 시점에 슬롯을 예약**해 같은 폴링 배치의 다수 요청이 상한을 함께 넘지 못하게 하고 `Reject()` |
 | ✅ 옵션 | RUDP `DisconnectTimeout`(기본 5000ms) — UDP는 스트림 끝이 없어 **half-open 감지의 유일한 신호**. 앱 하트비트와 별개 |
-| ⚠️ 기본값 주의 | RUDP `ConnectionKey` 기본값(`"DS_Communication.RUDP"`)은 **공개 상수**다 — 그대로 두면 키 검증이 사실상 방어 역할을 못 하므로 공개망에서는 앱별 값으로 교체해야 한다(인증 대체는 아님). **기본 키로 서버 시작 시 Trace 경고**가 남는다(키 값 자체는 미노출 — 시크릿 처리) |
+| ⚠️ 기본값 주의 | RUDP `ConnectionKey` 기본값(`"DS_Communication.RUDP"`)은 **공개 상수**다 — **2026-11-10부터 `Tls` 없이 이 기본 키로 서버를 시작하면 `RudpListener.Start()`가 예외로 거부**한다(탈출구: TLS 설정 / 키 교체 / `AllowInsecurePlaintextDefaults=true`). 키 검증은 여전히 인증 대체가 아니므로 공개망에서는 앱별 값으로 교체한다 |
 | ✅ 구조 | RUDP 분할 불가 전송 방식(`Sequenced`·`ReliableSequenced`·`Unreliable`)의 MTU 초과 송신은 와이어에 나가기 전에 `ArgumentException`으로 거부 — 조용한 유실 없음. 단 이 예외는 **세션을 `Disconnected(Error)`로 끊는다**(자기 자신에 대한 서비스 거부 가능성이 있으므로 메시지 크기 상한은 앱이 관리) |
 | ✅ 구조 | 수신 버퍼는 누적 데이터 기준 성장(선언 길이 선할당 없음) |
 | ✅ 구조 | 변형 프레임(길이 0·음수·상한 초과) 수신 시 `InvalidDataException` → 단절(fail-closed) |
 | ✅ 구조 | RUDP 클라이언트 호스트는 **들어오는 접속 요청을 무조건 거부** — 임시 로컬 포트로의 역방향 접속 차단 |
 | ✅ 테스트 | RUDP `MaxConnections` 고갈 공격 회귀 테스트 2건 — ①검증 키로 **핸드셰이크를 완성하지 않는 공격자**(와이어 패킷 직접 구성)가 슬롯을 잡아도 상한 초과 거부가 유지되고 `DisconnectTimeout` 후 슬롯이 반환됨, ②**틀린 키 접속 폭주**가 슬롯 파편을 남기지 않고 이후 정상 수락이 가능 |
 | ⚠️ 앱 책임 | 하트비트·재접속, 인증·세션 관리, 메시지 레벨 속도 제한(방송 증폭), 로그 수집 시 예외 메시지 새니타이즈(공격자 제어 콘텐츠가 Trace에 남을 수 있음) |
+
+## 라이브러리가 강제하는 안전장치 (2026-11-10)
+
+위 체크리스트가 "앱이 옵션으로 켜는" 항목이라면, 아래는 **기본값으로 강제되거나 상한이 걸려 앱이 잊어도 동작하는** 방어선이다. 모두 fail-closed 방향이다.
+
+| 가드 | 동작 | 근거 옵션·기본값 |
+| --- | --- | --- |
+| RUDP 불안전 기본값 거부 | `Tls == null` + 기본 `ConnectionKey` + 옵트인 안 함 → `RudpListener.Start()`가 `InvalidOperationException`(메시지에 탈출구 3종 명시). 업그레이드 후 기존 평문 서버가 즉시 실패하는 것이 의도된 결과다 | `AllowInsecurePlaintextDefaults` = `false` |
+| TLS 프로토콜 하한 | 핸드셰이크가 `SslProtocols.None`(OS 기본)으로 나가지 않고 TLS 1.2 이상을 요구한다 | `TcpTlsOptions.MinimumTlsVersion` = `Tls12` |
+| 접속 수 상한(기본 활성) | TCP `MaxConnections`와 RUDP `MaxConnections`의 기본이 무제한 → **1000**. RUDP는 접속 요청 시점에 슬롯을 예약하므로 한 폴링 배치의 다수 요청이 상한을 함께 넘지 못한다 | TCP·RUDP `MaxConnections` = `1000` |
+| IP당 접속 상한 | 한 호스트가 전체 슬롯을 독점하지 못하게 한다(IPv4-mapped IPv6 정규화 후 집계) | `RudpTransportOptions.MaxConnectionsPerIp`(`null` = 제한 없음) |
+| 핸드셰이크 동시성 상한 | DTLS 핸드셰이크는 전용 long-running 스레드 + 상한(기본 `ProcessorCount*2`) — 폭주·지연 피어로 스레드풀이 고갈되지 않는다 | `MaxConcurrentHandshakes` |
+| 재조립 상한 노출 | LiteNetLib 재조립 상한(기본 ≒90MB)을 프레임 상한 근처로 낮출 수 있다 — 파이프라인 4MB 검사보다 아래 계층의 메모리 증폭을 막는 유일한 수단 | `MaxFragmentsCount`(`null` = LiteNetLib 기본) |
+| DTLS 수신 큐 상한 | 폴링 스레드가 적재하고 세션 펌프가 소비하는 레코드 큐를 개수(256)·바이트(1MB)로 제한 — 초과 시 **조용히 버티지 않고** `FlowControl`로 단절 | `RudpTlsOptions.MaxPendingRecords`/`MaxPendingBytes` |
+| DTLS 펌프 fail-closed | 수신 펌프가 예기치 못한 예외에서 조용히 종료하지 않고 `Disconnected(Error)`로 내린다(이전에는 연결이 살아 있는 채 수신만 영구 정지) | 내부 동작 |
+| 느린 피어 메모리 봉쇄 | 피어별 신뢰 큐가 상한(2048 패킷)에 달하면 그 메시지만 로컬 실패 + `SendFailed` → 앱이 관측하고 세션은 유지된다. 바이트 상한이 아니라 패킷 수인 것은 LiteNetLib이 노출하는 단위가 그것뿐이기 때문 | `MaxPendingReliablePackets` = `2048` |
+| 송신 실패 관측 훅 | 직렬화 실패·빈/초과 페이로드·전송 거부로 격리된 송신이 `MessagePipeline.SendFailed`(`args.Error`)로 올라오고 `SentCount`/`SendFailedCount`/`DroppedCount`가 증가한다 — 방어선은 아니지만 방어선이 작동했는지를 볼 수 있게 한다 | 이벤트·카운터(추가) |
+| 침묵 연결 회수 수단 | `FrameTimeout`(부분 프레임)·`IdleTimeout`(절대 침묵, 옵트인)·TCP keep-alive 기본 활성(60s/15s/4회) — 셋 다 있고, 라이브러리는 정당한 유휴를 끊지 않도록 `IdleTimeout`만 옵트인으로 둔다 | 위 옵션 참조 |
+| 자원 반납 | 세션 생성자에서 `handlerFactory`/파이프라인 부착이 실패하면 채널을 Dispose 후 rethrow(스레드·소켓 잔류 없음), 리스너 `Stop()`/`Dispose()`는 수용 세션까지 끊어 `Disconnected(Local)`을 발행(TCP·RUDP 대칭), 프레임·DTLS 버퍼는 풀로 반납되고 큰 프레임 후 축소된다 | 동작 계약 |
+| IPC 최소 보강 | Windows에서 서버 인스턴스를 `CurrentUserOnly`(같은 계정만 접속)로 생성, 인스턴스 수 상한 지정 가능, 클라 연결 기본 타임아웃 5초 | `IpcListenerOptions.CurrentUserOnly`=`true`, `MaxInstances`=`-1`, `IpcTransportOptions.ConnectTimeout`=`5000` |
+
+### 남아 있는 구멍 (과장 없이)
+
+- DTLS `SecureRandom`은 **여전히 연결당 생성**된다(R13 잔여) — BouncyCastle이 스레드 안전성을 보장하지 않고 인스턴스가 핸드셰이크 이후까지 TLS 객체 안에서 살아남아, 공유하려면 전송 계층 차원의 대여·반납 훅이 필요하다. 핸드셰이크율이 높은 서버에서는 접속당 비용으로 남는다.
+- DTLS 봉투 재조립 상한은 **내부 64MB 상수**다 — `RudpTlsOptions.MaxMessageLength`는 존재하지 않는다. 4MB `MaxFrameLength` 검사는 재조립 뒤에 온다.
+- DTLS 대형 메시지 암호화는 **동기**(BouncyCastle)다 — 한 세션의 큰 메시지가 그 세션의 송신 루프를 점유한다.
+- 라이브러리에 **인증 개념이 없다** — 상한(`MaxConnections`, `MaxConnectionsPerIp`, `MaxConcurrentHandshakes`, `MaxFrameLength`)으로 자원은 묶었지만, 인증 전 역직렬화는 여전히 허용된다.
+
+## 앱이 반드시 이행할 것 (2026-11-10)
+
+라이브러리가 상한과 fail-closed만 제공하지 정책은 제공하지 않는다. 아래 다섯 항목은 앱 코드에서 직접 해야 한다.
+
+1. **업무 메시지 전에 앱 인증 게이트** — 첫 연결에서 토큰/티켓을 제시하게 하고, 인증 성공 전에는 업무 핸들러로 라우팅하지 않는다. 인증 실패는 지연 없이 `Disconnect()`(로그·재시도 허용 전에 노출 시간을 줄인다). 라이브러리에는 "인증된 세션" 상태가 없다 — 세션 상태 플래그를 앱이 가지고 핸들러 입구에서 검사한다.
+2. **메시지 레이트 제한** — 연결·세션당 초당 메시지/바이트 예산을 앱이 센다. `MaxPendingMessages`는 큐 길이일 뿐 속도가 아니며, 방송 증폭(클라 하나가 N개 메시지를 유발)은 라이브러리가 보지 못한다.
+3. **IPC 공유 비밀·피어 계정 확인** — 라이브러리는 **파이프를 이름으로만 주소지정**한다(ACL·인증 없음). 같은 머신의 다른 계정이 이름을 선점하거나 대화를 열 수 있으므로, 앱 프로토콜 첫 메시지에 공유 비밀(또는 예상 프로세스 계정 확인)을 넣는다. `IpcListenerOptions.MaxInstances` 기본이 무제한인 이유와 직결된다 — 이름 선점 방지는 `PipeOptions.FirstPipeInstance`가 netstandard2.1에 없어 라이브러리 몫이 아니다.
+4. **DTLS 대형 메시지 분할** — 암호화가 동기라 큰 페이로드는 세션 송신을 오래 점유한다. 16,381B 청킹 상한은 `ReliableOrdered`만 가능하고 봉투 상한도 내부 64MB 상수이므로, 앱이 메시지를 작게 유지하거나 큰 데이터는 조각내어 보낸다.
+5. **`IdleTimeout`은 앱 하트비트와 함께 켜기** — 라이브러리는 정당한 유휴 세션(로그인 화면·일시정지)을 끊지 않으려고 기본을 옵트인으로 두었다. 침묵 연결 회수를 원하면 `IdleTimeout`을 설정하고, 동시에 앱 ping 간격을 그보다 촘촘하게 잡아 살아 있는 세션이 끊기지 않게 한다(TCP는 keep-alive가 기본 활성이나 앱 건강성과는 무관하다).
 
 ## 관련
 

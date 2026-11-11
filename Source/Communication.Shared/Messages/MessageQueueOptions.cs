@@ -9,6 +9,8 @@ public sealed class MessageQueueOptions
     private int _coalesceLimitBytes = 64 * 1024;
     private TimeSpan? _frameTimeout = TimeSpan.FromSeconds(30);
     private int _maxFrameLength = 4 * 1024 * 1024;
+    private int _initialReceiveBufferSize = 16 * 1024;
+    private TimeSpan? _idleTimeout;
 
     /// <summary>
     /// Backpressure cap for the send queue. When the cap is reached, sends await asynchronously
@@ -95,6 +97,45 @@ public sealed class MessageQueueOptions
             }
 
             _maxFrameLength = value;
+        }
+    }
+
+    /// <summary>
+    /// Absolute silence deadline for byte-stream connections: if **no bytes at all** arrive for this
+    /// long, the session is disconnected with <c>DisconnectReason.Timeout</c>. This is the library
+    /// counterpart of <see cref="FrameTimeout"/> (which only measures a frame already in progress) and
+    /// closes the silent-connection slot hoarding path: a peer that connects and never sends is reaped
+    /// without application heartbeats. <c>null</c> or <see cref="TimeSpan.Zero"/> disables it.
+    /// Default: <c>null</c> (opt-in) because a legitimately idle session (login screen, paused client)
+    /// must not be dropped by the library — enable it together with an application heartbeat.
+    /// </summary>
+    public TimeSpan? IdleTimeout
+    {
+        get => _idleTimeout;
+        set
+        {
+            if (value < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(value));
+            _idleTimeout = value;
+        }
+    }
+
+    /// <summary>
+    /// Initial per-connection receive buffer size (bytes). The buffer grows up to
+    /// <see cref="MaxFrameLength"/> and shrinks back after a large frame completes. Default
+    /// <c>16KB</c> — raise it for connections that carry mostly large frames, lower it to save
+    /// memory per connection.
+    /// </summary>
+    public int InitialReceiveBufferSize
+    {
+        get => _initialReceiveBufferSize;
+        set
+        {
+            if (value <= 0 || value > _maxFrameLength)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value));
+            }
+
+            _initialReceiveBufferSize = value;
         }
     }
 }

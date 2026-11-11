@@ -127,9 +127,9 @@ async Task RunClientAsync(CancellationToken ct)
 | `event Accepted` → `Action<IByteChannel>?` | fires per accepted connection. The **latest** subscriber is read on every accept — subscribing after `Start` still receives channels. An accepted connection with no subscriber is disposed immediately (no leak) and accepting continues |
 | `LocalEndpoint` → `EndPoint?` | bound endpoint (null before start) |
 | `ActiveConnectionCount` → `int` | current accepted-connection count (basis for `MaxConnections`) |
-| `Stop()` / `Dispose()` | stop accepting; existing established sessions are unaffected (they own their channels) |
+| `Stop()` / `Dispose()` | stop accepting **and stop the sessions accepted through this listener** — each running session receives `Disconnected(Local)` and its channel is closed (symmetric with `RudpListener.Stop()`, 2026-11-10). Sessions the app created over channels from *another* listener/connector are untouched |
 
-Session creation is always the app's job — do it synchronously inside `Accepted` (TCP's stream buffering makes later creation safe for data, but the callback pattern keeps ownership unambiguous).
+Session creation is always the app's job — do it synchronously inside `Accepted` (TCP's stream buffering makes later creation safe for data, but the callback pattern keeps ownership unambiguous). If the `TcpSession` constructor fails (e.g. `handlerFactory` throws), the session disposes the channel and rethrows — the socket and the `MaxConnections` slot are returned, not leaked.
 
 `MaxConnections` (see options): excess accepted sockets are closed immediately and never surface via `Accepted`; slots free when the channel is disposed.
 
@@ -163,8 +163,8 @@ Given to `TcpConnector.ConnectAsync(..., options)` and `TcpListener.Start(option
 | Option | Default | Effect |
 | --- | --- | --- |
 | `NoDelay` | `true` | sets TCP_NODELAY on connect/accept sockets. Keep it: the pipeline already coalesces queued frames into batched writes (`CoalesceLimitBytes`), so Nagle would only add latency. `false` leaves the OS default |
-| `KeepAlive` | `null` | `SocketKeepAliveOptions` — OS keep-alive probing; see below |
-| `MaxConnections` | `null` | concurrent-accept cap for the listener. Excess accepted sockets are closed immediately and never appear via `Accepted`; `ActiveConnectionCount` exposes the count; slots free on channel dispose. `0`/negative → `ArgumentOutOfRangeException` |
+| `KeepAlive` | enabled — `IdleTime` 60 s, `Interval` 15 s, `RetryCount` 4 | `SocketKeepAliveOptions` — OS keep-alive probing. **Default changed to enabled (2026-11-10)**: the OS now reaps dead peers; a live-but-idle connection is unaffected (no probes while traffic flows). Assign `null` to disable, or a custom instance to tune; see below |
+| `MaxConnections` | `1000` | concurrent-accept cap for the listener. **Default changed from `null` (unlimited) to `1000` (2026-11-10)**. Excess accepted sockets are closed immediately and never appear via `Accepted`; `ActiveConnectionCount` exposes the count; slots free on channel dispose. Assign `null` explicitly for unlimited. `0`/negative → `ArgumentOutOfRangeException` |
 | `ConnectTimeout` | `null` (OS default) | bounds the whole connect attempt — without it a black-holed host can hang on OS SYN retries (~21 s on Windows). Expiry → `ConnectAsync` returns `false`; independent of the `CancellationToken`. `0`/negative → `ArgumentOutOfRangeException` |
 | `Tls` | `null` (plain) | `TcpTlsOptions`; see TLS section |
 
@@ -175,9 +175,11 @@ Given to `TcpConnector.ConnectAsync(..., options)` and `TcpListener.Start(option
 | `Enabled` | apply SO_KEEPALIVE-style probing |
 | `IdleTime` | idle time before the first probe (OS-supported fields only) |
 | `Interval` | spacing between probes (OS-supported fields only) |
+| `RetryCount` | unanswered probes before the OS gives up on the connection (OS-supported fields only) |
 
 - Applied via Windows `SIO_KEEPALIVE_VALS` IOControl, Linux raw options (`TCP_KEEPIDLE`=4 / `TCP_KEEPINTVL`=5), macOS idle `TCP_KEEPALIVE`(=16). **Unsupported fields are silently ignored** — a platform note, not an error.
-- It is a half-open-detection **assist** only: OS probing cannot tell a dead peer from an idle one in every topology, and it says nothing about application health. Keep an app-level ping message (see `communication-shared` § reconnect/heartbeat).
+- **Default is an enabled instance** (`IdleTime` 60 s, `Interval` 15 s, `RetryCount` 4) since 2026-11-10; `null` restores the old "no keep-alive" behavior.
+- It is a half-open-detection **assist** only: OS probing cannot tell a dead peer from an idle one in every topology, and it says nothing about application health. Keep an app-level ping message (see `communication-shared` § reconnect/heartbeat). To reap *silent but alive* connections, set `MessageQueueOptions.IdleTimeout` together with that heartbeat.
 
 ## TLS — `TcpTlsOptions` (SslStream)
 
@@ -189,6 +191,8 @@ Set `TcpTransportOptions.Tls` on both ends. The handshake completes **before any
 | `TargetHost` | `null` → uses `ConnectAsync`'s `host` | client-side SNI/name validation target; empty string refused |
 | `RemoteCertificateValidation` | `null` = OS validation (chain + name match; self-signed rejected) | client-side custom validation callback. **An always-true callback is forbidden (MITM)** — accept self-signed only via fingerprint matching |
 | `HandshakeTimeout` | 15000 | slowloris defense; `0`/negative refused. Client: timeout confirms connect failure (`false`). Server: connection dropped, accepting continues |
+| `MinimumTlsVersion` | `SslProtocols.Tls12` | **new (2026-11-10)** — protocol floor handed to the handshake. Previously `SslProtocols.None` (OS default, which may still allow older protocols) was passed through; raise it to `Tls13` only if every peer supports it |
+| `CheckCertificateRevocation` | `false` | **new (2026-11-10)** — revocation (CRL/OCSP) checking, previously hardcoded off. Leave it off when you pin (`RemoteCertificateValidation`): fetching revocation lists affects handshake latency and can fail without network reachability |
 
 ### Failure semantics
 
@@ -250,12 +254,12 @@ All shared-layer throws (converter/handler/pipeline/session) apply unchanged —
 | --- | --- |
 | Clean peer close (FIN/EOF) | `Disconnected(Remote)` |
 | I/O error, reset | `Disconnected(Error)` with `Exception` attached |
-| Incomplete frame past `FrameTimeout` (30 s) | `Disconnected(Timeout)` (idle connections exempt) |
+| Incomplete frame past `FrameTimeout` (30 s) | `Disconnected(Timeout)` (fully idle connections exempt; set `IdleTimeout` to cover those) |
 | Malformed frame (length `<= 0`, over `MaxFrameLength`), deserialization failure | `Disconnected(Error)` (fail-closed) |
 | Connect timeout / refusal / TLS rejection | `ConnectAsync` → `false` (not an exception) |
 | Cancellation token fired during connect | `OperationCanceledException` |
 | Send after disconnect | **faulted Task** (`InvalidOperationException`), never a sync throw |
-| Serialization failure | only that item's flush faults; loop continues; session stays connected |
+| Serialization failure | only that item's flush faults; loop continues; session stays connected (`MessagePipeline.SendFailed` reports it on a hand-built pipeline) |
 | Handler throws | traced and isolated; receive loop continues |
 
 ## Wrong usage → symptom → fix
@@ -274,7 +278,8 @@ All shared-layer throws (converter/handler/pipeline/session) apply unchanged —
 ## Advanced
 
 - **Coalescing + NoDelay**: queued frames are batched up to `CoalesceLimitBytes` (65,536) into single writes; `NoDelay = true` ships each batch immediately. This combination is why the library turns Nagle off by default.
-- **Keep-alive tuning**: `IdleTime`/`Interval` only apply where the OS supports them; verify per target platform rather than assuming.
+- **Keep-alive tuning**: keep-alive is on by default (60 s/15 s/4); `IdleTime`/`Interval`/`RetryCount` only apply where the OS supports them, so verify per target platform rather than assuming. `null` disables it.
+- **`Stop()` now stops sessions**: since 2026-11-10 a listener `Stop()`/`Dispose()` also disconnects the sessions accepted through it (`Disconnected(Local)`). Do not rely on surviving listener shutdown — close sessions first if you need a graceful send.
 - **Session-level tuning**: pass `MessageQueueOptions` as the last `TcpSession` argument —
 
 ```csharp
@@ -289,7 +294,7 @@ var session = new TcpSession(channel, converter, s => new ChatHandler(s), new Me
 
 - **Accept-loop monitoring**: `listener.ActiveConnectionCount` reflects the `MaxConnections` basis — log it to watch for connection-exhaustion attempts; excess accepts are closed before you ever see them.
 - **Threading**: the receive loop reads the channel on one path; handlers run on the pipeline's dispatch queue (or inline when `InlineDispatch = true`). `Accepted` handlers run on the accept loop — keep them fast, create the session and return.
-- **Production checklist (TCP-specific)**: TLS on for anything non-local; validate certificates (never always-true); `MaxConnections` as a connection-exhaustion defense; `ConnectTimeout` to bound black-holed connects; sanitize exception text in logs (peer-controlled content appears in `Exception.Message`).
+- **Production checklist (TCP-specific)**: TLS on for anything non-local (floor `MinimumTlsVersion = Tls12` by default); validate certificates (never always-true); `MaxConnections` is now `1000` — raise or lower it deliberately; `ConnectTimeout` to bound black-holed connects; `IdleTimeout` + app heartbeat if silent connections must be reaped; sanitize exception text in logs (peer-controlled content appears in `Exception.Message`).
 - **Reconnect**: full canonical loop in `communication-shared` § Advanced — swap `CreateConnector`/`CreateSession` for the TCP types above.
 
 ## Related skills

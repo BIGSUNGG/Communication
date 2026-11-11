@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,9 +26,16 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
     private const int DatagramLimit = 65_507; // max UDP datagram — record size cap
 
     private readonly RudpMessageChannel _channel;
+    private readonly RudpTlsOptions _options;
     private readonly ConcurrentQueue<byte[]> _inbound = new();
     private readonly SemaphoreSlim _available = new(0);
+    private readonly object _inboundGate = new(); // guards the queued-record accounting (R18)
     private volatile bool _closed;
+    private int _pendingRecords; // records queued for decryption — a real counter, not a queue length guess (R18)
+    private int _pendingBytes;
+    private int _faulted; // 0 = healthy, 1 = failed closed (inbound cap exceeded)
+    private long _lastFaultLogTick; // throttles repeated overflow logs (once per second)
+    private Exception? _injectedReceiveFault; // test seam — the next Receive throws this instead of serving a record
 
     /// <summary>
     /// Delivery method to apply to the next sent record. The wrapped channel sets it right
@@ -36,9 +44,10 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
     /// </summary>
     private RudpDeliveryMethod? _nextDelivery;
 
-    internal RudpDtlsTransport(RudpMessageChannel channel)
+    internal RudpDtlsTransport(RudpMessageChannel channel, RudpTlsOptions options)
     {
-        _channel = channel;
+        _channel = channel ?? throw new ArgumentNullException(nameof(channel));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
         _channel.MessageReceived += OnRecordReceived;
         _channel.TransportDisconnected += OnTransportDisconnected;
     }
@@ -61,10 +70,21 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
     /// </summary>
     public virtual int Receive(Span<byte> buffer, int waitMillis)
     {
+        if (Interlocked.Exchange(ref _injectedReceiveFault, null) is { } injectedFault)
+        {
+            throw injectedFault; // test seam — the receive path fails exactly as a decryption/MAC failure would
+        }
+
         while (true)
         {
             if (_inbound.TryDequeue(out byte[]? record))
             {
+                lock (_inboundGate)
+                {
+                    _pendingRecords--; // the record left the queue — its bytes no longer count against the cap
+                    _pendingBytes -= record.Length;
+                }
+
                 int n = Math.Min(buffer.Length, record.Length);
                 record.AsSpan(0, n).CopyTo(buffer);
                 return n;
@@ -163,18 +183,53 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
     /// </summary>
     internal bool HasPendingData => !_inbound.IsEmpty;
 
+    /// <summary>Whether the transport failed closed (inbound cap exceeded) — the receive pump exits on this flag instead of draining.</summary>
+    internal bool IsFaulted => Volatile.Read(ref _faulted) != 0;
+
+    /// <summary>Records currently queued for decryption — the real accounting behind <see cref="RudpTlsOptions.MaxPendingRecords"/>.</summary>
+    internal int PendingRecordCount => Volatile.Read(ref _pendingRecords);
+
+    /// <summary>Test seam — pushes a raw record through the same inbound path as the wire (overflow coverage).</summary>
+    internal void InjectRecord(ReadOnlyMemory<byte> record) => OnRecordReceived(record);
+
+    /// <summary>Test seam — makes the next <see cref="Receive(Span{byte},int)"/> throw, so the receive-pump fail-closed path can be covered deterministically.</summary>
+    internal void InjectReceiveFault(Exception error) => _injectedReceiveFault = error;
+
     /// <summary>Called by the wrapped channel's send under its lock — sets the delivery method applied to the next record.</summary>
     internal void SetNextDelivery(RudpDeliveryMethod? method) => _nextDelivery = method;
 
     private void OnRecordReceived(ReadOnlyMemory<byte> record)
     {
-        if (_closed)
+        bool overflow;
+        lock (_inboundGate)
         {
-            return; // late record after close — drop it without signaling the disposed semaphore
+            if (_closed || _faulted != 0)
+            {
+                return; // closed or already failed closed — a faulted transport ignores further records instead of growing
+            }
+
+            // The caps apply per record: enqueuing this one must not push the queue over either limit.
+            overflow = _pendingRecords >= _options.MaxPendingRecords
+                || _pendingBytes + record.Length > _options.MaxPendingBytes;
+            if (!overflow)
+            {
+                _pendingRecords++;
+                _pendingBytes += record.Length;
+
+                // The payload is valid only inside the callback (IMessageChannel contract) — copy to take ownership.
+                _inbound.Enqueue(record.ToArray());
+            }
         }
 
-        // The payload is valid only inside the callback (IMessageChannel contract) — copy to take ownership.
-        _inbound.Enqueue(record.ToArray());
+        if (overflow)
+        {
+            // Fail-closed: the peer outran the decrypt pump — stop accepting records and disconnect
+            // instead of buffering without bound. Notified outside the lock (the callback tears the
+            // session down, which must never run while the queue lock is held).
+            FailClosed(record.Length);
+            return;
+        }
+
         try
         {
             _available.Release();
@@ -183,6 +238,38 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
         {
             // Disposal race window (Dispose between the closed check and Release) — quietly dropped with the late record.
         }
+    }
+
+    /// <summary>
+    /// Stops accepting records and reports the overflow as a transport disconnect
+    /// (<see cref="SharedDisconnectReason.FlowControl"/>) exactly once, then closes the
+    /// transport so the receive pump exits (R18).
+    /// </summary>
+    private void FailClosed(int recordLength)
+    {
+        if (Interlocked.Exchange(ref _faulted, 1) != 0)
+        {
+            return; // exactly one notification per transport
+        }
+
+        long now = DateTime.UtcNow.Ticks;
+        long last = Interlocked.Read(ref _lastFaultLogTick);
+        if (now - last >= TimeSpan.TicksPerSecond && Interlocked.CompareExchange(ref _lastFaultLogTick, now, last) == last)
+        {
+            Trace.TraceError(
+                $"RUDP DTLS inbound queue exceeded its cap ({_options.MaxPendingRecords} records / {_options.MaxPendingBytes} bytes, next record {recordLength} bytes) — closing the transport (fail-closed).");
+        }
+
+        try
+        {
+            Close(); // releases the wait so the pump wakes up, then observes IsFaulted and exits
+        }
+        catch (ObjectDisposedException)
+        {
+            return; // already torn down locally — the dispose path owns the notification
+        }
+
+        _channel.NotifyTransportDisconnected(SharedDisconnectReason.FlowControl);
     }
 
     private void OnTransportDisconnected(SharedDisconnectReason _) => Close();

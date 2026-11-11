@@ -8,6 +8,7 @@ namespace Communication.IPC.Stream;
 /// <summary>
 /// Named-pipe session. Created by the app directly on top of a channel —
 /// <c>new IpcSession(connector.Channel!, converter, s => new MyHandler(s))</c>.
+/// If construction fails, the channel passed in is disposed.
 /// </summary>
 public class IpcSession : Session
 {
@@ -25,6 +26,29 @@ public class IpcSession : Session
         if (converter is null) throw new ArgumentNullException(nameof(converter));
         if (handlerFactory is null) throw new ArgumentNullException(nameof(handlerFactory));
 
-        AttachPipeline(new MessagePipeline(channel, converter, handlerFactory(this), queueOptions));
+        try
+        {
+            AttachPipeline(new MessagePipeline(channel, converter, handlerFactory(this), queueOptions));
+        }
+        catch
+        {
+            // The session never became usable, so the pipe handle (and the listener's cap slot) must
+            // not leak. Give it back before the original exception propagates — `throw;` keeps the stack.
+            DisposeChannelQuietly(channel);
+            throw;
+        }
+    }
+
+    /// <summary>Closes the channel without masking the original construction failure.</summary>
+    private static void DisposeChannelQuietly(IByteChannel channel)
+    {
+        try
+        {
+            channel.Dispose();
+        }
+        catch
+        {
+            // A close failure must not replace the exception the caller has to see.
+        }
     }
 }

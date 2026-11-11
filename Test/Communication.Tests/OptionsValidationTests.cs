@@ -31,6 +31,52 @@ public class OptionsValidationTests
     public void RudpTransportOptions_MaxConnections_RejectsNonPositive(int value)
         => Assert.Throws<ArgumentOutOfRangeException>(() => new RudpTransportOptions { MaxConnections = value });
 
+    /// <summary>
+    /// Safe-by-default option surface (R3/R4/R5/R7): the public-internet ceilings are on out of the
+    /// box, the insecure plaintext opt-in is off, and the LiteNetLib reassembly default is left
+    /// alone unless the app asks. (A regression that flips a default is a security regression.)
+    /// </summary>
+    [Fact]
+    public void RudpTransportOptions_Defaults_AreSafe()
+    {
+        var options = new RudpTransportOptions();
+        Assert.Equal(RudpTransportOptions.DefaultMaxConnections, options.MaxConnections);
+        Assert.Equal(1000, options.MaxConnections);
+        Assert.Null(options.MaxConnectionsPerIp); // no per-address ceiling by default
+        Assert.Equal(RudpTransportOptions.DefaultMaxPendingReliablePackets, options.MaxPendingReliablePackets);
+        Assert.Equal(2048, options.MaxPendingReliablePackets);
+        Assert.False(options.AllowInsecurePlaintextDefaults); // plaintext + public default key must fail closed
+        Assert.Null(options.MaxFragmentsCount); // LiteNetLib's reassembly cap stays untouched
+    }
+
+    [Fact]
+    public void RudpTransportOptions_ExplicitNull_StillAllowed()
+    {
+        // The ceilings default to values but can be lifted explicitly (null = unlimited/off).
+        var options = new RudpTransportOptions { MaxConnections = null, MaxPendingReliablePackets = null };
+        Assert.Null(options.MaxConnections);
+        Assert.Null(options.MaxPendingReliablePackets);
+        Assert.Equal(4, new RudpTransportOptions { MaxConnectionsPerIp = 4, MaxFragmentsCount = 4 }.MaxConnectionsPerIp);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void RudpTransportOptions_MaxConnectionsPerIp_RejectsNonPositive(int value)
+        => Assert.Throws<ArgumentOutOfRangeException>(() => new RudpTransportOptions { MaxConnectionsPerIp = value });
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void RudpTransportOptions_MaxPendingReliablePackets_RejectsNonPositive(int value)
+        => Assert.Throws<ArgumentOutOfRangeException>(() => new RudpTransportOptions { MaxPendingReliablePackets = value });
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public void RudpTransportOptions_MaxFragmentsCount_RejectsNonPositive(int value)
+        => Assert.Throws<ArgumentOutOfRangeException>(() => new RudpTransportOptions { MaxFragmentsCount = value });
+
     [Theory]
     [InlineData(0)]
     [InlineData(-100)]

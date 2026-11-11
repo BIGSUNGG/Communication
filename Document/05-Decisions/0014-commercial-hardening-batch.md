@@ -1,7 +1,7 @@
 ---
 project: DS_Communication
 type: adr
-status: draft
+status: stable
 tags: [hardening, security, performance, structure, defaults]
 updated: 2026-11-10
 ---
@@ -10,7 +10,7 @@ updated: 2026-11-10
 
 ## Status
 
-draft — 구현 진행 중. 각 항목은 리뷰 라운드에서 CLEAN 판정 후 `[해결]`/`[수용]`으로 확정한다.
+stable (2026-11-10) — 배치 구현 완료. `dotnet test -c Release` 187 통과. 설계와 달라진 부분은 아래 `구현 편차`에 남겼다. 항목별 해결·잔여 판정은 [[../_meta/Changelog|Changelog]] 2026-11-10 섹션을 본다.
 
 ## Context
 
@@ -71,13 +71,22 @@ draft — 구현 진행 중. 각 항목은 리뷰 라운드에서 CLEAN 판정 �
 ### `[수용]` 후보 (코드 수정 대신 근거·가이드)
 
 - **R4의 "인증 전 역직렬화"** — 앱 인증 경계는 라이브러리에 없다. 라이브러리는 상한(`MaxConnections`, `MaxConnectionsPerIp`, `MaxConcurrentHandshakes`, `MaxFrameLength`)을 제공하고, 인증 전 허용 메시지 제한·레이트 제한은 앱 책임으로 `Security` 가이드에 구체 예시와 함께 명시한다.
-- **R8 대형 메시지 동기 암호화** — DTLS 레코드 청킹 비용은 BC 구현 제약이다. `MaxMessageLength` 상한과 "대형 메시지는 앱이 분할" 가이드로 수용한다.
+- **R8 대형 메시지 동기 암호화** — DTLS 레코드 청킹 비용은 BC 구현 제약이다. 상한 노출은 하지 못했고(`구현 편차` 3) "대형 메시지는 앱이 분할" 가이드로 수용한다.
 
 ## Consequences
 
-- 기본값이 바뀌는 항목: `TcpTransportOptions.KeepAlive`(활성), `TcpTlsOptions.MinimumTlsVersion`(TLS 1.2), `IpcTransportOptions.ConnectTimeout`(5초), `RudpTransportOptions.MaxConnections`(1000), `RudpListener` 평문 기본 키 사용 시 예외. 모두 Changelog·README·스킬에 명시한다.
+- 기본값이 바뀌는 항목: `TcpTransportOptions.KeepAlive`(활성), `TcpTransportOptions.MaxConnections`(1000), `TcpTlsOptions.MinimumTlsVersion`(TLS 1.2), `IpcTransportOptions.ConnectTimeout`(5초), `RudpTransportOptions.MaxConnections`(1000), `RudpListener` 평문 기본 키 사용 시 예외. 모두 Changelog·README·스킬에 명시한다.
 - 새 옵션이 늘어나지만 각 옵션은 위험 하나의 봉쇄 수단이며 기본값이 안전한 쪽이다.
 - `[수용]` 항목은 코드로 봉쇄되지 않으므로 `Security` 가이드에서 앱 의무로 명시한다: 인증 게이트, 레이트 제한, 대형 메시지 분할, IPC 공유 비밀.
+
+## 구현 편차
+
+이 ADR의 설계와 실제 구현이 갈린 부분 — 구현이 옳은 이유를 같이 남긴다.
+
+1. **IPC 이름 선점(anti-squat) 불가** — R19는 `MaxInstances=1` + `PipeOptions.FirstPipeInstance`로 이름을 원자적으로 선점하는 계획이었지만, **`FirstPipeInstance`가 netstandard2.1에 없다**. 대신 (a) `IpcListenerOptions.CurrentUserOnly = true`(Windows, 같은 계정만 접속) + (b) 앱 핸드셰이크(공유 비밀·피어 계정 확인)로 이름 선점·스푸핑 위험을 메운다. `MaxInstances` 기본은 **무제한(`-1`)** — 1로 두면 다중 클라이언트 IPC 서버가 직렬화되어 옵트인이 아닌 제약이 된다.
+2. **R13(핸드셰이크 `SecureRandom` 캐싱) 이연** — 설계는 서버 인스턴스당 1회 생성·재사용이었지만, **BouncyCastle이 `SecureRandom`의 스레드 안전성을 문서로 보장하지 않고** 인스턴스가 핸드셰이크 종료 후에도 TLS crypto 객체 안에서 살아남아 동시 접근이 생길 수 있다. 안전한 공유는 전송 계층 차원의 대여·반납 훅을 전제로 하므로 이 배치에서는 보류하고 **잔여**로 둔다(이유는 코드에 기록).
+3. **R7의 DTLS 봉투 상한 미노출** — 설계는 `RudpTlsOptions.MaxMessageLength`(기본 4MB)로 봉투 재조립 상한을 노출하는 계획이었지만, 재조립 상한은 여전히 `RudpTlsChannel` 내부 **64MB 상수**다. 공개 옵션이 된 것은 LiteNetLib 계층의 `RudpTransportOptions.MaxFragmentsCount`뿐이며, DTLS 경로의 대형 메시지는 앱이 분할하는 정책(R8)으로 흡수한다.
+4. **R5의 바이트 상한 미구현** — 설계는 `MessageQueueOptions.MaxPendingBytes`(직렬화 바이트 상한)였으나, 이 배치에서는 **피어별 신뢰 큐 패킷 수**(`MaxPendingReliablePackets` = 2048)와 `SendFailed` 관측으로만 봉쇄했다. LiteNetLib이 바이트를 노출하지 않는 것이 직접 이유이며, 파이프라인 공통 바이트 예산은 남은 작업이다.
 
 ## 관련
 

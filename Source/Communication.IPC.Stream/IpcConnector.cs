@@ -12,6 +12,10 @@ namespace Communication.IPC.Stream;
 /// On success, exposes <see cref="Channel"/>.
 /// </summary>
 /// <remarks>
+/// <b>Trust limitation — the connector addresses the pipe by name only and never verifies the
+/// server's identity</b>: any process that can open the name (or pre-create it before the server
+/// starts) is indistinguishable from the intended server, so authentication is the application's
+/// responsibility (a shared-secret handshake over the pipe, plus an OS-level ACL on the server).
 /// <b>At most one <see cref="ConnectAsync"/> at a time per connector instance</b> (single
 /// flight) — concurrent calls are not protected. A reconnection loop should await each
 /// attempt sequentially or create a fresh instance.
@@ -22,11 +26,18 @@ public sealed class IpcConnector
     public IByteChannel? Channel { get; private set; }
 
     /// <returns>Whether the connection succeeded. Cancellation throws <see cref="OperationCanceledException"/>.</returns>
+    /// <remarks>
+    /// With <paramref name="options"/> <c>null</c>, a fresh <see cref="IpcTransportOptions"/> is used — so
+    /// the default <see cref="IpcTransportOptions.ConnectTimeout"/> (5s) applies to the plain overload
+    /// too, and an absent pipe fails the connect instead of hanging.
+    /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="pipeName"/> is <c>null</c>.</exception>
     public async Task<bool> ConnectAsync(string pipeName, IpcTransportOptions? options = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (pipeName is null) throw new ArgumentNullException(nameof(pipeName));
+
+        IpcTransportOptions effective = options ?? new IpcTransportOptions();
 
         // If a previous attempt's channel were left in place, a failed retry would still
         // expose a stale (already disposed) channel — cleared at attempt start to honor the
@@ -50,7 +61,7 @@ public sealed class IpcConnector
                 }
             });
 
-            int timeout = options?.ConnectTimeout ?? Timeout.Infinite;
+            int timeout = effective.ConnectTimeout ?? Timeout.Infinite;
             await Task.Run(() => client.Connect(timeout), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception) when (cancellationToken.IsCancellationRequested)

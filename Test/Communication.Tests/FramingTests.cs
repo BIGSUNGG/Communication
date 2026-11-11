@@ -167,6 +167,51 @@ public class FramingTests
         Assert.True(reader.BufferCapacity <= 2 * (payload.Length + 4), "Exceeded the accumulated-size growth cap (2x)");
     }
 
+    /// <summary>
+    /// R20 pin: one oversized frame must not pin the grown buffer for the lifetime of the
+    /// connection. After the large frame is consumed the buffer drops back to the configured
+    /// initial size, and the next frame still reassembles correctly on the smaller buffer.
+    /// </summary>
+    [Fact]
+    public async Task LargeFrame_ShrinksBufferAfterConsumption()
+    {
+        const int initial = 4096; // >= the reader's minimum read window, so the shrunken buffer is stable
+        var channel = new FakeByteChannel();
+        byte[] payload = new byte[initial * 16]; // well over initial * 8 — forces the growth path
+        new Random(17).NextBytes(payload);
+        FeedFrame(channel, payload);
+        FeedFrame(channel, "after-shrink"u8);
+
+        using var reader = new LengthPrefixFrameReader(channel, frameTimeout: null, initialReceiveBufferSize: initial);
+
+        ReadOnlyMemory<byte> large = await reader.ReadFrameAsync();
+        Assert.Equal(payload, large.ToArray());
+        Assert.True(
+            reader.BufferCapacity <= initial * 4,
+            $"Buffer is {reader.BufferCapacity} bytes — it did not shrink back after the large frame was consumed");
+
+        // The shrunken buffer must keep reading the stream correctly (no lost/duplicated bytes), and
+        // the array replaced by the shrink goes back to the pool instead of leaking.
+        Assert.Equal("after-shrink"u8.ToArray(), (await reader.ReadFrameAsync()).ToArray());
+        Assert.True(reader.ReturnedBufferCount >= 1, "The replaced buffer was never returned to the pool");
+    }
+
+    /// <summary>R10 pin: the rented accumulation buffer is returned to the pool on dispose — exactly once, even on a double dispose.</summary>
+    [Fact]
+    public void Dispose_ReturnsRentedBuffer()
+    {
+        var channel = new FakeByteChannel();
+        var reader = new LengthPrefixFrameReader(channel, frameTimeout: TimeSpan.FromSeconds(1));
+
+        Assert.True(reader.BufferCapacity > 0, "The reader should start with a rented buffer");
+
+        reader.Dispose();
+        reader.Dispose(); // double dispose must not throw and must not return the same array twice
+
+        Assert.Equal(0, reader.BufferCapacity); // the rented array is gone — the reader keeps no pooled memory
+        Assert.Equal(1, reader.ReturnedBufferCount); // handed back exactly once
+    }
+
     [Fact]
     public async Task PartialFrame_ExceedingFrameTimeout_ThrowsTimeout()
     {
@@ -252,6 +297,15 @@ public class FramingTests
         Assert.Equal(4 * 1024 * 1024, options.MaxFrameLength);
         Assert.Throws<ArgumentOutOfRangeException>(() => { options.MaxFrameLength = 0; });
         Assert.Throws<ArgumentOutOfRangeException>(() => { options.MaxFrameLength = LengthPrefixFramer.MaxFrameLength + 1; });
+    }
+
+    [Fact]
+    public void InitialReceiveBufferSize_DefaultIs16KB_AndRejectsOutOfRange()
+    {
+        var options = new MessageQueueOptions();
+        Assert.Equal(16 * 1024, options.InitialReceiveBufferSize);
+        Assert.Throws<ArgumentOutOfRangeException>(() => { options.InitialReceiveBufferSize = 0; });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { options.InitialReceiveBufferSize = options.MaxFrameLength + 1; });
     }
 
     [Fact]

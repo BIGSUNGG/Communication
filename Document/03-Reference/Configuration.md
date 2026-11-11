@@ -3,7 +3,7 @@ project: DS_Communication
 type: reference
 status: draft
 tags: [reference, configuration]
-updated: 2026-10-01
+updated: 2026-11-10
 ---
 
 # Configuration
@@ -19,6 +19,8 @@ updated: 2026-10-01
 | `CoalesceLimitBytes` | 바이트 채널 송신 시 한 번의 write로 묶는 배치 상한(바이트); 상한 도달 시 즉시 전송 — 배치는 상한 후 최대 1프레임 초과 허용 | `65_536` |
 | `FrameTimeout` | 수신 프레임 완료 마감(슬로로리스 방어). 프레임의 **첫 바이트 도착 순간** 시작, 마감 내 미완성 시 `DisconnectReason.Timeout` 단절. 완전 유휴 연결(바이트 0)은 대상 아님 — 하트비트는 앱 책임. `null`/`TimeSpan.Zero`로 비활성화 | `30초` |
 | `MaxFrameLength` | 단일 프레임 길이 상한(바이트). 초과 프레임은 송신에서 **격리**(해당 항목만 플러시 예외), 수신에서 **거부**(`Error` 단절) — **메시지 단위 채널(RUDP) 수신에도 동일 적용**(LiteNetLib 재조립 자체 상한 ≒90MB라 역직렬화 전 거부). 절대 상한 `LengthPrefixFramer.MaxFrameLength`(64MB) — 초과 값은 설정 시 거부. 필요 시 앱이 상향 | `4MB` |
+| `IdleTimeout` | **신규(2026-11-10)** — 바이트 스트림의 **절대 침묵 마감**. 이 시간 동안 바이트가 하나도 도착하지 않으면 `DisconnectReason.Timeout` 단절. `FrameTimeout`(이미 시작된 프레임만 측정)의 짝이며, 연결만 맺고 아무것도 보내지 않는 침묵 연결 점유를 회수한다. `null`/`TimeSpan.Zero` 비활성 — **기본이 옵트인인 이유**: 정당하게 유휴한 세션(로그인 화면·일시정지 클라이언트)을 라이브러리가 끊으면 안 되므로, 켤 때는 앱 하트비트와 함께 켠다 | `null`(옵트인) |
+| `InitialReceiveBufferSize` | **신규(2026-11-10)** — 연결당 수신 버퍼 초기 크기(바이트). 실제 누적 바이트만큼 `MaxFrameLength`까지 성장하고, 큰 프레임 처리 후 다시 축소되며, Dispose 시 `ArrayPool`로 반납된다. 이전 구현은 연결당 64KB를 선할당했다 | `16384`(16KB) |
 
 ## NoDelay (TCP)
 
@@ -32,9 +34,9 @@ updated: 2026-10-01
 
 | 옵션 | 설명 | 기본 |
 | ------ | ------ | ------------ |
-| `MaxConnections` | 동시 수락 연결 수 상한(연결 고갈 공격 방어). 상한 도달 시 새 수락 연결은 **즉시 닫고 수락 계속** — 거부 연결은 `Accepted` 통지를 받지 않는다. 채널(세션) Dispose 시 슬롯 회수. `0`·음수 거부 | `null`(무제한) |
+| `MaxConnections` | 동시 수락 연결 수 상한(연결 고갈 공격 방어). 상한 도달 시 새 수락 연결은 **즉시 닫고 수락 계속** — 거부 연결은 `Accepted` 통지를 받지 않는다. 채널(세션) Dispose 시 슬롯 회수. `0`·음수 거부. **기본값 변경(2026-11-10)**: `null`(무제한) → `1000` — 상한 없는 서버가 기본이던 상태를 없앴다 | `1000` |
 
-`TcpTransportOptions.MaxConnections`에 설정 — `TcpListener`가 수락 루프에서 강제하고 `ActiveConnectionCount`로 현황을 노출한다.
+`TcpTransportOptions.MaxConnections`에 설정 — `TcpListener`가 수락 루프에서 강제하고 `ActiveConnectionCount`로 현황을 노출한다. 무제한이 필요하면 명시적으로 `null`을 대입한다.
 
 ## ConnectTimeout (TCP)
 
@@ -52,6 +54,8 @@ updated: 2026-10-01
 | `TargetHost` | 클라이언트가 검증할 대상 호스트명(SNI·이름 일치). `null`이면 `ConnectAsync`의 `host` 인자 사용. 빈 문자열 거부 | `null` |
 | `RemoteCertificateValidation` | 클라이언트의 서버 인증서 검증 콜백. `null`이면 OS 기본 검증(신뢰 체인·이름 일치) — 자체 서명은 거부됨. **무조건 통과 콜백은 금지(중간자 공격)** | `null` |
 | `HandshakeTimeout` | TLS 핸드셰이크 상한(ms) — 핸드셰이크만 열어두는 슬로로리스 방어. 서버: 연결 닫기·슬롯 회수, 클라이언트: 연결 실패(`false`) 확정. `0`·음수 거부 | `15000` |
+| `MinimumTlsVersion` | **신규(2026-11-10)** — 핸드셰이크 프로토콜 하한(`SslProtocols`). 이전에는 `SslProtocols.None`(OS 기본 = 구 프로토콜 허용 가능)을 그대로 넘겼다. 하한을 올려 TLS 1.3 전용으로 좁히는 용도로만 쓴다 | `SslProtocols.Tls12` |
+| `CheckCertificateRevocation` | **신규(2026-11-10)** — 인증서 폐기(CRL/OCSP) 검사 여부. 이전에는 코드에 `false`로 하드코딩돼 있었다. `true`는 폐기 목록 조회 지연·실패를 감수해야 하므로 기본은 꺼짐 — 핀닝(`RemoteCertificateValidation`)을 쓰면 폐기 검사와 무관하다 | `false` |
 
 `TcpTransportOptions.Tls`에 설정 — `TcpConnector`(클라이언트)·`TcpListener`(서버, `ServerCertificate` 필요)가 적용. 핸드셰이크는 프레임 통신 전에 완료되므로 세션·파이프라인은 변경 없이 그대로 동작한다. TLS 1.3 노트: 클라이언트가 인증서 검증 실패로 끊어도 서버 측 핸드셰이크가 완료돼 `Accepted`가 발생할 수 있다(Schannel은 검증 결과를 핸드셰이크 완료 후 보고) — 수용 핸들러는 언제나처럼 세션·채널을 소유·정리해야 한다.
 
@@ -62,9 +66,11 @@ updated: 2026-10-01
 | `Enabled` | SO_KEEPALIVE 등 OS keep-alive 적용 |
 | `IdleTime` | 연결 유휴 후 첫 probe까지 (가능한 OS만) |
 | `Interval` | probe 간격 (가능한 OS만) |
+| `RetryCount` | 응답 없는 probe 허용 횟수 (가능한 OS만) |
 
 `TcpTransportOptions.KeepAlive` / `TcpIocpTransportOptions.KeepAlive`에 설정.
 
+- **기본값 변경(2026-11-10)**: `KeepAlive` 기본이 `null`(미적용) → **활성 인스턴스**(`Enabled=true`, `IdleTime=60초`, `Interval=15초`, `RetryCount=4`). 죽은 피어를 OS가 회수하는 경로를 기본으로 켠 것이며, **살아 있지만 조용한 연결에는 영향이 없다**(정상 트래픽이 있는 세션은 probe 자체가 나가지 않는다). 명시적으로 `null`을 대입하면 이전처럼 미적용.
 - half-open 감지 보조용. 앱 하트비트(ping 메시지)와 별개.
 - Windows는 `SIO_KEEPALIVE_VALS` IOControl, Unix는 원시 TCP 옵션(Linux `TCP_KEEPIDLE`=4/`TCP_KEEPINTVL`=5, macOS 유휴 `TCP_KEEPALIVE`=16)으로 적용한다. 미지원 필드는 조용히 무시된다.
 
@@ -74,18 +80,36 @@ updated: 2026-10-01
 
 | 옵션 | 설명 | 기본 |
 | ------ | ------ | ------ |
-| `MaxConnections` | 동시 수락 접속 수 상한. 도달 시 접속 요청을 **수락 전에 예약한 슬롯** 기준으로 즉시 `Reject()`하고 수락은 계속(거부 접속은 `Accepted` 통지 없음). peer 끊김·채널 Dispose 시 슬롯 회수. `null`이면 무제한. 서버 쪽에서만 의미 | `null` |
+| `MaxConnections` | 동시 수락 접속 수 상한. 도달 시 접속 요청을 **수락 전에 예약한 슬롯** 기준으로 즉시 `Reject()`하고 수락은 계속(거부 접속은 `Accepted` 통지 없음). peer 끊김·채널 Dispose 시 슬롯 회수. **기본값 변경(2026-11-10)**: `null`(무제한) → `1000`. `null`이면 무제한. 서버 쪽에서만 의미 | `1000` |
+| `MaxConnectionsPerIp` | **신규(2026-11-10)** — 원격 IP당 동시 접속 상한(IPv4-mapped IPv6는 IPv4로 정규화해 집계). IP 하나의 독점을 막는 단일 IP 폭주 방어 — `MaxConnections`만으로는 한 호스트가 상한을 다 쓸 수 있다. `null`이면 IP당 제한 없음. 서버 쪽에서만 의미 | `null` |
+| `AllowInsecurePlaintextDefaults` | **신규(2026-11-10)** — 평문 + 기본 `ConnectionKey`로 서버를 시작하는 것을 명시적으로 허용하는 탈출 플래그. `false`면 `RudpListener.Start()`가 `InvalidOperationException`으로 refuse한다(아래 규칙) | `false` |
+| `MaxPendingReliablePackets` | **신규(2026-11-10)** — 피어별 **LiteNetLib 신뢰 큐 깊이 상한**(패킷 수). 도달한 상태에서 신뢰 송신(`ReliableOrdered`·`ReliableUnordered`)을 시도하면 그 메시지만 로컬 실패하고 세션은 유지되며 `MessagePipeline.SendFailed`로 관측된다(느린 피어에 의한 무한 메모리 누적 차단). `Unreliable`·`ReliableSequenced`는 영향받지 않는다. `null`이면 검사 안 함. LiteNetLib이 노출하는 것은 바이트가 아니라 패킷 수이므로 이것이 강제할 수 있는 경계다 | `2048` |
+| `MaxFragmentsCount` | **신규(2026-11-10)** — LiteNetLib 재조립 분할 수 상한(`NetManager.MaxFragmentsCount`에 적용). LiteNetLib 기본값은 `MaxFrameLength`(4MB)와 어관하게 ≒90MB까지 재조립을 허용하므로, 앱이 재조립 상한을 프레임 상한 근처로 끌어내린다. `null` = LiteNetLib 기본 유지 | `null` |
+| `MaxConcurrentHandshakes` | **신규(2026-11-10)** — 동시 DTLS 핸드셰이크 상한. 핸드셰이크는 스레드풀이 아니라 전용 long-running 스레드에서 돌아 풀 고갈을 막는다(리뷰 R17). `null`이면 `ProcessorCount * 2` | `ProcessorCount * 2` |
 | `DisconnectTimeout` | 끊김 판정 시간(ms). UDP는 스트림 끝이 없어 이 값이 **half-open 감지의 유일한 신호**다. 0 이하 거부 | `5000` |
 | `ConnectTimeout` | 클라이언트 연결 시도 상한(ms). 침묵 호스트(블랙홀)에 대한 연결 실패를 이 시간 이내에 확정 — LiteNetLib 기본은 약 5초(500ms × 10회) 고정. `null`이면 기본 유지 | `null` |
-| `ConnectionKey` | 접속 요청 검증 키. 서버는 이 키와 일치하는 요청만 수락(`AcceptIfKey`), 클라이언트는 이 키로 접속. `null`·빈 문자열 거부. **기본 키로 서버 시작 시 Trace 경고**(키 값은 미노출) | `"DS_Communication.RUDP"` |
+| `ConnectionKey` | 접속 요청 검증 키. 서버는 이 키와 일치하는 요청만 수락(`AcceptIfKey`), 클라이언트는 이 키로 접속. `null`·빈 문자열 거부. **기본 값은 공개 상수** — 2026-11-10부터 `Tls` 없이 이 기본 키로 시작하면 `RudpListener.Start()`가 거부한다(키 값은 예외 메시지에도 미노출) | `"DS_Communication.RUDP"` |
 | `IPv6` | IPv6 소켓도 함께 바인딩 | `false` |
 | `Crc32cEnabled` | 패킷 무결성 검사(CRC32c 레이어). 송신마다 체크섬(4바이트)을 붙이고 수신은 **위반 패킷을 프로토콜 처리 전 폐기** — IPv4 UDP 체크섬이 0일 수 있어 손상 패킷이 앱까지 스며드는 것을 막는다. 위변조 **검출**뿐 방지 아님(키 없는 CRC). **양단 같은 설정 필요**(와이어 비호환). 기밀성은 없음(평문 유지) | `false` |
 | `Tls` | 전송 TLS(DTLS 1.2, BouncyCastle). 설정 시 연결 확립 후 신뢰 채널 위에서 핸드셰이크 선행 완료 — 실패·`HandshakeTimeout`(기본 15초) 초과는 채널 폐기 + 슬롯 회수(수락 계속). 서버는 `ServerCertificate`(개인 키 포함 `X509Certificate2`), 클라는 `RemoteCertificateValidation`(핀닝, 권장) 또는 `TargetHost`(이름 일치 — 2.7.0부터 `AllowNameOnlyCertificateMatch=true` 옵트인 필요, 옵트인해도 유효기간 검사 강제) **필수** — 검증 수단이 없거나 옵트인 없는 이름 일치는 기본 거부(fail-closed). 16,381바이트 초과 메시지는 `ReliableOrdered`만 가능(내부 청킹·재조립, 상한 64MB), 그 외 방식 초과는 `ArgumentException`. **양단 같은 설정 필요**(와이어 비호환) — [[../05-Decisions/0009-rudp-tls-dtls | ADR 0009]] | `null`(평문) |
 
-- **poll 간격은 옵션이 아니다** — 호스트당 전용 폴링 스레드 1개가 `PollEvents()`를 드레인한다(접속 중 1ms·무접속 15ms 백오프). 스레드 수는 접속 수와 무관하게 고정 — [[../05-Decisions/0007-rudp-three-way-split-and-polling|ADR 0007]].
+- **poll 간격은 옵션이 아니다** — 호스트당 전용 폴링 스레드 1개가 `PollEvents()`를 드레인한다(접속 중 1ms, 이벤트가 없는 사이클마다 5ms → 15ms 백오프). 스레드 수는 접속 수와 무관하게 고정 — [[../05-Decisions/0007-rudp-three-way-split-and-polling|ADR 0007]].
+- **불안전 기본값 거부(2026-11-10, 공개 동작 변화)** — `RudpListener.Start()`는 **`Tls == null` 이고 `ConnectionKey`가 공개 기본값이며 `AllowInsecurePlaintextDefaults`가 `false`**일 때 `InvalidOperationException`으로 시작을 거부한다. 예외 메시지에 세 가지 탈출구(TLS 설정 / `ConnectionKey` 교체 / 플래그 설정)를 모두 명시한다. 기본 키로 시작하던 기존 코드는 업그레이드 즉시 실패한다(의도된 fail-closed).
+- **재조립 상한은 DTLS보다 앞선 계층에도 있다** — `MaxFragmentsCount`는 LiteNetLib 재조립, `MaxFrameLength`는 파이프라인 검사다. DTLS 봉투 재조립 상한은 여전히 `RudpTlsChannel` 내부 64MB 상수이고 공개 옵션이 없다(잔여 — [[../05-Decisions/0014-commercial-hardening-batch|ADR 0014]]).
 - `UnsyncedEvents`는 노출하지 않는다(기본 `false` 유지) — `true`면 수신 콜백이 소켓 스레드에서 실행되어 앱 코드가 한 번만 블럭해도 전체 접속의 수신이 멈춘다.
 - LiteNetLib 자체 keep-alive(`DisconnectTimeout`)와 앱 하트비트(ping 메시지)는 별개 — 앱이 조율. 라이브러리 하트비트 없음 ([[0003-connection-lifecycle-options]]).
 - 분할 불가 전송 방식의 MTU 초과 송신은 `ArgumentException`이며 **세션이 `Disconnected(Error)`로 끊긴다** — [[../03-Reference/Public-API|Public-API]] § RUDP 런타임 의미.
+
+## RudpTlsOptions (RUDP DTLS)
+
+`RudpTransportOptions.Tls`에 설정. 인증서·검증 항목은 [[../03-Reference/Public-API|Public-API]]·[[../03-Reference/Configuration|Configuration]]의 `Tls` 행을 참조하고, 아래는 **2026-11-10 신규** 수신 큐 상한이다.
+
+| 옵션 | 설명 | 기본 |
+| ------ | ------ | ------ |
+| `MaxPendingRecords` | DTLS 수신 레코드 큐의 최대 개수. 큐는 폴링 스레드가 적재하고 세션 펌프가 소비하므로, 소비가 느리면 원격 트래픽만으로 메모리가 늘어난다. 초과 시 **fail-closed** — `DisconnectReason.FlowControl`로 단절(조용한 계속 없음) | `256` |
+| `MaxPendingBytes` | 같은 큐의 바이트 상한. 개수와 함께 둘 중 하나라도 넘으면 위와 동일하게 `FlowControl` 단절 | `1048576`(1MB) |
+
+**잔여**: DTLS 대형 메시지 암호화는 동기(BouncyCastle)이고 봉투 재조립 상한은 내부 64MB 상수다 — 메시지를 적당한 크기로 유지하고 큰 페이로드는 앱이 분할한다.
 
 ## IPC.Stream (Named Pipe)
 
@@ -93,10 +117,21 @@ updated: 2026-10-01
 
 | 옵션 | 설명 | 기본 |
 | ------ | ------ | ------ |
-| `ConnectTimeout` | 클라 연결 시도 상한(ms). 서버 부재·Unix 무료 인스턴스 부재 시 이 시간 내 실패 확정(`false`). `null`은 무한 대기(플랫폼 기본) — IPC 연결에는 명시 권장. 취소(`OperationCanceledException`)와는 독립. `0`·음수 거부 | `null` |
+| `ConnectTimeout` | 클라 연결 시도 상한(ms). 서버 부재·Unix 무료 인스턴스 부재 시 이 시간 내 실패 확정(`false`). `null`은 무한 대기(플랫폼 기본) — 무한 대기를 원할 때만 명시한다. 취소(`OperationCanceledException`)와는 독립. `0`·음수 거부. **기본값 변경(2026-11-10)**: 무한 → `5000`. 연결 호출이 블로킹이라 재접속 루프가 시도당 스레드풀 스레드를 무한 점유하던 경로를 막았다 | `5000` |
 | `MaxConnections` | 리스너 동시 수락 상한. 초과 수락 연결은 즉시 닫고 `Accepted` 통지 없이 수락 계속. 채널 Dispose 시 슬롯 회수. Windows 인스턴스 다중 수락 / Unix는 플랫폼이 파이프명당 1개로 제한(상한 강제의 주된 무대는 Windows). `0`·음수 거부 | `null` |
 
 플랫폼 노트: Unix에서 활성 연결이 파이프명을 점유하는 동안 리스너는 다음 인스턴스 생성을 50ms 백오프로 재시기한다(활성 연결 종료 시 자동 재개). `IpcListener.Stop()`은 수락 루프 종료까지 bounded(2초) 대기 후 반환한다.
+
+## IpcListenerOptions (IPC, 신규 2026-11-10)
+
+`new IpcListener(pipeName, IpcListenerOptions)` 오버로드로 전달한다. 파이프명만으로는 서버 신원을 보장할 수 없다는 전제에서, 라이브러리가 줄 수 있는 최소 보강만 담았다.
+
+| 옵션 | 설명 | 기본 |
+| ------ | ------ | ------ |
+| `CurrentUserOnly` | 서버 인스턴스를 `PipeOptions.CurrentUserOnly`로 생성 — 파이프를 만든 계정만 접속할 수 있다. **Windows 전용**, Unix에서는 무시된다(플랫폼이 소켓 파일·디렉터리 권한으로 통제) | `true` |
+| `MaxInstances` | 파이프명당 동시 서버 인스턴스 수(`maxNumberOfServerInstances`). 양수면 동시성 상한 — 인스턴스가 비워질 때까지 수락을 기다린다(대기 1회 로깅). Unix는 이 값과 무관하게 이름당 활성 1개 | `-1`(`UnboundedInstances`, 무제한) |
+
+`MaxInstances` 기본이 1이 아니라 무제한인 이유: netstandard2.1에는 `PipeOptions.FirstPipeInstance`가 없어 이름 선점(anti-squat)을 원자적으로 할 수 없고, 기본 1로 두면 다중 클라이언트 IPC 서버가 직렬화된다. 이름 선점 공백은 앱 핸드셰이크(공유 비밀·피어 계정 확인)로 매우는 것을 전제한다 — [[../04-Guides/Security|Security]].
 
 ## 재접속
 

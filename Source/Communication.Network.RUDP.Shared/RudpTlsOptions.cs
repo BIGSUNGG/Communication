@@ -34,6 +34,12 @@ public sealed class RudpTlsOptions
     /// <summary>Default handshake timeout (ms).</summary>
     public const int DefaultHandshakeTimeoutMs = 15_000;
 
+    /// <summary>Default cap on records queued for decryption — see <see cref="MaxPendingRecords"/>.</summary>
+    public const int DefaultMaxPendingRecords = 256;
+
+    /// <summary>Default byte cap on records queued for decryption — see <see cref="MaxPendingBytes"/>.</summary>
+    public const int DefaultMaxPendingBytes = 1_048_576;
+
     /// <summary>
     /// Server certificate (<see cref="X509Certificate2"/> — must include the private key).
     /// **Used only by the listener**. RSA-2048+ or ECDSA P-256 signing keys are recommended
@@ -107,6 +113,41 @@ public sealed class RudpTlsOptions
         }
     }
 
+    /// <summary>
+    /// Cap on received records queued for decryption (received but not yet decrypted). A peer
+    /// that sends faster than the decrypt pump runs would otherwise grow memory without bound;
+    /// exceeding this cap (or <see cref="MaxPendingBytes"/>) fails closed — the connection is
+    /// dropped with <c>DisconnectReason.FlowControl</c> instead of buffering further.
+    /// Default <see cref="DefaultMaxPendingRecords"/>. The cap applies from the handshake on, so
+    /// keep it comfortably above the handshake's record burst.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
+    public int MaxPendingRecords
+    {
+        get => _maxPendingRecords;
+        set
+        {
+            if (value <= 0) throw new ArgumentOutOfRangeException(nameof(value));
+            _maxPendingRecords = value;
+        }
+    }
+
+    /// <summary>
+    /// Byte cap on received records queued for decryption — the byte counterpart of
+    /// <see cref="MaxPendingRecords"/>; exceeding either cap fails closed with
+    /// <c>DisconnectReason.FlowControl</c>. Default <see cref="DefaultMaxPendingBytes"/> (1MB).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
+    public int MaxPendingBytes
+    {
+        get => _maxPendingBytes;
+        set
+        {
+            if (value <= 0) throw new ArgumentOutOfRangeException(nameof(value));
+            _maxPendingBytes = value;
+        }
+    }
+
     /// <summary>SHA-256 fingerprint for pinning comparisons and display (hex, colon-separated). The argument is the certificate DER bytes.</summary>
     public static string GetSha256Fingerprint(byte[] certificateDer)
     {
@@ -117,4 +158,6 @@ public sealed class RudpTlsOptions
     }
 
     private int _handshakeTimeoutMs = DefaultHandshakeTimeoutMs;
+    private int _maxPendingRecords = DefaultMaxPendingRecords;
+    private int _maxPendingBytes = DefaultMaxPendingBytes;
 }

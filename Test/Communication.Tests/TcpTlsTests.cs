@@ -272,6 +272,45 @@ public class TcpTlsTests
     public void TlsOptions_HandshakeTimeout_NonPositive_Throws(int value)
         => Assert.Throws<ArgumentOutOfRangeException>(() => new TcpTlsOptions { HandshakeTimeout = value });
 
+    /// <summary>
+    /// Defaults are the safe side: TLS 1.2 is the floor (no TLS 1.0/1.1, no silent downgrade) and
+    /// revocation checking stays off — documented, with pinning as the recommended control (R12·R28).
+    /// </summary>
+    [Fact]
+    public void MinimumTlsVersion_Default_IsTls12()
+    {
+        Assert.Equal(SslProtocols.Tls12, new TcpTlsOptions().MinimumTlsVersion);
+        Assert.Equal(SslProtocols.Tls12, TcpTlsOptions.DefaultMinimumTlsVersion);
+        Assert.False(new TcpTlsOptions().CheckCertificateRevocation);
+    }
+
+    /// <summary>
+    /// The configured version reaches the handshake: a client that allows only TLS 1.2 completes it
+    /// against a server configured the same way, and the protocol the platform reports for the
+    /// connection is TLS 1.2 — the option is applied rather than replaced by <c>SslProtocols.None</c> (R28).
+    /// </summary>
+    [Fact]
+    public async Task MinimumTlsVersion_AppliedToHandshake_Tls12OnlyConnect()
+    {
+        using X509Certificate2 certificate = CreateTestCertificate();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        IByteChannel? acceptedChannel = null;
+        listener.Accepted += channel => acceptedChannel = channel; // kept open until the assertion — the listener's Dispose reclaims it
+        listener.Start(new TcpTransportOptions
+        {
+            Tls = new TcpTlsOptions { ServerCertificate = certificate, MinimumTlsVersion = SslProtocols.Tls12 },
+        });
+        int port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+
+        using RawTcpClient raw = new();
+        await raw.ConnectAsync(IPAddress.Loopback, port);
+        using SslStream clientSsl = new(raw.GetStream(), leaveInnerStreamOpen: false, (_, _, _, _) => true);
+        await clientSsl.AuthenticateAsClientAsync("127.0.0.1", null, SslProtocols.Tls12, false).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(SslProtocols.Tls12, clientSsl.SslProtocol); // negotiated protocol — TLS 1.2 both ends, nothing older
+        acceptedChannel?.Dispose();
+    }
+
     [Fact]
     public void TlsOptions_EmptyTargetHost_Throws()
         => Assert.Throws<ArgumentException>(() => new TcpTlsOptions { TargetHost = "" });

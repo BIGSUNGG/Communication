@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -39,6 +40,9 @@ public sealed class MessagePipeline : IDisposable
     private int _disposed;             // Dispose-once guard — cleanup must run even if the disconnect notification set _stopped first
     private int _notifiedDisconnect;   // disconnect event fires at most once
     private int _pendingReceives;      // messages held while waiting for a dispatch slot — bounds accumulation on the message-channel path
+    private long _sentCount;
+    private long _sendFailedCount;
+    private long _droppedCount;
 
     /// <summary>Pipeline over a byte-stream channel (length-prefix framing + coalesced sends).</summary>
     public MessagePipeline(IByteChannel channel, IMessageConverter converter, IMessageHandler handler, MessageQueueOptions? options = null)
@@ -49,7 +53,7 @@ public sealed class MessagePipeline : IDisposable
         _options = options ?? new MessageQueueOptions();
         _sendSlots = new SemaphoreSlim(_options.MaxPendingMessages, _options.MaxPendingMessages);
         _receiveSlots = new SemaphoreSlim(_options.MaxPendingMessages, _options.MaxPendingMessages);
-        _frameReader = new LengthPrefixFrameReader(channel, _options.FrameTimeout, _options.MaxFrameLength);
+        _frameReader = new LengthPrefixFrameReader(channel, _options.FrameTimeout, _options.MaxFrameLength, _options.InitialReceiveBufferSize, _options.IdleTimeout);
     }
 
     /// <summary>Pipeline over a message-oriented channel (no framing, e.g. RUDP).</summary>
@@ -65,6 +69,23 @@ public sealed class MessagePipeline : IDisposable
 
     /// <summary>Raised at most once when the receive loop or a channel error detects a disconnect. No reconnection is attempted.</summary>
     public event Action<DisconnectReason, Exception?>? Disconnected;
+
+    /// <summary>
+    /// Raised when a single outbound message is isolated instead of sent (serialization failure, an
+    /// empty/over-limit payload, or a transport refusal such as peer queue saturation). The session
+    /// stays connected; only that message is dropped. Without this event a fire-and-forget
+    /// <see cref="SendAsync"/> failure is invisible to the application.
+    /// </summary>
+    public event EventHandler<SendFailureEventArgs>? SendFailed;
+
+    /// <summary>Messages successfully handed to the transport (both send paths).</summary>
+    public long SentCount => Interlocked.Read(ref _sentCount);
+
+    /// <summary>Messages isolated instead of sent — see <see cref="SendFailed"/>.</summary>
+    public long SendFailedCount => Interlocked.Read(ref _sendFailedCount);
+
+    /// <summary>Received messages rejected before dispatch (over limit, flow control, deserialize failure).</summary>
+    public long DroppedCount => Interlocked.Read(ref _droppedCount);
 
     /// <summary>Connection state as observed by the transport layer.</summary>
     public bool IsChannelConnected => _byteChannel?.IsConnected ?? _messageChannel!.IsConnected;
@@ -412,31 +433,24 @@ public sealed class MessagePipeline : IDisposable
             return;
         }
 
-        object message;
-        try
+        // Enforce the frame limit before copying: LiteNetLib's reassembly has no practical cap of
+        // its own (MaxFragmentsCount ≈ 90MB), so the default limit must be enforced here for the
+        // receive-amplification defense to hold on RUDP.
+        if (payload.Length > _options.MaxFrameLength)
         {
-            // Enforce the same frame limit as the byte path: LiteNetLib's reassembly has no
-            // practical cap of its own (MaxFragmentsCount ≈ 90MB), so the default limit must
-            // be enforced here for the receive-amplification defense to hold on RUDP.
-            // Over-limit payloads are rejected before deserialization (fail closed).
-            if (payload.Length > _options.MaxFrameLength)
-            {
-                throw new InvalidDataException(
-                    $"Message length {payload.Length} exceeds the limit of {_options.MaxFrameLength}.");
-            }
-
-            message = _converter.Deserialize(payload.Span);
-        }
-        catch (Exception e)
-        {
-            RequestDisconnect(DisconnectReason.Error, e);
+            Interlocked.Increment(ref _droppedCount);
+            RequestDisconnect(DisconnectReason.Error,
+                new InvalidDataException(
+                    $"Message length {payload.Length} exceeds the limit of {_options.MaxFrameLength}."));
             return;
         }
 
-        // Message channels ignore InlineDispatch and always queue (see Start): receive
-        // callbacks may run on transport threads shared across sessions, so the handler
-        // must not run inline.
-        _ = EnqueueForDispatchAsync(message);
+        // The payload is valid only inside this callback, and deserializing it here would run the
+        // converter on the transport thread — copy into a pooled buffer and deserialize on the
+        // dispatch worker instead.
+        byte[] rented = ArrayPool<byte>.Shared.Rent(payload.Length);
+        payload.Span.CopyTo(rented);
+        _ = EnqueueRawForDispatchAsync(rented, payload.Length);
     }
 
     private ValueTask DispatchReceivedAsync(object message)
@@ -500,6 +514,49 @@ public sealed class MessagePipeline : IDisposable
         _dispatchGate.Signal();
     }
 
+    /// <summary>
+    /// Copies a transport-owned payload and queues it for deserialization **on the dispatch worker**.
+    /// The transport callback (for RUDP the host's single polling thread) must not run a converter:
+    /// a slow converter there would delay every session sharing that thread.
+    /// </summary>
+    private ValueTask EnqueueRawForDispatchAsync(byte[] buffer, int length)
+    {
+        int waiting = Interlocked.Increment(ref _pendingReceives);
+        if (waiting > _options.MaxPendingMessages)
+        {
+            Interlocked.Decrement(ref _pendingReceives);
+            ArrayPool<byte>.Shared.Return(buffer);
+            Interlocked.Increment(ref _droppedCount);
+            RequestDisconnect(DisconnectReason.FlowControl,
+                new InvalidOperationException(
+                    $"{waiting} unprocessed received messages exceed the limit of {_options.MaxPendingMessages}; disconnecting (flow control)."));
+            return default;
+        }
+
+        try
+        {
+            // The transport callback must not block (the RUDP polling thread is shared), so a full
+            // dispatch queue fails closed instead of waiting for a slot.
+            if (!_receiveSlots.Wait(0))
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+                Interlocked.Increment(ref _droppedCount);
+                RequestDisconnect(DisconnectReason.FlowControl,
+                    new InvalidOperationException(
+                        "The receive dispatch queue is full; disconnecting (flow control)."));
+                return default;
+            }
+
+            _receiveQueue.Enqueue(new RawReceive(buffer, length));
+            _dispatchGate.Signal();
+            return default;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _pendingReceives);
+        }
+    }
+
     private async Task DispatchLoopAsync()
     {
         try
@@ -509,9 +566,35 @@ public sealed class MessagePipeline : IDisposable
                 await _dispatchGate.WaitAsync(_cts.Token).ConfigureAwait(false);
 
                 int count = 0;
-                while (_receiveQueue.TryDequeue(out object? message))
+                while (_receiveQueue.TryDequeue(out object? item))
                 {
                     count++;
+
+                    object? message = item;
+                    if (item is RawReceive raw)
+                    {
+                        message = null;
+                        try
+                        {
+                            message = _converter.Deserialize(raw.Buffer.AsSpan(0, raw.Length));
+                        }
+                        catch (Exception e)
+                        {
+                            Interlocked.Increment(ref _droppedCount);
+                            Trace.TraceError($"Deserialization failed — message dropped: {e}");
+                            RequestDisconnect(DisconnectReason.Error, e);
+                        }
+                        finally
+                        {
+                            ArrayPool<byte>.Shared.Return(raw.Buffer);
+                        }
+                    }
+
+                    if (message is null)
+                    {
+                        continue;
+                    }
+
                     try
                     {
                         _handler.HandleMessage(message);
@@ -627,7 +710,32 @@ public sealed class MessagePipeline : IDisposable
     {
         item.Flush?.TrySetException(e);
         ReleaseSlotQuietly();
+        Interlocked.Increment(ref _sendFailedCount);
         Trace.TraceError($"Serialization failed — item isolated, continuing: {e}");
+        RaiseSendFailed(e);
+    }
+
+    /// <summary>Notifies <see cref="SendFailed"/> subscribers — a throwing subscriber cannot break the send loop.</summary>
+    private void RaiseSendFailed(Exception error)
+    {
+        EventHandler<SendFailureEventArgs>? subscribers = SendFailed;
+        if (subscribers is null)
+        {
+            return;
+        }
+
+        SendFailureEventArgs args = new(error);
+        foreach (Delegate subscriber in subscribers.GetInvocationList())
+        {
+            try
+            {
+                ((EventHandler<SendFailureEventArgs>)subscriber)(this, args);
+            }
+            catch (Exception e)
+            {
+                Trace.TraceError($"SendFailed handler exception — isolated, continuing: {e}");
+            }
+        }
     }
 
     private void DrainSendQueueFaulted()
@@ -651,5 +759,22 @@ public sealed class MessagePipeline : IDisposable
         public object Message { get; }
         public SendOptions? Options { get; }
         public TaskCompletionSource<bool>? Flush { get; }
+    }
+
+    /// <summary>
+    /// A transport-owned payload copied into a pooled buffer, waiting for the dispatch worker to
+    /// deserialize it — keep the converter off the transport thread.
+    /// </summary>
+    private sealed class RawReceive
+    {
+        public RawReceive(byte[] buffer, int length)
+        {
+            Buffer = buffer;
+            Length = length;
+        }
+
+        public byte[] Buffer { get; }
+
+        public int Length { get; }
     }
 }

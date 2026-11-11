@@ -19,6 +19,17 @@ namespace Communication.Network.RUDP;
 /// (same approach as TCP's <c>TlsHandshake.AwaitAsync</c>). Called on a dedicated task, never
 /// the polling thread.
 /// </summary>
+/// <remarks>
+/// <b>Randomness stays per connection (R13).</b> Sharing one <c>SecureRandom</c> (a static, or a
+/// pooled instance) was evaluated and rejected: BouncyCastle's <c>SecureRandom</c> documents no
+/// thread-safety guarantee for 2.7.0, and its default <c>CryptoApiRandomGenerator</c> wraps a
+/// <c>RandomNumberGenerator</c> that is not thread-safe. The instance is also handed to
+/// <c>BcTlsCrypto</c>, which lives for the whole connection (handshake signatures included), so a
+/// pooled instance could be used concurrently by two live connections — releasing it safely would
+/// need a lease/release hook on the transport, not a factory-level tweak. Concurrent handshakes
+/// are already capped by <c>RudpTransportOptions.MaxConcurrentHandshakes</c> (R17), so the cost is
+/// bounded work per handshake rather than a scaling risk.
+/// </remarks>
 internal static class RudpDtlsHandshake
 {
     internal static async Task<DtlsTransport> RunAsync(RudpDtlsTransport transport, RudpTlsOptions options, bool isServer)

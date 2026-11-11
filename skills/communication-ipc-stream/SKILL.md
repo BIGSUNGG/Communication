@@ -1,6 +1,6 @@
 ---
 name: communication-ipc-stream
-description: Named-pipe IPC transport manual for DS_Communication (Communication.IPC.Stream package) — IpcConnector, IpcListener, IpcSession, NamedPipeByteChannel, IpcTransportOptions (ConnectTimeout, MaxConnections), Windows multi-instance vs Unix single-instance platform notes, Stop/restart semantics, and complete same-machine client/server examples. Use when writing .NET/Unity code that talks between processes on one machine (gateway↔game server, server↔tool) against this library, or diagnosing IPC connect failures and disconnects.
+description: Named-pipe IPC transport manual for DS_Communication (Communication.IPC.Stream package) — IpcConnector, IpcListener, IpcSession, NamedPipeByteChannel, IpcTransportOptions (ConnectTimeout, MaxConnections), IpcListenerOptions (CurrentUserOnly, MaxInstances), Windows multi-instance vs Unix single-instance platform notes, Stop/restart semantics, and complete same-machine client/server examples. Use when writing .NET/Unity code that talks between processes on one machine (gateway↔game server, server↔tool) against this library, or diagnosing IPC connect failures and disconnects.
 ---
 
 # DS_Communication — IPC.Stream (Named Pipe)
@@ -33,7 +33,7 @@ For multi-connection IPC on Unix, run one listener per connection (distinct pipe
 ```csharp
 using Communication.IPC.Stream;
 
-using var listener = new IpcListener("my-game-gateway");
+using var listener = new IpcListener("my-game-gateway", new IpcListenerOptions()); // CurrentUserOnly = true (Windows)
 listener.Accepted += channel =>
 {
     // the app owns session creation — do it right here in the callback
@@ -70,7 +70,7 @@ The converter/handler wiring is identical to TCP — see the `communication-shar
 | `pipeName == null` | `ArgumentNullException` |
 
 - **Single flight**: one in-flight `ConnectAsync` per connector instance — retry sequentially or create a fresh instance per attempt.
-- Without `ConnectTimeout`, a connect against a nonexistent server **blocks indefinitely** (platform default). Prefer setting an explicit timeout.
+- Without an explicit `ConnectTimeout` you now get **5 s** (2026-11-10; previously an indefinite wait). Raise it for a server that may take longer to come up; set `null` only if you really want an unbounded wait.
 - Reconnection is app-level: on `Disconnected`, connect again and construct a **new** `IpcSession` (canonical loop in `communication-shared` § Advanced).
 
 ## Accepting — `IpcListener`
@@ -78,6 +78,7 @@ The converter/handler wiring is identical to TCP — see the `communication-shar
 | Member | Contract |
 | --- | --- |
 | `IpcListener(string pipeName)` | the pipe name to serve; `null` → `ArgumentNullException` |
+| `IpcListener(string pipeName, IpcListenerOptions options)` | **new (2026-11-10)** — same, plus listener security options (`CurrentUserOnly`, `MaxInstances`); see below |
 | `Start(IpcTransportOptions? options = null)` | starts the accept loop; `InvalidOperationException` if already started |
 | `event Accepted` → `Action<IByteChannel>?` | fires per accepted connection; the **latest** subscriber is read on every accept (subscribing after `Start` works); an accepted connection with no subscriber is disposed immediately |
 | `PipeName` → `string` | the served pipe name |
@@ -112,8 +113,19 @@ The `IByteChannel` adapter over a connected `PipeStream`. Constructed for you by
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `ConnectTimeout` | `null` (wait indefinitely) | client connect deadline (ms). No server / no free instance until the deadline → `ConnectAsync` returns `false`. `0`/negative → `ArgumentOutOfRangeException` at set time. Independent of the `CancellationToken` (cancellation still throws) |
+| `ConnectTimeout` | `5000` | client connect deadline (ms). No server / no free instance until the deadline → `ConnectAsync` returns `false`. **Default changed from `null` (wait indefinitely) to `5000` (2026-11-10)** — the connect call blocks, so an unbounded wait let a reconnect loop pin a pool thread per attempt. `null` restores the indefinite wait. `0`/negative → `ArgumentOutOfRangeException` at set time. Independent of the `CancellationToken` (cancellation still throws) |
 | `MaxConnections` | `null` (unlimited) | listener cap: connections accepted beyond the cap close immediately, never surface via `Accepted`, and accepting continues; slots free on channel `Dispose()`. On Unix the platform already caps concurrency at 1 per name — the cap mainly matters on Windows. `0`/negative → `ArgumentOutOfRangeException` |
+
+## Options — `IpcListenerOptions` (new 2026-11-10)
+
+Passed through `new IpcListener(pipeName, options)`. The library **addresses the pipe by name only** — these options are the minimum the platform allows, not authentication.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `CurrentUserOnly` | `true` | creates the server instance with `PipeOptions.CurrentUserOnly` so only the account that created the pipe can connect. **Windows only** — ignored on Unix, where the socket file and directory permissions govern access |
+| `MaxInstances` | `-1` (`UnboundedInstances`) | `maxNumberOfServerInstances` for the pipe name. Positive values cap concurrency: the listener waits (logged once) until an instance is released. **Unbounded by default**, because a default of 1 would serialize a multi-client IPC server and netstandard2.1 cannot use `PipeOptions.FirstPipeInstance` to claim the name atomically anyway. `0` or `< -1` → `ArgumentOutOfRangeException` |
+
+The name-squat gap this leaves (another same-account process creating the name first) is closed in the **application protocol** — shared secret or peer-account check on the first message. Unix caps the name at one active instance regardless of `MaxInstances`.
 
 ## Exception & Error
 
@@ -123,6 +135,7 @@ The `IByteChannel` adapter over a connected `PipeStream`. Constructed for you by
 | --- | --- | --- |
 | `ArgumentNullException` | `IpcConnector.ConnectAsync`, `IpcListener` ctor | `pipeName == null` |
 | `ArgumentOutOfRangeException` | `IpcTransportOptions` setters | `0`/negative `ConnectTimeout` or `MaxConnections` |
+| `ArgumentOutOfRangeException` | `IpcListenerOptions.MaxInstances` setter | `0` or below `-1` |
 | `InvalidOperationException` | `IpcListener.Start` | already started |
 
 (Shared-layer throws — session/pipeline/handler/converter — apply unchanged; see `communication-shared` § Exception & Error.)
@@ -145,23 +158,25 @@ The `IByteChannel` adapter over a connected `PipeStream`. Constructed for you by
 
 | Wrong usage | Symptom | Fix |
 | --- | --- | --- |
-| Connecting without `ConnectTimeout` to a server that never starts | hangs indefinitely | always set `ConnectTimeout` for IPC connects |
+| Connecting without a deliberate connect timeout to a server that never starts | waits the default **5 s** per attempt (pre-2026-11-10: forever) | keep the default or set a shorter `ConnectTimeout` for faster retry cadence |
 | Expecting concurrent clients on one Unix pipe name | second client blocks until the first disconnects | one listener+name per connection, or await the UDS follow-up |
 | Reusing `connector.Channel` after a failed retry | stale disposed channel | use only after `true` (nulled at attempt start) |
 | Long `Stop()` assumed instant from inside `Accepted` | stalls up to the bounded join (~2 s) | return from the handler before stopping, or accept the bound |
 | Sharing one pipe name between different apps on the machine | cross-talk / refusals | names are machine-global — prefix per app (`my-game-gateway`) |
+| Treating a successful pipe connect as a trusted peer | any same-account process (or, with `CurrentUserOnly = false`, any process that can open the name) can connect | `CurrentUserOnly` (default `true`, Windows) + a shared secret / peer-account check in the application protocol |
+| Expecting `MaxInstances` to prevent name squatting | it only caps concurrency; `PipeOptions.FirstPipeInstance` is unavailable on netstandard2.1 | app-level handshake — the library cannot claim the name atomically |
 | Expecting `Start()` to fail loudly on a bad/held pipe name | unlike TCP (whose `Start()` throws on bind failure), IPC instance creation happens inside the accept loop — a held name (Unix: an active connection) retries with one Trace note per wait burst; a persistent creation error retries with a TraceError every 50 ms, and `Start()` itself returns | check Trace output after `Start()`; on Unix, one active instance per name — accept resumes when the connection ends |
 | Expecting TLS/encryption | none — same-user OS ACL is the boundary | pipes stay on one machine; restrict via OS user, not library options |
 | Ignoring the Task from `SendAsync` on a dying connection | silent message loss | `SendAndFlushAsync` for delivery-sensitive messages |
 
 ## Advanced
 
-- **Security model**: Windows named pipes default to the creating user's ACL; Unix socket files sit in a runtime temp dir with user permissions. The library applies no additional ACL — cross-user IPC needs OS-level configuration and is out of scope.
+- **Security model**: `IpcListenerOptions.CurrentUserOnly` (default `true`, Windows) creates the server instance so only the creating account can connect; on Unix the socket file sits in a runtime temp dir with user permissions, and the flag has no effect. The library still addresses the pipe **by name only** — it applies no ACL hook and no authentication, so a shared secret / peer-account check on the first message remains app work (ADR 0013, ADR 0014).
 - **Threading**: one accept loop per listener (a dedicated task); handlers run on the pipeline's per-session dispatch queue — identical to TCP. No polling thread (that is RUDP-only).
 - **Reconnect pattern**: identical to the shared skill's canonical loop — fresh `IpcConnector` per attempt, backoff, `Disconnected`-driven. For gateway↔server pairs, both sides usually restart together, so a client-side connect retry with a longer `ConnectTimeout` (or a polling loop) is the pragmatic pattern.
 - **Server-to-server fan-out (Unix)**: because of the single-instance limit, a Unix server that needs N peer connections serves N pipe names (one `IpcListener` each) and the peers connect to their assigned name — a static mapping beats multiplexing.
 - **Performance notes**: same-machine pipes skip the network stack's checksums/routing; the pipeline's coalescing (`CoalesceLimitBytes`) applies as on TCP. For higher-throughput local transport than pipes, the follow-up `IPC.SharedMemory` stack is the planned answer.
-- **Production checklist (IPC-specific)**: unique per-app pipe names; `ConnectTimeout` always set; `MaxConnections` as an accidental-flood cap (Windows); treat `Remote` disconnects as peer restarts and reconnect; `Stop()` before process exit so pipes free deterministically.
+- **Production checklist (IPC-specific)**: unique per-app pipe names; keep `CurrentUserOnly = true` and add an app handshake; set a deliberate `ConnectTimeout` (default 5 s); `MaxConnections` as an accidental-flood cap (Windows); `MaxInstances` if clients should not exceed a known count; treat `Remote` disconnects as peer restarts and reconnect; `Stop()` before process exit so pipes free deterministically.
 
 ## Related skills
 

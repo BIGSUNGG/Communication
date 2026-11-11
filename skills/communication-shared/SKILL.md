@@ -1,6 +1,6 @@
 ---
 name: communication-shared
-description: Shared layer manual for DS_Communication (Communication.Shared package) — sessions, MessagePipeline, MessageQueueOptions tuning, MessageHandler dispatch, IMessageConverter authoring and safety, IByteChannel/IMessageChannel contracts, length-prefix framing internals, SignalGate, disconnect reasons, backpressure/flow-control semantics, and custom transport authoring. Use when writing code against Communication.Shared types in a .NET/Unity project, implementing converters or handlers, tuning queue/frame options, diagnosing session disconnects and send failures, or building a custom channel on top of this library.
+description: Shared layer manual for DS_Communication (Communication.Shared package) — sessions, MessagePipeline, MessageQueueOptions tuning, MessageHandler dispatch, IMessageConverter authoring and safety, IByteChannel/IMessageChannel contracts, length-prefix framing internals, disconnect reasons, backpressure/flow-control semantics, and custom transport authoring. Use when writing code against Communication.Shared types in a .NET/Unity project, implementing converters or handlers, tuning queue/frame options, diagnosing session disconnects and send failures, or building a custom channel on top of this library.
 ---
 
 # DS_Communication — Shared Layer (Communication.Shared)
@@ -19,7 +19,8 @@ Complete manual for the transport-agnostic layer. Written for an agent consuming
 - **`LengthPrefixFramer`/`LengthPrefixFrameReader`** — the 4-byte length-prefix framing used on byte channels.
 - **`MessageQueueOptions`** — queue, backpressure, coalescing, and frame-limit tuning.
 - **`SendOptions`/`DisconnectReason`/`DisconnectedEventArgs`** — small contracts shared by all stacks.
-- **`SignalGate`** — internal-style wake primitive, public for custom transport authors.
+- **`SendFailureEventArgs`** — why one outbound message was isolated (raised through `MessagePipeline.SendFailed`).
+- `SignalGate` exists but is **`internal`** (2026-11-10) — custom transports wake their loops with their own `SemaphoreSlim`/`AutoResetEvent`; it is no longer part of the public contract.
 
 ### Namespaces
 
@@ -28,9 +29,8 @@ Complete manual for the transport-agnostic layer. Written for an agent consuming
 | `Communication.Shared.Channels` | `IByteChannel`, `IMessageChannel`, `SendOptions` |
 | `Communication.Shared.Connection` | `DisconnectedEventArgs`, `DisconnectReason` |
 | `Communication.Shared.Framing` | `LengthPrefixFramer`, `LengthPrefixFrameReader` |
-| `Communication.Shared.Messages` | `IMessageConverter`, `IMessageHandler`, `MessageHandler`, `MessagePipeline`, `MessageQueueOptions` |
+| `Communication.Shared.Messages` | `IMessageConverter`, `IMessageHandler`, `MessageHandler`, `MessagePipeline`, `MessageQueueOptions`, `SendFailureEventArgs` |
 | `Communication.Shared.Sessions` | `ISession`, `Session` |
-| `Communication.Shared.Threading` | `SignalGate` |
 
 ### Architecture recap
 
@@ -78,6 +78,7 @@ session.Disconnected += (_, e) =>
 
 - Sending on a disconnected/disposed session returns a **faulted Task** (`InvalidOperationException` "Cannot send: the session is disconnected."). On a session whose pipeline was never attached (library-internal misuse) the fault message is "The session has no attached pipeline." If you ignore the returned Task the failure is silent — `await`, or use `SendAndFlushAsync` when delivery matters.
 - **Backpressure, not drops**: a full send queue makes `SendAsync` asynchronously wait for space (bounded by `MaxPendingMessages`). No drops, no unbounded growth, no exception.
+- **Isolated send failures are observable**: a message that is isolated instead of sent (serialization failure, empty/over-limit payload, transport refusal such as a saturated per-peer RUDP queue) raises `MessagePipeline.SendFailed` with `SendFailureEventArgs.Error`. Fire-and-forget `SendAsync` failures are invisible without it.
 
 ## MessagePipeline
 
@@ -91,8 +92,11 @@ var pipeline = new MessagePipeline(messageChannel, converter, handler, queueOpti
 pipeline.Start();   // exactly once — opens send/receive loops; a never-started pipeline moves nothing
 // pipeline.SendAsync(msg[, options]); pipeline.SendAndFlushAsync(msg[, options, ct]);
 // pipeline.Disconnected: Action<DisconnectReason, Exception?>  ·  pipeline.IsChannelConnected
+// pipeline.SendFailed: EventHandler<SendFailureEventArgs>  ·  pipeline.SentCount / SendFailedCount / DroppedCount
 // pipeline.Dispose() on teardown
 ```
+
+`SendFailed` fires once per isolated outbound message (`args.Error` carries the reason); `SentCount` counts messages handed to the transport, `SendFailedCount` those isolated, and `DroppedCount` received messages rejected before dispatch (over-limit, flow control, deserialize failure). These members live on **`MessagePipeline`**, not on `ISession` — a session-based app sees an isolated send only through the faulted `SendAndFlushAsync` Task, so subscribe to `SendFailed` when you construct the pipeline yourself (custom transport) and count in app code otherwise.
 
 ### Send path
 
@@ -105,7 +109,7 @@ pipeline.Start();   // exactly once — opens send/receive loops; a never-starte
 
 ### Receive path
 
-Byte channel: `LengthPrefixFrameReader` reassembles frames → zero-copy slice → `Deserialize` → handler. Message channel: payload span → `Deserialize` → handler. EOF/I-O error → `MarkDisconnected`. Protocol violations (empty frame, over-limit frame, incomplete frame past `FrameTimeout`) are fail-closed disconnects — see Exception & Error.
+Byte channel: `LengthPrefixFrameReader` reassembles frames → zero-copy slice → `Deserialize` → handler. Message channel: the transport callback **only copies the payload into a pooled buffer**; `Deserialize` runs on the per-session dispatch worker (2026-11-10), so a slow converter no longer blocks the shared transport thread (on RUDP that thread is the host's single polling thread). EOF/I-O error → `MarkDisconnected`. Protocol violations (empty frame, over-limit frame, incomplete frame past `FrameTimeout`, absolute silence past `IdleTimeout`) are fail-closed disconnects — see Exception & Error.
 
 ## `MessageQueueOptions` — pipeline tuning
 
@@ -118,6 +122,8 @@ Pass to `TcpSession`/`RudpSession`/`MessagePipeline` as the last argument.
 | `CoalesceLimitBytes` | 65,536 | byte-channel sends batch queued frames into one write up to this limit; at the limit send immediately (a batch may exceed the limit by at most one frame) |
 | `FrameTimeout` | 30 s | a partially received frame must complete within this deadline **of its first byte**; otherwise `Timeout` disconnect (slowloris defense). Fully idle connections (zero bytes) are never timed out — heartbeat remains app work. `null`/`TimeSpan.Zero` disables |
 | `MaxFrameLength` | 4 MB | per-frame cap. Send side: an oversized item faults only its own flush. Receive side: the frame is rejected → `Error` disconnect. Values above `LengthPrefixFramer.MaxFrameLength` (64 MB absolute) are refused at set time. Raise only when your converter genuinely needs larger messages |
+| `IdleTimeout` | `null` (off) | absolute-silence deadline for byte-stream connections: **no bytes at all** for this long → `Timeout` disconnect. Complements `FrameTimeout`, which only measures a frame already in progress; it is the library-side answer to connections that connect and never send. Opt-in (2026-11-10) because a legitimately idle session must not be dropped — enable it **together with an app heartbeat**, otherwise a quiet-but-healthy client is disconnected. `null`/`TimeSpan.Zero` disables |
+| `InitialReceiveBufferSize` | 16,384 | starting per-connection receive buffer (bytes). Grows only with accumulated bytes up to `MaxFrameLength`, shrinks back after a large frame, and the pooled array is returned on dispose. Raise it for connections dominated by large frames; lower it to save memory per connection (the previous effective default was ~64 KB) |
 
 Invalid values (`0`/negative `MaxFrameLength`, etc.) throw `ArgumentOutOfRangeException` at set time.
 
@@ -140,7 +146,7 @@ public sealed class ChatHandler : MessageHandler
 ```
 
 - Registration table is a `ConcurrentDictionary` — registering **after** traffic started is race-free; re-registering a type overwrites.
-- **Fallback routing**: no exact-type match → the message routes to the most specific registered base type or interface (a linear scan per miss — assume few registrations; ties across interface/class crossings resolve arbitrarily). A message with no matching handler is skipped with a Trace warning — never an exception.
+- **Fallback routing**: no exact-type match → the message routes to the most specific registered base type or interface (a linear scan per miss — assume few registrations; ties across interface/class crossings resolve arbitrarily). A message with no matching handler is skipped and logged **once per message type** (2026-11-10 — a peer flooding unregistered types can no longer amplify the log), never an exception.
 - **Handler exceptions are isolated**: traced and swallowed; the receive loop continues; the session stays connected. Do not signal errors by throwing from handlers — report through your own app messages.
 - Handlers are per-session state — never share one instance across sessions; wire a fresh one through the session's `handlerFactory`.
 
@@ -184,7 +190,7 @@ ReadOnlyMemory<byte> frame = await reader.ReadFrameAsync(ct);      // zero-copy 
 reader.Dispose();
 ```
 
-- Accumulates partial reads into a **single pooled buffer** (~64 KB default) that grows only by **actually accumulated bytes** — never pre-allocates from a declared length (memory-amplification defense against a malicious 4-byte header claiming 64 MB).
+- Accumulates partial reads into a **single pooled buffer** starting at `InitialReceiveBufferSize` (16 KB default) that grows only by **actually accumulated bytes** — never pre-allocates from a declared length (memory-amplification defense against a malicious 4-byte header claiming 64 MB). After a large frame it shrinks back, and the rented array goes back to the pool on `Dispose`.
 - Completed frames are returned as **zero-copy slices valid only until the next read** — deserialize/copy before reading again.
 - Compacts the buffer only when the read window runs out (per-frame compaction would make bundled frames O(N²)).
 - Failure modes are fail-closed: header/payload EOF (`EndOfStreamException` on clean mid-frame close → transport layer turns it into a disconnect), length `<= 0` or `> max` (`InvalidDataException` → `Error` disconnect), incomplete frame past the deadline (`TimeoutException` → `Timeout` disconnect). Fully idle connections are exempt from the deadline.
@@ -211,7 +217,8 @@ reader.Dispose();
 | Handler throws | traced and isolated; receive loop continues |
 | Send queue at `MaxPendingMessages` | async wait (no exception); message-channel receive path beyond the cap → `FlowControl` disconnect |
 | Malformed frame (length `<= 0` / over `MaxFrameLength`) / deserialization failure | `InvalidDataException` → `Error` disconnect (fail-closed) |
-| Incomplete frame within `FrameTimeout` | `Timeout` disconnect (idle connections exempt) |
+| Incomplete frame within `FrameTimeout` (or byte-stream silence past `IdleTimeout`) | `Timeout` disconnect (fully idle connections are exempt from `FrameTimeout` only — `IdleTimeout` is *for* them, and is off by default) |
+| Per-peer RUDP reliable queue at `MaxPendingReliablePackets` | that send fails locally, `SendFailed` fires, **the session stays connected** |
 
 ### `DisconnectReason` reference (shared contract)
 
@@ -220,7 +227,7 @@ reader.Dispose();
 | `Local` | you called `Disconnect()`/`Dispose()` |
 | `Remote` | peer closed cleanly (TCP FIN; RUDP `RemoteConnectionClose`) |
 | `Error` | I/O error, protocol violation, deserialization failure — `Exception` attached |
-| `Timeout` | `FrameTimeout` expiry (TCP) or `DisconnectTimeout` silence (RUDP) |
+| `Timeout` | `FrameTimeout` expiry (TCP), `IdleTimeout` absolute silence (byte channels), or `DisconnectTimeout` silence (RUDP) |
 | `FlowControl` | message-channel receive path exceeded its bounded-wait limit |
 
 Transport-specific triggers and mappings live in the sibling skills.
@@ -234,7 +241,7 @@ Everything above the channel is transport-agnostic. To add a medium beyond the s
 1. Implement **`IByteChannel`** (stream semantics: `ReadAsync(Memory<byte>)`, `WriteAsync(ReadOnlyMemory<byte>)`, `IsConnected`, `Dispose`) — the pipeline then handles all framing — or **`IMessageChannel`** (boundary-preserving: payload `SendAsync` with `SendOptions`, receive callback, `IsConnected`, `Dispose`).
 2. Construct `MessagePipeline(channel, converter, handler, options)` and call **`Start()` exactly once** (sessions do this via their constructor; a never-started pipeline silently moves no messages, a twice-started one throws).
 3. Wrap the pipeline in a `Session`-derived type, or expose it directly. Reference implementation for streams: `StreamByteChannel` (TCP stack).
-4. Wake your loops with **`SignalGate`** (`Communication.Shared.Threading`): `SemaphoreSlim(0,1)` + an `Interlocked` gate so repeated `Signal()` never throws `SemaphoreFullException`; `WaitAsync`-style consumption, `Dispose()` to release.
+4. Wake your loops with your own primitive (`SemaphoreSlim(0,1)` with an `Interlocked` gate so repeated signals cannot throw `SemaphoreFullException`). The library's `SignalGate` was the reference for this pattern but became **`internal`** on 2026-11-10, so copy the pattern rather than referencing it.
 
 ### Reconnect & heartbeat patterns (application level)
 
@@ -275,6 +282,8 @@ Heartbeat = an ordinary app message on an app timer; on ping-timeout call `sessi
 ### Production checklist (shared-layer items)
 
 - Keep `FrameTimeout` and `MaxFrameLength` enabled (defaults) — slowloris and memory-amplification defenses.
+- Set `IdleTimeout` **with** an app heartbeat if silent connections must be reaped; never set it alone.
+- Observe isolated sends: subscribe to `SendFailed` when you construct the pipeline yourself; in a session-based app the only per-item signal is the faulted `SendAndFlushAsync` Task, so await delivery-sensitive sends.
 - Treat any `Error` disconnect as poisoned state: create a fresh session; never reuse a corrupted one.
 - Sanitize exception text before logging — peer-controlled content can appear in `Exception.Message`.
 - Converter safety is the library's safety — see the forbidden-serializer list above.
@@ -284,6 +293,8 @@ Heartbeat = an ordinary app message on an app timer; on ping-timeout call `sessi
 - `SendOptions` in the shared layer is an empty marker; only the RUDP stack attaches meaning to subclasses (`RudpSendOptions`).
 - Base-type fallback handler routing assumes few registrations (linear scan per miss).
 - No compression, no encryption, no multiplexing — TLS/DTLS is transport-level (see sibling skills).
+- `SendFailed`/counters live on `MessagePipeline`; `ISession` does not expose them (2026-11-10).
+- No message byte budget: `MaxPendingMessages` is a count, and the byte-side bound is transport-specific (RUDP per-peer reliable queue depth).
 
 ## Related skills
 

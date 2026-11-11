@@ -21,6 +21,9 @@ public sealed class TcpTlsOptions
     /// <summary>Default handshake timeout (ms).</summary>
     public const int DefaultHandshakeTimeoutMs = 15_000;
 
+    /// <summary>Default minimum TLS protocol version — TLS 1.0/1.1 (and older) are refused.</summary>
+    public const SslProtocols DefaultMinimumTlsVersion = SslProtocols.Tls12;
+
     /// <summary>
     /// Server certificate. **Used only by the listener** — when set, every accepted connection
     /// completes the handshake first and is then delivered via <c>Accepted</c>. Connections
@@ -28,6 +31,27 @@ public sealed class TcpTlsOptions
     /// close immediately; accepting continues. Not used for client connections.
     /// </summary>
     public X509Certificate? ServerCertificate { get; set; }
+
+    /// <summary>
+    /// Whether the handshake also checks certificate revocation (CRL/OCSP). **Default
+    /// <c>false</c> — revocation checking is skipped, so a revoked certificate is still
+    /// accepted.** Prefer pinning (<see cref="RemoteCertificateValidation"/>, or a pinned
+    /// fingerprint) over relying on revocation; enable this only when your PKI publishes
+    /// reachable CRL/OCSP endpoints (an unreachable endpoint fails the handshake).
+    /// Applies to both sides.
+    /// </summary>
+    public bool CheckCertificateRevocation { get; set; }
+
+    /// <summary>
+    /// TLS protocol version requested for the handshake. Default
+    /// <see cref="DefaultMinimumTlsVersion"/> (TLS 1.2) — TLS 1.0/1.1 and SSL 3.0 are refused, so
+    /// a downgrade attack cannot negotiate them. The value is passed to the platform as the
+    /// handshake's allowed protocol set (<see cref="SslProtocols"/> is a set, not a lower bound):
+    /// use <c>SslProtocols.Tls12 | SslProtocols.Tls13</c> to also allow TLS 1.3. A value the
+    /// runtime does not support surfaces as a handshake failure — the library never silently
+    /// downgrades.
+    /// </summary>
+    public SslProtocols MinimumTlsVersion { get; set; } = DefaultMinimumTlsVersion;
 
     /// <summary>
     /// The host name the client validates against (SNI / name-match validation). With
