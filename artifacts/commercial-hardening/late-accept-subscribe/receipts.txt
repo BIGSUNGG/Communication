@@ -1,0 +1,18 @@
+# TcpListener.Accepted 최신 구독자 읽기 — 검증 영수증
+HEAD: 1318951 / 2026-11-11T14:12:39Z
+
+## 1) 기준선 (현행 소스) — SubscribeAfterStart 2건
+dotnet test --filter FullyQualifiedName~SubscribeAfterStart → 통과 2 / 실패 0 (baseline-pass.xml)
+  · TcpLoopbackTests.SubscribeAfterStart_ReceivesAcceptedChannels → Passed
+  · IpcStreamTests.SubscribeAfterStart_ReceivesAcceptedChannels → Passed
+
+## 2) 음성 대조 (일회성 stale 스냅샷 주입, 커밋 안 함)
+HandOff의 'Accepted' 읽기를 Start 시점 캡처값(_startupSubscriber)으로 바꾸고 동일 필터 실행
+  → 실패 1 / 통과 1: TcpLoopbackTests...SubscribeAfterStart → Failed (System.TimeoutException: The condition was not satisfied in time.)
+  → 즉 해당 테스트는 “시작 시점 스냅샷” 회귀를 실제로 검출한다 (control-stale-snapshot.xml)
+  → 제어용 수정은 git checkout으로 즉시 되돌림. Source diff 0줄.
+
+## 3) 전체
+통과!  - 실패:     0, 통과:   196, 건너뜀:     0, 전체:   196, 기간: 45 s - Communication.Tests.dll (net10.0)
+경고 7개
+오류 0개

@@ -1,0 +1,40 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="ab975f04-dbbe-4541-839f-b6740f8cd3ed" name="DAESUNG@BIGSUNGG 2026-11-11 23:11:22" runUser="BIGSUNGG\DAESUNG" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-11T23:11:22.7237276+09:00" queuing="2026-11-11T23:11:22.7237285+09:00" start="2026-11-11T23:11:19.5187904+09:00" finish="2026-11-11T23:11:22.7359316+09:00" />
+  <TestSettings name="default" id="c59bdad4-f89a-438b-b44b-d3a39fb33679">
+    <Deployment runDeploymentRoot="DAESUNG_BIGSUNGG_2026-11-11_23_11_22" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="06007401-883d-487e-a4f5-30bd79102c61" testId="0e85f4ff-b6c7-eeb0-a935-964abbd506e9" testName="Communication.Tests.TcpLoopbackTests.SubscribeAfterStart_ReceivesAcceptedChannels" computerName="BIGSUNGG" duration="00:00:00.2372524" startTime="2026-11-11T23:11:22.5927279+09:00" endTime="2026-11-11T23:11:22.5927284+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="06007401-883d-487e-a4f5-30bd79102c61" />
+    <UnitTestResult executionId="021291fd-2f6b-4cf2-992d-13e68ef8048c" testId="091cc21e-fea3-4765-7d00-76b044119118" testName="Communication.Tests.IpcStreamTests.SubscribeAfterStart_ReceivesAcceptedChannels" computerName="BIGSUNGG" duration="00:00:00.3317288" startTime="2026-11-11T23:11:22.3469886+09:00" endTime="2026-11-11T23:11:22.3470185+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="021291fd-2f6b-4cf2-992d-13e68ef8048c" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.SubscribeAfterStart_ReceivesAcceptedChannels" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="0e85f4ff-b6c7-eeb0-a935-964abbd506e9">
+      <Execution id="06007401-883d-487e-a4f5-30bd79102c61" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="SubscribeAfterStart_ReceivesAcceptedChannels" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.IpcStreamTests.SubscribeAfterStart_ReceivesAcceptedChannels" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="091cc21e-fea3-4765-7d00-76b044119118">
+      <Execution id="021291fd-2f6b-4cf2-992d-13e68ef8048c" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.IpcStreamTests" name="SubscribeAfterStart_ReceivesAcceptedChannels" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="0e85f4ff-b6c7-eeb0-a935-964abbd506e9" executionId="06007401-883d-487e-a4f5-30bd79102c61" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="091cc21e-fea3-4765-7d00-76b044119118" executionId="021291fd-2f6b-4cf2-992d-13e68ef8048c" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="목록에 없는 결과" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="로드된 모든 결과" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Completed">
+    <Counters total="2" executed="2" passed="2" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 10.0.2)&#xD;
+[xUnit.net 00:00:00.96]   Discovering: Communication.Tests&#xD;
+[xUnit.net 00:00:01.07]   Discovered:  Communication.Tests&#xD;
+[xUnit.net 00:00:01.09]   Starting:    Communication.Tests&#xD;
+[xUnit.net 00:00:01.84]   Finished:    Communication.Tests&#xD;
+</StdOut>
+    </Output>
+  </ResultSummary>
+</TestRun>
