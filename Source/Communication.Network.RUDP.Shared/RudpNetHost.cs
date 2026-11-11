@@ -67,6 +67,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     private bool _isServer;
     private int _connectionCount; // slots reserved on accept but not yet reclaimed — basis for MaxConnections enforcement
     private int _disposed;
+    private long _lastHandshakeRejectLogMs; // throttles the handshake-rejection warning to one line per second
     private int _pollEvents; // set by any event callback on the polling thread — resets the poll backoff (R9)
     private long _lastPollErrorTick; // throttles repeated polling-error logs (once per second)
     private long _lastNetworkErrorTick; // throttles socket-error logs (ICMP unreachable storms etc.) to once per second
@@ -427,6 +428,13 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
                 sleepMs = ActivePollIntervalMs;
                 backoffStep = 0; // traffic — go back to the low-latency interval
             }
+            else if (!_channels.IsEmpty)
+            {
+                // Connected peers: keep the low-latency interval. Backing off here would add up to
+                // 5ms of socket-drain latency to sparse game traffic (REG-5).
+                sleepMs = ActivePollIntervalMs;
+                backoffStep = 0;
+            }
             else
             {
                 sleepMs = PollBackoffIntervalsMs[backoffStep];
@@ -571,6 +579,32 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     /// </summary>
     private void StartTlsHandshake(RudpMessageChannel channel)
     {
+        // Gate first, on the polling thread, without blocking: a rejected handshake must not cost a
+        // dedicated thread, a transport object or an unthrottled log line (round-3 review NEW#2),
+        // and the peer must actually be torn down — returning the slot alone left a ghost peer
+        // alive past MaxConnections (round-3 review NEW#1).
+        bool admitted;
+        try
+        {
+            admitted = _handshakeGate.Wait(0);
+        }
+        catch (ObjectDisposedException)
+        {
+            admitted = false;
+        }
+
+        if (!admitted)
+        {
+            TraceRejectionThrottled();
+            channel.Dispose(); // disconnects the peer and reclaims the slot
+            if (!_isServer)
+            {
+                PeerFailed?.Invoke(); // client: definitive connect failure (completes the connector)
+            }
+
+            return;
+        }
+
         RudpDtlsTransport transport = new(channel, _tls!);
 
         // LongRunning: the handshake blocks synchronously for up to HandshakeTimeout (15s default),
@@ -583,38 +617,25 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
             .Unwrap();
     }
 
-    /// <summary>
-    /// Runs one DTLS handshake under the concurrency gate — on success the wrapped channel is
-    /// delivered; on failure/timeout the channel is discarded. The permit wait happens here, on
-    /// the dedicated task, never on the polling thread.
-    /// </summary>
-    private async Task RunTlsHandshakeAsync(RudpMessageChannel channel, RudpDtlsTransport transport)
+    /// <summary>Logs at most once per second — every other flood path throttles the same way.</summary>
+    private void TraceRejectionThrottled()
     {
-        // Reject rather than queue: an unbounded wait would hold the reservation (and its inbound
-        // buffer) for minutes under a connect flood while the handshake deadline only starts once a
-        // permit is granted (round-2 review N-2). A rejected peer is dropped immediately.
-        bool admitted;
-        try
+        long now = Stopwatch.GetTimestamp() / (Stopwatch.Frequency / 1000); // milliseconds, netstandard2.1
+        long last = Volatile.Read(ref _lastHandshakeRejectLogMs);
+        if (now - last < 1000 || Interlocked.CompareExchange(ref _lastHandshakeRejectLogMs, now, last) != last)
         {
-            admitted = await _handshakeGate.WaitAsync(TimeSpan.Zero).ConfigureAwait(false);
-        }
-        catch (ObjectDisposedException)
-        {
-            admitted = false;
-        }
-
-        if (!admitted)
-        {
-            Trace.TraceWarning("RUDP TLS handshake rejected — too many concurrent handshakes (MaxConcurrentHandshakes).");
-            // Same teardown order as the failure path: close the transport, dispose the wrapped
-            // transport (frees its semaphore) and the channel (disconnects the peer) so no
-            // half-open LiteNetLib peer outlives its slot (round-2 NEW#7).
-            transport.Close();
-            transport.Dispose();
-            ReleaseChannel(channel, SharedDisconnectReason.FlowControl);
             return;
         }
 
+        Trace.TraceWarning("RUDP TLS handshake rejected — MaxConcurrentHandshakes reached; the peer was disconnected (throttled: at most one line per second).");
+    }
+
+    /// <summary>
+    /// Runs one admitted DTLS handshake — on success the wrapped channel is delivered; on
+    /// failure/timeout the connection is torn down and the permit is released.
+    /// </summary>
+    private async Task RunTlsHandshakeAsync(RudpMessageChannel channel, RudpDtlsTransport transport)
+    {
         try
         {
             Org.BouncyCastle.Tls.DtlsTransport dtls;
