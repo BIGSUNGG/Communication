@@ -50,13 +50,17 @@ Baseline: `main@3d4110c` — Release build 오류 0, `dotnet test` 165/165 통�
 - 구조: ISSUES 2건(중간) → 수정 완료: ① `MaxPendingReceiveBytes` 미문서 + 스킬 "no byte budget" 모순 → `30edca2`에서 Configuration·Changelog·SKILL 정정, ② 핸드셰이크 게이트 거절·세션 ctor 정리 무테스트 → `30edca2`(ctor 2건)·`9f86bf7`(게이트 상한 거절 1건)에서 추가.
 - 검증: `dotnet build -c Release` 오류 0, `dotnet test -c Release` **193/193 통과** (HEAD `9f86bf7`).
 
-### 남은 게이트
+> **[대체됨 · superseded — 라운드 2 시점의 미해결 목록]** 아래 3항은 이후 라운드에서 모두 처리되었다. 1·2항은 **라운드 9·10의 3분야 CLEAN 2회 연속**으로 충족(아래 해당 절), 3항은 R1 `[해결]`, R4·R19 `[수용]`(근거·가이드 링크), REG-4·REG-5는 리스크 스캔의 잔여 절에 근거를 남겼다.
 
-1. 구조 리뷰어 CLEAN 확인 재실행 (마지막 수정은 문서·테스트뿐).
-2. 세 리뷰어 모두 CLEAN인 라운드 **2회 연속** — 현재 보안·속도는 1회, 구조는 0회.
-3. 판단 필요 잔여: R1(IdleTimeout 기본값), R4(TCP per-IP 상한), R19(IPC 커넥터 신원), REG-4, REG-5.
+### (당시) 남은 게이트
 
-### 최종 게이트 상태 (HEAD `9f86bf7`)
+1. ~~구조 리뷰어 CLEAN 확인 재실행~~ → 라운드 9·10 구조 CLEAN.
+2. ~~세 리뷰어 모두 CLEAN인 라운드 2회 연속~~ → 라운드 9·10에서 달성.
+3. ~~판단 필요 잔여~~ → R1 `[해결]`, R4·R19 `[수용]`, REG-4·REG-5 문서화.
+
+> **[대체됨 · superseded — 라운드 2 시점 기록]** 아래 표와 문장은 HEAD `9f86bf7`(193/193) 시점의 상태다. 이후 라운드 3~10에서 구조 확인이 완료되어 **2라운드 연속 조건은 라운드 9·10에서 충족**되었다(아래 `## 라운드 9`·`## 라운드 10`). 현재 게이트 상태는 그 두 절이 정본이다.
+
+### (당시) 게이트 상태 (HEAD `9f86bf7`)
 
 | 라인 | CLEAN 연속 | 근거 |
 | --- | --- | --- |
@@ -64,7 +68,7 @@ Baseline: `main@3d4110c` — Release build 오류 0, `dotnet test` 165/165 통�
 | 속도 | 2 | `3e47ab1` CLEAN, `9f86bf7` CLEAN |
 | 구조 | 1 | `9f86bf7` CLEAN (직전 라운드 ISSUES 2건 수정 후) |
 
-- 세 리뷰어 동시 CLEAN 라운드 1회 확보. 2라운드 연속 조건은 구조 확인 1회가 남았다.
+- (당시) 세 리뷰어 동시 CLEAN 라운드가 1회였고 2라운드 연속에는 구조 확인 1회가 더 필요했다. **현재는 라운드 9·10에서 충족**되어 이 항목은 종료되었다.
 - 검증: `dotnet build -c Release` 오류 0, `dotnet test -c Release` 193/193 (HEAD `9f86bf7`).
 - 위험 등록부 표기: 높음·중간 전부 `[해결]`(23건) 또는 `[수용]`(R4·R11·R19·R23), 낮음은 `[수용]`(R8)·`[잔여]`(R13)·`[해결]`(R26~R31).
 
@@ -100,25 +104,55 @@ Baseline: `main@3d4110c` — Release build 오류 0, `dotnet test` 165/165 통�
 
 - R38 수정: 인증서별 키 캐시 + `ZeroMemory` 소거. `RudpTlsTests` 17건 통과로 핸드셰이크 경로 회귀 없음 확인.
 
+## 라운드 6 (검토 커밋 `e0e24d4`, 수정 `fdecc1a`)
+
+| 분야 | 실행 id | run id | modelAttempts 실제 모델 | 판정 |
+| --- | --- | --- | --- | --- |
+| 보안 | (pi-crew) | `team_20261111062839_1ae9569463334c6f` | opencode-go/deepseek-v4.1-flash | CLEAN |
+| 속도 | (pi-crew) | `team_20261111063743_988763abd41cc766` | opencode-go/deepseek-v4.1-flash | CLEAN |
+| 구조 | (pi-crew) | `team_20261111064453_894cdab3ec5642b9` | opencode-go/deepseek-v4.1-flash | ISSUES — 중간 3(R40·R41·R42) |
+
+- 판정 근거: 각 run의 `batches/01_01-agent.md` 첫 `VERDICT:` 줄. 모델 근거: `.pi/teams/state/runs/<runId>/tasks.json`의 `modelAttempts`(단일 attempt, 지정 모델 그대로 — fallback 없음).
+- 수정 `fdecc1a`: 래치 끊김 사유 귀속 순서(R40), 백프레셔 예외 문서 정정(R41), 커넥트 스톰 테스트 결정화(R42).
+
+## 라운드 7 (검토 커밋 `fdecc1a`, 수정 `bbf5348`)
+
+| 분야 | 실행 id | run id | modelAttempts 실제 모델 | 판정 |
+| --- | --- | --- | --- | --- |
+| 보안 | (라운드 6 재사용) | `team_20261111070328_2b5be2fa1eb5af9e` | opencode-go/deepseek-v4.1-flash | CLEAN |
+| 속도 | (라운드 6 재사용) | `team_20261111071334_292baf67d3670fa6` | opencode-go/deepseek-v4.1-flash | CLEAN |
+| 구조 | (pi-crew) | `team_20261111071826_abbefb9d475f6cbd` | opencode-go/deepseek-v4.1-flash | ISSUES — 중간 1(R43: `RudpDtlsTransport.cs:173` pump 미완료·32KB 평문 미반환) |
+
+- 수정 `bbf5348`: `Close()`가 반복 호출에서도 취소 토큰을 발행하고 `WaitDataAsync`가 이를 관찰.
+
+## 라운드 8 (검토 커밋 `bbf5348`, 수정 `a0f70fd`)
+
+| 분야 | 실행 id | run id | modelAttempts 실제 모델 | 판정 |
+| --- | --- | --- | --- | --- |
+| 구조 | (pi-crew) | `team_20261111073508_6c5c0bd183e1ca04` | opencode-go/deepseek-v4.1-flash | ISSUES — 높음 1(R44: `RudpTlsChannel.cs:189` join이 wake보다 먼저) |
+
+- 이 라운드는 구조 지적이 남아 있어 구조 라인만 재검토했고, 보안·속도는 라운드 7 판정을 유지한다(둘 다 CLEAN, 같은 `Source/` 상태).
+- 수정 `a0f70fd`: wake를 join 앞으로 옮기고 join 1초 바운드.
+
 ## 라운드 9 (검토 커밋 `7600641`) — 세 리뷰어 CLEAN
 
-| 분야 | 실행 id | 요청 모델 | 판정 |
-| --- | --- | --- | --- |
-| 구조 | `agent_mwbtlqen_0949420c_1i` | opencode-go/deepseek-v4.1-flash | **CLEAN** (R44/R45 수정 확인: Wake→바운드 join→close_notify 순서, AsyncLocal 자기-join 판별) |
-| 보안 | `agent_mwbttxtw_147f0723_1j` | opencode-go/deepseek-v4.1-flash | **CLEAN** (신규 높음·중간 0) |
-| 속도 | `agent_mwbu45t8_219c721c_1k` | opencode-go/deepseek-v4.1-flash | **CLEAN** (신규 높음·중간 0) |
+| 분야 | 실행 id | run id | modelAttempts 실제 모델 | 판정 |
+| --- | --- | --- | --- | --- |
+| 구조 | `agent_mwbtlqen_0949420c_1i` | `team_20261111075135_3f593b8c2d3bcc11` | opencode-go/deepseek-v4.1-flash | **CLEAN** (R44/R45 수정 확인: Wake→바운드 join→close_notify 순서, AsyncLocal 자기-join 판별) |
+| 보안 | `agent_mwbttxtw_147f0723_1j` | `team_20261111075758_a081b5af885dfa91` | opencode-go/deepseek-v4.1-flash | **CLEAN** (신규 높음·중간 0) |
+| 속도 | `agent_mwbu45t8_219c721c_1k` | `team_20261111080555_bb8be3818edaa172` | opencode-go/deepseek-v4.1-flash | **CLEAN** (신규 높음·중간 0) |
 
 - 직전 라운드(커밋 `a0f70fd`)에서 구조 ISSUES(R44 부작용 2건) → `7600641`에서 수정, 이번 라운드에서 3분야 모두 CLEAN.
 - 검증: `dotnet build -c Release` 오류 0, `dotnet test -c Release` 196/196 (34s).
-- 모델 근거: 3건 모두 `model=opencode-go/deepseek-v4.1-flash`로 지정해 실행했고, 지정 외 모델 응답은 없었다(폐기 0건).
+- 모델 근거: 위 여섯 run의 `.pi/teams/state/runs/<runId>/tasks.json` 안 `modelAttempts` 배열이 **각각 단일 attempt**이고 그 값이 `opencode-go/deepseek-v4.1-flash`다. 즉 요청 모델이 그대로 응답했고 fallback attempt는 발생하지 않았다(폐기 0건). `요청 모델`만으로는 fallback을 배제할 수 없으므로, 이 필드를 실제 응답 모델 근거로 함께 기록한다.
 
 ## 라운드 10 (검토 커밋 `8733865`) — 세 리뷰어 CLEAN (2라운드 연속 달성)
 
-| 분야 | 실행 id | 요청 모델 | 판정 |
-| --- | --- | --- | --- |
-| 보안 | `agent_mwbuf059_83c3e604_1l` | opencode-go/deepseek-v4.1-flash | **CLEAN** |
-| 속도 | `agent_mwbukkk9_cec6b895_1m` | opencode-go/deepseek-v4.1-flash | **CLEAN** |
-| 구조 | `agent_mwbuv6jw_d8e4b222_1n` | opencode-go/deepseek-v4.1-flash | **CLEAN** |
+| 분야 | 실행 id | run id | modelAttempts 실제 모델 | 판정 |
+| --- | --- | --- | --- | --- |
+| 보안 | `agent_mwbuf059_83c3e604_1l` | `team_20261111081421_5c7abdc1c7daace4` | opencode-go/deepseek-v4.1-flash | **CLEAN** |
+| 속도 | `agent_mwbukkk9_cec6b895_1m` | `team_20261111081841_c82dc4d534fa34c9` | opencode-go/deepseek-v4.1-flash | **CLEAN** |
+| 구조 | `agent_mwbuv6jw_d8e4b222_1n` | `team_20261111082656_0837b15b2432d25e` | opencode-go/deepseek-v4.1-flash | **CLEAN** |
 
 **게이트 판정: 충족** — 라운드 9(`7600641`)와 라운드 10(`8733865`)에서 보안·속도·구조가 모두 CLEAN. 두 커밋 사이 diff는 `artifacts/`(리뷰 원장)뿐이며 `Source/`·`Test/` 변경이 없다.
 검증: `dotnet build Communication.sln -c Release` 오류 0, `dotnet test Communication.sln -c Release` 196/196.

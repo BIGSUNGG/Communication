@@ -44,7 +44,7 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 ### RUDP (R3·R4·R7·R8·R9·R13·R15·R16·R17·R18·R21·R27)
 
 - **R3 [해결 — 기본 fail-closed] 평문 + 공개 기본 키** — `RudpListener.Start()`가 `Tls == null` + 기본 `ConnectionKey` + `AllowInsecurePlaintextDefaults == false`일 때 `InvalidOperationException`을 던진다(메시지에 탈출구 3종 명시). `AllowInsecurePlaintextDefaults`(bool, 기본 `false`) 신설. **기본값 변경(공개 동작 변화)** — 기본 키로 시작하던 기존 서버는 업그레이드 즉시 실패한다(의도)
-- **R4 [해결 — 자원 상한] 인증 전 자원 소모** — `MaxConnections` 기본 `null` → `1000`, `MaxConnectionsPerIp`(`int?`, 기본 `null`) 신설(IPv4-mapped IPv6 정규화 후 IP당 집계), `MaxConcurrentHandshakes`(기본 `ProcessorCount*2`)로 DTLS 핸드셰이크 동시성 상한. 핸드셰이크는 스레드풀 대신 전용 long-running 스레드에서 돌아 풀 고갈을 차단
+- **R4 [수용 — 앱 책임, 기본 상한은 강화] 인증 전 자원 소모** — `MaxConnections` 기본 `null` → `1000`, `MaxConnectionsPerIp`(`int?`, 기본 `null`) 신설(IPv4-mapped IPv6 정규화 후 IP당 집계), `MaxConcurrentHandshakes`(기본 `ProcessorCount*2`)로 DTLS 핸드셰이크 동시성 상한. 핸드셰이크는 스레드풀 대신 전용 long-running 스레드에서 돌아 풀 고갈을 차단
 - **R7 [해결] 파이프라인 아래 재조립 메모리** — 상한을 옵션으로 노출하고 기본 프레임 상한(4MB)과 함께 이중 방어한다. — `MaxFragmentsCount`(`int?`, 기본 `null` = LiteNetLib 기본)를 `NetManager.MaxFragmentsCount`에 적용 가능하게 노출 — LiteNetLib 기본(≈90MB)이 `MaxFrameLength`(4MB)보다 훨씬 크던 격차를 앱이 줄일 수 있다. **잔여**: DTLS 봉투 재조립 상한은 내부 64MB 상수이고 `RudpTlsOptions.MaxMessageLength`는 없다
 - **R8 [수용 — 앱 정책] 대형 메시지 동기 암호화** — 구조 변경 없음. BouncyCastle 암호화는 동기이므로 메시지를 적당한 크기로 유지하고 큰 payload는 앱이 분할한다(`Security`·스킬 명시)
 - **R9 [해결] 고정 1ms 폴링** — 이벤트가 없는 사이클에서 1ms → 5ms → 15ms 백오프, 이벤트가 보이면 즉시 1ms 복귀. 접속 중 게임 트래픽 지연은 그대로

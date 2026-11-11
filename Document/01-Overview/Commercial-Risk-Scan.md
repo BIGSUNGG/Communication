@@ -67,11 +67,11 @@ updated: 2026-11-10
 | R44 | 구조 | 높음 | DTLS teardown이 pump를 깨우기 전에 join → 유휴 세션도 매번 타임아웃 대기(원격 끊김·fail-closed가 공유 폴링 스레드에서 발생 → 호스트 전체 정지) | `RudpTlsChannel.cs:189` [해결] — `_transport.Close()`로 먼저 깨운 뒤 1초 바운드 join, 펌프 자기 스레드에서는 join 생략 |
 | R45 | 구조 | 중간 | R44 수정 부작용 — join 전 `_transport.Close()`가 close_notify를 못 보내게 만들고, `Task.CurrentId`로는 async 펌프 자기-join을 못 거른다 | `RudpTlsChannel.cs:189` [해결] — 취소 전용 `Wake()`(전송 유지) 후 바운드 join, 펌프 판별은 `AsyncLocal` 플래그 + null 안전 |
 
-**최종 판정(2026-11-11, 라운드 10 기준)**: 높음·중간 항목 R1·R3·R5·R6·R7·R9·R10·R12·R14~R18·R20~R22·R24·R25·R32~R35 = `[해결]`, R4·R11·R19·R23 = `[수용]`(앱 책임·가이드 링크 명시), 낮음 R8·R31 = `[수용]`, R13 = `[잔여]`, R26~R30 = `[해결]`.
+**최종 판정(2026-11-11, 라운드 10 기준)**: 높음 항목 R1·R3·R5~R7·R9·R10·R12·R14~R18·R20~R22·R24·R25·R32~R35·R40~R45 = `[해결]`, 높음·중간 `[수용]` = R4·R8·R11·R19·R23(각 행에 앱 책임 근거·가이드 링크), 낮음 `[수용]` = R31, 낮음 `[잔여]` = R13, 낮음 `[해결]` = R26~R30.
 
 리뷰 게이트: **충족** — 라운드 9(`7600641`)·라운드 10(`8733865`)에서 보안·속도·구조 3분야가 모두 CLEAN(2라운드 연속). 실행 id·요청 모델은 `artifacts/commercial-hardening/review-ledger.md`에 라운드별로 기록했고, 두 커밋 사이에는 `Source/`·`Test/` 변경이 없다.
 
-리뷰 게이트: 보안 CLEAN 2회 연속(`92642c7`·`9f86bf7`), 속도 CLEAN 2회 연속(`3e47ab1`·`9f86bf7`), 구조 CLEAN 1회(`9f86bf7`). 세 리뷰어 동시 CLEAN 1라운드 확보 — 2라운드 연속을 위해서는 구조 확인 1회가 더 필요하다. 검증: `dotnet build -c Release` 오류 0, `dotnet test -c Release` 193/193.
+> **[대체됨 · superseded]** 위 문단은 라운드 2 시점(HEAD `9f86bf7`, 193/193)의 기록이며, 라운드 3~10에서 구조 확인이 완료되어 **더 이상 현재 게이트 상태가 아니다**. 현재 상태는 위 `리뷰 게이트: 충족` 문단이다.
 
 ### `[해결]` 항목의 회귀 테스트 색인
 
@@ -91,25 +91,30 @@ updated: 2026-11-10
 | R17 | `RudpTlsTests.HandshakeGate_AtCap_RejectsWithoutAccept_AndFreesTheSlot`, `DisconnectDuringHandshake_SlotRecovered` |
 | R18 | `RudpTlsTests.InboundQueueOverflow_FailsClosed` |
 | R20 | `FramingTests.LargeFrame_ShrinksBufferAfterConsumption`, `Dispose_ReturnsRentedBuffer` |
-| R21 | `RudpTlsTests`(DTLS 수립·해제 경로), `OptionsValidationTests.RudpTlsOptions_MaxReassembledMessageLength_Defaults_And_Validates` |
+| R21 | `RudpTlsTests.MixedDeliveryMethods_AllRoundTripThroughTls`, `OptionsValidationTests.RudpTlsOptions_MaxReassembledMessageLength_Defaults_And_Validates` |
 | R22 | `SessionTests.TcpSession_HandlerFactoryThrows_DisposesChannel`, `IpcSession_HandlerFactoryThrows_DisposesChannel` |
 | R24 | `TcpLoopbackTests.ListenerDispose_StopsAcceptedSessions`, `RudpListenerStopTests.ListenerStop_NotifiesLiveServerSessions_WithLocalReason` |
 | R25 | `MessagePipelineTests.SendAsync_TransportRefusal_IsolatesMessage_KeepsSessionAlive`, `SerializeFailure_ReleasesSlot_BackPressureNotShrunk` |
 | R32 | `TcpTlsTests.Start_TlsWithoutCertificate_Throws_AndNeverAcceptsPlaintext` |
-| R33 | `RudpTlsTests`(DTLS 송신/수신 왕복 전체 — 반납 평문 미잔류 R27 속성 유지) |
-| R34 | `MessagePipelineTests`(수신 상한·주석 계약 — 문서 정정, 동작 회귀 없음) |
+| R33 | `RudpTlsTests.MixedDeliveryMethods_AllRoundTripThroughTls`, `LargeReliablePayload_FragmentsThroughTlsRecords` |
+| R34 | `MessagePipelineTests.Receive_BytesOverCeiling_DisconnectsWithFlowControl` — 주석·문서 정정분은 동작 변경이 없어 별도 회귀 테스트가 없다(수신 상한 자체는 위 테스트가 고정) |
 | R35 | `MessagePipelineTests.ShutdownDrain_NeverHandsTheRawWrapperToTheHandler` |
 | R36 | `MessagePipelineTests.Dispose_DoesNotBlockOnAnInFlightHandler` |
-| R37 | 문서·주석 정정(동작 회귀 없음) — `RudpTlsTests`/`RudpLoopbackTests` 전체가 계약 유지 확인 |
-| R38 | `RudpTlsTests`(DTLS 핸드셰이크·송수신 17건 — 키 캐시 경로 전체 통과) |
+| R37 | 회귀 테스트 없음 — 주석 정정만이고 실행 코드가 바뀌지 않았다. 계약 유지 근거는 `RudpLoopbackTests.Disconnected_LateSubscriber_ReceivesOneTimeReplay`(주석이 서술한 동작과 일치) |
+| R38 | `RudpTlsTests.PinnedConnection_RsaCertificate_EchoRoundTrip`, `PinnedConnection_EcdsaCertificate_EchoRoundTrip` |
 | R39 | `MessagePipelineTests.Dispose_DoesNotBlockOnAnInFlightHandler` |
-| R40 | `RudpLoopbackTests`(핸드셰이크/끊김 경로 전체 — 래치 소비 순서 회귀 없음) |
-| R41 | 문서·스킬 정정(공개 시그니처 유지) — `RudpLoopbackTests`·`MessagePipelineTests` 전체 통과 |
+| R40 | `RudpLoopbackTests.Connect_SendEcho_Disconnect_RaisesReasons`, `Connect_SendBothDirections_Disconnect_RaisesReasons` |
+| R41 | 회귀 테스트 없음 — XML 주석·스킬 문서 정정만이고 예외 타입(`SendRejectedException`)은 이미 그 타입이었다. 근거: `MessagePipelineTests.SendAsync_TransportRefusal_IsolatesMessage_KeepsSessionAlive` |
 | R42 | `ChurnSoakTests.Rudp_ConnectStorm_RejectionsAndChurn_SlotsRecover_PortRebinds` |
-| R43 | `RudpTlsTests`(DTLS 송수신·원격 종료 경로 17건) + `RudpLoopbackTests`(churn/슬롯 회수) |
-| R44 | `RudpTlsTests` 17건 전체(teardown 지연 정상화) + `RudpLoopbackTests` |
-| R45 | `RudpTlsTests` 17건(DTLS 송수신·원격 종료) — 전체 스위트 196/196, 68s→34s |
-| R26~R31 | `IpcStreamTests.Connect_AbsentPipe_FailsWithinTimeout`, `ListenerOptions_Defaults_AreCurrentUserOnlyAndUnbounded`, `MessageHandlerTests.HandleMessage_UnregisteredType_SkipsWithoutThrowing`, `FramingTests`, `SignalGateTests` |
+| R43 | `RudpTlsTests.FaultedTransport_ReportsDisconnected_AndStopsReceiving`, `RudpLoopbackTests.Rudp_Churn_SlotsRecoverEveryRound_AndTagsStayIntact` |
+| R44 | `RudpTlsTests.OversizePayload_NonFragmentableMethod_Rejected`, `Tls_StopDuringPendingHandshake_NoLateAccepted` |
+| R45 | `RudpTlsTests.InboundQueueOverflow_FailsClosed`, `MixedDeliveryMethods_AllRoundTripThroughTls` |
+| R26 | `IpcStreamTests.Connect_AbsentPipe_FailsWithinTimeout`, `ConnectTimeout_Set_DoesNotBreakFastLocalConnect` |
+| R27 | `MessagePipelineTests.Dispose_ReturnsRentedBuffer` |
+| R28 | `IpcStreamTests.MaxConnections_OverLimitConnection_IsRejectedImmediately` |
+| R29 | `MessageHandlerTests.HandleMessage_UnregisteredType_SkipsWithoutThrowing`, `HandlerException_IsIsolated_LoopContinues` |
+| R30 | `FramingTests.PipelinedFrames_DoNotCompactPerFrame` |
+| R31 | `SignalGateTests.RepeatedSignal_CollapsesToSinglePermit`, `Signal_BeforeWait_PermitLatches` |
 
 ## 리뷰 라운드 1 (2026-11-10) — 신규 R14~R31
 
