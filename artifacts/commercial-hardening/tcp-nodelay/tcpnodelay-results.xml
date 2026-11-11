@@ -1,0 +1,106 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="ddcc6660-325f-4d3c-a745-b3d86c5e4b1a" name="DAESUNG@BIGSUNGG 2026-11-11 23:00:42" runUser="BIGSUNGG\DAESUNG" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-11T23:00:42.3009612+09:00" queuing="2026-11-11T23:00:42.3009617+09:00" start="2026-11-11T23:00:40.0056943+09:00" finish="2026-11-11T23:00:45.9160233+09:00" />
+  <TestSettings name="default" id="ccff065b-c8bc-441c-b4c7-624cc47cecf6">
+    <Deployment runDeploymentRoot="DAESUNG_BIGSUNGG_2026-11-11_23_00_42" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="318bcdb9-646a-4bab-b8ab-b6a9818c49f4" testId="e9e7030c-1266-0ae2-5b30-ab74602676d7" testName="Communication.Tests.TcpLoopbackTests.Restart_AfterStop_AcceptsOnNewPort" computerName="BIGSUNGG" duration="00:00:00.0447114" startTime="2026-11-11T23:00:43.5874406+09:00" endTime="2026-11-11T23:00:43.5874410+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="318bcdb9-646a-4bab-b8ab-b6a9818c49f4" />
+    <UnitTestResult executionId="1420a1e0-2b41-4511-9c11-83acc15bdfe8" testId="be04f1d9-a9ea-a3d7-2072-1cf2b6df7f33" testName="Communication.Tests.TcpLoopbackTests.Connect_FailedRetry_ClearsStaleChannel" computerName="BIGSUNGG" duration="00:00:01.0459255" startTime="2026-11-11T23:00:44.7572031+09:00" endTime="2026-11-11T23:00:44.7572047+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="1420a1e0-2b41-4511-9c11-83acc15bdfe8" />
+    <UnitTestResult executionId="1e48daf6-2b8d-4e91-81b8-39de9cfc6eec" testId="1a7a4c21-9537-5abc-dadc-e653ba25020c" testName="Communication.Tests.TcpLoopbackTests.ConnectTimeout_Set_DoesNotBreakFastLocalConnect" computerName="BIGSUNGG" duration="00:00:00.0039839" startTime="2026-11-11T23:00:43.6695946+09:00" endTime="2026-11-11T23:00:43.6695951+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="1e48daf6-2b8d-4e91-81b8-39de9cfc6eec" />
+    <UnitTestResult executionId="e3c50307-3019-41ea-8501-3c9e72dd4197" testId="04eb8553-704c-14b8-a2f0-d4c22e63f7c9" testName="Communication.Tests.TcpLoopbackTests.Connect_WithKeepAliveOptions_RoundTrips" computerName="BIGSUNGG" duration="00:00:00.0118049" startTime="2026-11-11T23:00:44.8004993+09:00" endTime="2026-11-11T23:00:44.8004997+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e3c50307-3019-41ea-8501-3c9e72dd4197" />
+    <UnitTestResult executionId="64730c2c-1b0d-43fd-b626-aaed81937016" testId="50f0e2e2-c6a3-62da-02da-ed7e91594b51" testName="Communication.Tests.TcpLoopbackTests.Connect_Cancelled_ThrowsOperationCanceled" computerName="BIGSUNGG" duration="00:00:00.0009811" startTime="2026-11-11T23:00:43.6948617+09:00" endTime="2026-11-11T23:00:43.6948622+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="64730c2c-1b0d-43fd-b626-aaed81937016" />
+    <UnitTestResult executionId="0325ab2a-aded-448d-95b7-d3d8379ce5b4" testId="90fc0185-5077-c0f2-50b5-3aa4825a98e1" testName="Communication.Tests.TcpLoopbackTests.Connect_ToClosedPort_ReturnsFalse" computerName="BIGSUNGG" duration="00:00:02.1617570" startTime="2026-11-11T23:00:43.5387518+09:00" endTime="2026-11-11T23:00:43.5387523+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="0325ab2a-aded-448d-95b7-d3d8379ce5b4" />
+    <UnitTestResult executionId="01416fbc-798d-4e4c-a445-69122173f936" testId="8ec961a1-84de-f441-8478-4bff43446c85" testName="Communication.Tests.TcpLoopbackTests.Connect_SendEcho_Disconnect_RaisesReasons" computerName="BIGSUNGG" duration="00:00:00.0698666" startTime="2026-11-11T23:00:43.6653558+09:00" endTime="2026-11-11T23:00:43.6653572+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="01416fbc-798d-4e4c-a445-69122173f936" />
+    <UnitTestResult executionId="fddf6650-3074-443a-8936-9ffabdeb508c" testId="ed8371cc-7a14-0a4e-9ac3-4a3e4549b0a2" testName="Communication.Tests.TcpLoopbackTests.ConnectTimeout_SilentHost_FailsFastWithinBound" computerName="BIGSUNGG" duration="00:00:01.0098449" startTime="2026-11-11T23:00:45.8111142+09:00" endTime="2026-11-11T23:00:45.8111146+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="fddf6650-3074-443a-8936-9ffabdeb508c" />
+    <UnitTestResult executionId="40bf9eb3-356a-4f98-8009-74ce49062d22" testId="9ee1448a-0157-ed78-a11e-0e09e45dc67f" testName="Communication.Tests.TcpLoopbackTests.Connect_NoDelay_DefaultTrue_AndHonorsExplicitFalse" computerName="BIGSUNGG" duration="00:00:00.0089626" startTime="2026-11-11T23:00:43.6791687+09:00" endTime="2026-11-11T23:00:43.6791692+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="40bf9eb3-356a-4f98-8009-74ce49062d22" />
+    <UnitTestResult executionId="22a22bb3-c3d5-4c2e-a8b2-acff404e3768" testId="73c9bfe8-c12b-5e8e-2ad0-52326b58dcdb" testName="Communication.Tests.TcpLoopbackTests.Connect_NullHost_ThrowsArgumentNullException" computerName="BIGSUNGG" duration="00:00:00.1345853" startTime="2026-11-11T23:00:41.3687559+09:00" endTime="2026-11-11T23:00:41.3688090+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="22a22bb3-c3d5-4c2e-a8b2-acff404e3768" />
+    <UnitTestResult executionId="70b68fd8-91b4-437d-a3dd-07bf39311b30" testId="fd70f81e-0791-5d74-99be-109adb864725" testName="Communication.Tests.TcpLoopbackTests.MaxConnections_OverLimitConnection_IsRejectedImmediately" computerName="BIGSUNGG" duration="00:00:00.0150037" startTime="2026-11-11T23:00:43.7105021+09:00" endTime="2026-11-11T23:00:43.7105028+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="70b68fd8-91b4-437d-a3dd-07bf39311b30" />
+    <UnitTestResult executionId="d80e5e81-4eca-49ae-8a29-6756aa197abc" testId="0e85f4ff-b6c7-eeb0-a935-964abbd506e9" testName="Communication.Tests.TcpLoopbackTests.SubscribeAfterStart_ReceivesAcceptedChannels" computerName="BIGSUNGG" duration="00:00:00.0061402" startTime="2026-11-11T23:00:43.5946253+09:00" endTime="2026-11-11T23:00:43.5946271+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="d80e5e81-4eca-49ae-8a29-6756aa197abc" />
+    <UnitTestResult executionId="3cfcf73b-6206-41d8-95cd-8ff100b9bd9f" testId="69c61d01-70bb-4274-3a86-36d6991480ea" testName="Communication.Tests.TcpLoopbackTests.ListenerDispose_StopsAcceptedSessions" computerName="BIGSUNGG" duration="00:00:00.0135613" startTime="2026-11-11T23:00:43.6937121+09:00" endTime="2026-11-11T23:00:43.6937126+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="3cfcf73b-6206-41d8-95cd-8ff100b9bd9f" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.Connect_Cancelled_ThrowsOperationCanceled" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="50f0e2e2-c6a3-62da-02da-ed7e91594b51">
+      <Execution id="64730c2c-1b0d-43fd-b626-aaed81937016" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="Connect_Cancelled_ThrowsOperationCanceled" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.ListenerDispose_StopsAcceptedSessions" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="69c61d01-70bb-4274-3a86-36d6991480ea">
+      <Execution id="3cfcf73b-6206-41d8-95cd-8ff100b9bd9f" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="ListenerDispose_StopsAcceptedSessions" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.Connect_WithKeepAliveOptions_RoundTrips" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="04eb8553-704c-14b8-a2f0-d4c22e63f7c9">
+      <Execution id="e3c50307-3019-41ea-8501-3c9e72dd4197" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="Connect_WithKeepAliveOptions_RoundTrips" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.ConnectTimeout_Set_DoesNotBreakFastLocalConnect" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="1a7a4c21-9537-5abc-dadc-e653ba25020c">
+      <Execution id="1e48daf6-2b8d-4e91-81b8-39de9cfc6eec" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="ConnectTimeout_Set_DoesNotBreakFastLocalConnect" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.SubscribeAfterStart_ReceivesAcceptedChannels" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="0e85f4ff-b6c7-eeb0-a935-964abbd506e9">
+      <Execution id="d80e5e81-4eca-49ae-8a29-6756aa197abc" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="SubscribeAfterStart_ReceivesAcceptedChannels" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.ConnectTimeout_SilentHost_FailsFastWithinBound" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="ed8371cc-7a14-0a4e-9ac3-4a3e4549b0a2">
+      <Execution id="fddf6650-3074-443a-8936-9ffabdeb508c" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="ConnectTimeout_SilentHost_FailsFastWithinBound" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.Connect_NullHost_ThrowsArgumentNullException" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="73c9bfe8-c12b-5e8e-2ad0-52326b58dcdb">
+      <Execution id="22a22bb3-c3d5-4c2e-a8b2-acff404e3768" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="Connect_NullHost_ThrowsArgumentNullException" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.Restart_AfterStop_AcceptsOnNewPort" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="e9e7030c-1266-0ae2-5b30-ab74602676d7">
+      <Execution id="318bcdb9-646a-4bab-b8ab-b6a9818c49f4" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="Restart_AfterStop_AcceptsOnNewPort" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.Connect_NoDelay_DefaultTrue_AndHonorsExplicitFalse" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="9ee1448a-0157-ed78-a11e-0e09e45dc67f">
+      <Execution id="40bf9eb3-356a-4f98-8009-74ce49062d22" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="Connect_NoDelay_DefaultTrue_AndHonorsExplicitFalse" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.Connect_FailedRetry_ClearsStaleChannel" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="be04f1d9-a9ea-a3d7-2072-1cf2b6df7f33">
+      <Execution id="1420a1e0-2b41-4511-9c11-83acc15bdfe8" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="Connect_FailedRetry_ClearsStaleChannel" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.Connect_SendEcho_Disconnect_RaisesReasons" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="8ec961a1-84de-f441-8478-4bff43446c85">
+      <Execution id="01416fbc-798d-4e4c-a445-69122173f936" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="Connect_SendEcho_Disconnect_RaisesReasons" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.MaxConnections_OverLimitConnection_IsRejectedImmediately" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="fd70f81e-0791-5d74-99be-109adb864725">
+      <Execution id="70b68fd8-91b4-437d-a3dd-07bf39311b30" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="MaxConnections_OverLimitConnection_IsRejectedImmediately" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.Connect_ToClosedPort_ReturnsFalse" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="90fc0185-5077-c0f2-50b5-3aa4825a98e1">
+      <Execution id="0325ab2a-aded-448d-95b7-d3d8379ce5b4" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="Connect_ToClosedPort_ReturnsFalse" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="e9e7030c-1266-0ae2-5b30-ab74602676d7" executionId="318bcdb9-646a-4bab-b8ab-b6a9818c49f4" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="be04f1d9-a9ea-a3d7-2072-1cf2b6df7f33" executionId="1420a1e0-2b41-4511-9c11-83acc15bdfe8" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="1a7a4c21-9537-5abc-dadc-e653ba25020c" executionId="1e48daf6-2b8d-4e91-81b8-39de9cfc6eec" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="04eb8553-704c-14b8-a2f0-d4c22e63f7c9" executionId="e3c50307-3019-41ea-8501-3c9e72dd4197" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="50f0e2e2-c6a3-62da-02da-ed7e91594b51" executionId="64730c2c-1b0d-43fd-b626-aaed81937016" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="90fc0185-5077-c0f2-50b5-3aa4825a98e1" executionId="0325ab2a-aded-448d-95b7-d3d8379ce5b4" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="8ec961a1-84de-f441-8478-4bff43446c85" executionId="01416fbc-798d-4e4c-a445-69122173f936" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="ed8371cc-7a14-0a4e-9ac3-4a3e4549b0a2" executionId="fddf6650-3074-443a-8936-9ffabdeb508c" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="9ee1448a-0157-ed78-a11e-0e09e45dc67f" executionId="40bf9eb3-356a-4f98-8009-74ce49062d22" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="73c9bfe8-c12b-5e8e-2ad0-52326b58dcdb" executionId="22a22bb3-c3d5-4c2e-a8b2-acff404e3768" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="fd70f81e-0791-5d74-99be-109adb864725" executionId="70b68fd8-91b4-437d-a3dd-07bf39311b30" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="0e85f4ff-b6c7-eeb0-a935-964abbd506e9" executionId="d80e5e81-4eca-49ae-8a29-6756aa197abc" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="69c61d01-70bb-4274-3a86-36d6991480ea" executionId="3cfcf73b-6206-41d8-95cd-8ff100b9bd9f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="목록에 없는 결과" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="로드된 모든 결과" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Completed">
+    <Counters total="13" executed="13" passed="13" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 10.0.2)&#xD;
+[xUnit.net 00:00:00.28]   Discovering: Communication.Tests&#xD;
+[xUnit.net 00:00:00.36]   Discovered:  Communication.Tests&#xD;
+[xUnit.net 00:00:00.37]   Starting:    Communication.Tests&#xD;
+[xUnit.net 00:00:05.03]   Finished:    Communication.Tests&#xD;
+</StdOut>
+    </Output>
+  </ResultSummary>
+</TestRun>
