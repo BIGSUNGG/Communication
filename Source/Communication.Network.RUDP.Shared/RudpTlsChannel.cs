@@ -37,9 +37,12 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
     private readonly int _maxMessageLength; // receive reassembly cap — from RudpTlsOptions (bounded near MaxFrameLength)
     private readonly object _gate = new(); // BC connection state — send and receive must not interleave inside one record
     private readonly object _sendGate = new(); // message atomicity: records of one message stay contiguous
+    private static readonly System.Threading.AsyncLocal<bool> InReceivePumpFlag = new();
     private readonly Task _pump;
     private int _disposed;
     private int _pumpFailed; // 0 = healthy, 1 = the receive pump already failed closed
+
+    private static bool InReceivePump => InReceivePumpFlag.Value;
 
     internal RudpTlsChannel(RudpMessageChannel inner, RudpDtlsTransport transport, DtlsTransport dtls, int maxReassembledMessageLength)
     {
@@ -181,25 +184,18 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
             return;
         }
 
-        // Wake the pump BEFORE joining it: the pump parks in the transport's cancellable wait, so the
-        // join below can only succeed once Close() has signalled. Joining first burned the full
-        // timeout on every teardown — including on the shared polling thread (R44).
-        try
-        {
-            _transport.Close();
-        }
-        catch
-        {
-            // Waking is best effort; the wait below is bounded anyway.
-        }
+        // Wake the pump BEFORE joining it, and wake it without closing the transport: closing here
+        // would make the close_notify below unsendable, silently dropping the graceful-close
+        // contract (R44/R45).
+        _transport.Wake();
 
-        // Bounded join so the pump returns its 32KB pooled plaintext buffer (R43); skipped when this
-        // very pump is the caller (FailProtocol/FailReceivePump dispose from the pump thread).
-        if (Task.CurrentId != _pump.Id)
+        // Bounded join so the pump returns its 32KB pooled plaintext buffer (R43), skipped when the
+        // caller *is* the pump (FailProtocol disposes from inside it).
+        if (!InReceivePump && _pump is { } pumpTask)
         {
             try
             {
-                _pump.Wait(TimeSpan.FromSeconds(1));
+                pumpTask.Wait(TimeSpan.FromSeconds(1));
             }
             catch
             {
@@ -253,6 +249,8 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
 
     private async Task PumpAsync()
     {
+        InReceivePumpFlag.Value = true; // lets Dispose detect a self-join across async continuations
+
         // Pooled receive buffer (R21) — `_dtls.Receive` writes *decrypted plaintext* here, so it is
         // cleared before returning to the pool (R27). Do not drop that clearing.
         // 32KB covers a full TLS record plaintext (16,384B) with headroom. The old 65,507B

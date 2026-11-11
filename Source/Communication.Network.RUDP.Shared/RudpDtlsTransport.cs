@@ -197,6 +197,21 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
     internal Task WaitDataAsync() => _available.WaitAsync(_closing.Token);
 
     /// <summary>
+    /// Cancels the parked wait without closing the transport, so a caller can wake the pump and
+    /// still send a close_notify afterwards (R45). Idempotent.
+    /// </summary>
+    internal void Wake()
+    {
+        try
+        {
+            _closing.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    /// <summary>
     /// Whether unconsumed raw records remain queued — the guard that keeps the pump from
     /// calling <c>DtlsTransport.Receive</c> on an empty queue. BC's Span-based receive can
     /// block (even at 0ms wait) until a complete record arrives, so an empty-queue call would
