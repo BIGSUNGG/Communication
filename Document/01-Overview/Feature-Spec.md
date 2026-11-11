@@ -3,7 +3,7 @@ project: DS_Communication
 type: overview
 status: draft
 tags: [overview, feature-spec]
-updated: 2026-10-01
+updated: 2026-11-11
 ---
 
 # Feature Spec — 레거시에서 이어받을 기능 명세
@@ -43,7 +43,7 @@ updated: 2026-10-01
 | ---- | ------ | ------ |
 | F3-1 | Converter | `Serialize(object, IBufferWriter<byte>)` / `Deserialize(ReadOnlySpan<byte>)` — 송신 힙 할당 제거 (레거시 `byte[]` 계약 폐기) |
 | F3-2 | TCP 프레이밍 | length-prefix(4B LE) + payload 단일 write; 송신 coalesce 배치; 직렬화·프레임 검증 실패는 **해당 항목만 격리**(플러시 예외 완료)하고 송신 계속 — 끊김으로 격상 안 함 |
-| F3-3 | 백프레셔 | 송신/Handler 큐 상한(`MaxPendingMessages`, 기본 `10_000`); 상한 도달 시 **공간 날 때까지 비동기 대기**. 메시지 채널(`IMessageChannel`) 수신은 **슬롯 대기(메시지 보유)까지 상한에 포함**해 강제하고, 초과 시 `DisconnectReason.FlowControl`로 **실패 폐쇄 단절** — 무제한 누적 없음 (바이트 채널은 수신 루프가 추가 읽기를 멈추는 백프레셔 유지) |
+| F3-3 | 백프레셔 | 송신/Handler 큐 상한(`MaxPendingMessages`, 기본 `10_000`); 상한 도달 시 **공간 날 때까지 비동기 대기**. 메시지 채널(`IMessageChannel`) 수신은 **슬롯 대기(메시지 보유)까지 상한에 포함**해 강제하고, 초과 시 `DisconnectReason.FlowControl`로 **실패 폐쇄 단절** — 무제한 누적 없음 (바이트 채널은 수신 루프가 추가 읽기를 멈추는 백프레셔 유지). **한계**: 상한은 큐 점유만 재고 `SendAsync` 슬롯 대기자 수는 재지 않으므로(대기자도 메시지 보유, 대기 타임아웃 없음) 생산자 동시성은 앱 책임이며, 끊김 시 보유 메시지는 버려지고 재전송되지 않는다 |
 | F3-4 | 핸들러 디스패치 | 타입→핸들러 등록 디스패치; 정확 타입 미등록 시 **등록된 베이스 타입(상속·인터페이스) 중 가장 구체적인 것으로 폴백**, 맞는 핸들러가 전혀 없을 때만 **skip**(예외 아님); 핸들러 `Action` 예외는 **Trace 후 수신 루프 계속** |
 | F3-5 | 디스패치 모드 | 내부 큐 / `InlineDispatch`(수신 경로 동기 디스패치) 선택 — 기본 **내부 큐**. **메시지 단위 채널(`IMessageChannel`) 경로는 `InlineDispatch`를 무시하고 항상 큐 강제**(수신 콜백이 세션 간 공유 폴링 스레드 — 느린 핸들러로 인한 타세션 차단 방지) |
 | F3-6 | 수신 버퍼 | 수신 버퍼 풀 렌탈/반환(ArrayPool 등) |

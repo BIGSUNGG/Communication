@@ -28,6 +28,14 @@ public sealed class MessageQueueOptions
     /// stays within the declared bound instead of accumulating without limit.
     /// The byte-channel path keeps the cap because its single receive loop stops reading while
     /// waiting for a slot.
+    /// <para>
+    /// <b>What the cap does not bound:</b> the number of callers waiting inside a send for a free
+    /// slot. Occupancy is capped, waiters are not — each waiting caller still holds its own
+    /// message, so an application that fans in unbounded producers must bound its own concurrency
+    /// (a waiting send has no deadline of its own; only the caller's cancellation token ends it).
+    /// A receive-side flow-control disconnect drops the messages it was holding — they are never
+    /// retried by the library.
+    /// </para>
     /// </remarks>
     public int MaxPendingMessages
     {

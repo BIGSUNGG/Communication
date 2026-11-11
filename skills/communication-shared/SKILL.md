@@ -78,6 +78,7 @@ session.Disconnected += (_, e) =>
 
 - Sending on a disconnected/disposed session returns a **faulted Task** (`InvalidOperationException` "Cannot send: the session is disconnected."). On a session whose pipeline was never attached (library-internal misuse) the fault message is "The session has no attached pipeline." If you ignore the returned Task the failure is silent — `await`, or use `SendAndFlushAsync` when delivery matters.
 - **Backpressure, not drops**: a full send queue makes `SendAsync` asynchronously wait for space (bounded by `MaxPendingMessages`). No drops, no unbounded growth, no exception.
+- **What the cap does not bound**: the number of callers *waiting* inside `SendAsync` for a free slot. Occupancy is capped, waiters are not — each waiting caller keeps its own message, and a waiting send has no deadline of its own (only your cancellation token ends it). Bound your own producer concurrency. On the receive side a `FlowControl` disconnect drops the messages it was holding — the library never retries them.
 - **Isolated send failures are observable**: a message that is isolated instead of sent (serialization failure, empty/over-limit payload, transport refusal such as a saturated per-peer RUDP queue) raises `MessagePipeline.SendFailed` with `SendFailureEventArgs.Error`. Fire-and-forget `SendAsync` failures are invisible without it.
 
 ## MessagePipeline
@@ -117,7 +118,7 @@ Pass to `TcpSession`/`RudpSession`/`MessagePipeline` as the last argument.
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `MaxPendingMessages` | 10,000 | send/handler queue cap. Send side: senders asynchronously wait for space — no drops, no exceptions. Message-channel receive path: slot waits (holding a message) count toward the same cap; exceeding it escalates to a **`FlowControl` disconnect** |
+| `MaxPendingMessages` | 10,000 | send/handler queue cap. Send side: senders asynchronously wait for space — no drops, no exceptions (the count of *waiting* callers is not capped; bound producer concurrency yourself). Message-channel receive path: slot waits (holding a message) count toward the same cap; exceeding it escalates to a **`FlowControl` disconnect** |
 | `InlineDispatch` | `false` | `true` = dispatch received messages immediately on the receive thread — a slow handler then blocks receiving. **Ignored on message channels (RUDP)**: their receive callback runs on a polling thread shared by all sessions of the host, so queue dispatch is forced |
 | `CoalesceLimitBytes` | 65,536 | byte-channel sends batch queued frames into one write up to this limit; at the limit send immediately (a batch may exceed the limit by at most one frame) |
 | `FrameTimeout` | 30 s | a partially received frame must complete within this deadline **of its first byte**; otherwise `Timeout` disconnect (slowloris defense). Fully idle connections (zero bytes) are never timed out — heartbeat remains app work. `null`/`TimeSpan.Zero` disables |
