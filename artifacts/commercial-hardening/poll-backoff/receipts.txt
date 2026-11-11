@@ -38,3 +38,28 @@ PollLoop의 백오프 분기가 도달 불가능한 죽은 코드였다:
 2. `Document/01-Overview/Commercial-Risk-Scan.md:32` — "이벤트·전송 시 즉시 1ms 복귀" → "리스너 이벤트 시 즉시 1ms 복귀" + 송신 무관 근거.
 3. `Document/03-Reference/Configuration.md:97` — 구 동작("연결된 피어가 있으면 1ms") → 현재 사다리(이벤트 1ms · 100사이클 무이벤트 5ms 상한 · 무접속 15ms) + 송신 무관 근거.
 검증: grep으로 허위 주장 문구 0건 확인, 전체 224/224 통과(full-suite-3.xml), 재빌드 오류 0·경고 7.
+
+## 감사 지적 반영 (2026-11-11, 3차 — 사용자 노출 문서)
+대상: 이번 변경으로 거짓이 된 cadence 진술 4곳 + 저장소 전역 grep 재확인
+1. `RUDP.md:217` (README.md:189가 "polling thread model" 문서로 안내) — "연결이 하나라도 있으면 1ms" → 이벤트 시 1ms · 접속 중 100사이클(~100ms) 무이벤트 시 5ms 상한 · 무접속 15ms + **송신은 폴링 주기와 무관**(LiteNetLib 자체 update/send). 날짜 표기 2026-11-11로 정정.
+2. `skills/communication-rudp/SKILL.md:93` — 존재하지 않는 "1ms → 5 ms → 15 ms" 사다리 폐기. 15ms는 무채널 전용임을 명시, 5ms 상한·이벤트 즉시 복귀·송신 무관 추가.
+3. `skills/communication-rudp/SKILL.md:271` — "any peer is connected면 1ms" → 이벤트 시 1ms · 100사이클 조용 시 5ms 상한 · 무채널 15ms (+송신 무관).
+4. `Document/05-Decisions/0007-...md:28` §3 결정문 — "접속 중 1ms·무접속 15ms" → 사다리 전체(이벤트 1ms / 100사이클 무이벤트 5ms 상한 / 무채널 15ms). §48 Negative 항목과 일치.
+5. `Document/01-Overview/Audit-Full-Scan.md:36` — 같은 항목이 구 진술을 유지하고 있어 동일 사다리로 갱신 + "2026-11-11 이전 감속은 도달 불가능한 분기" 주석.
+
+### 저장소 전역 grep (Document/, skills/, RUDP.md, README.md — artifacts/ 제외)
+| 문구 | 잔존 | 성격 |
+|---|---|---|
+| `polls every 1 ms` | 1 | **참**: RUDP.md:217의 새 문장("이벤트가 계속 오는 동안 1ms") |
+| `1ms·무접속 15ms` | 0 | 구 표현 완전 제거 |
+| `1 ms → 5 ms → 15 ms` | 0 | — |
+| `1ms → 5ms → 15ms` | 1 | Changelog.md:82 (2026-09-13 날짜의 과거 기록, 감사도 advisory로 분류) |
+| `while any peer is connected` | 0 | — |
+| `연결된 피어가 있으면 1ms` | 0 | — |
+| `was a fixed 1 ms` | 1 | **참**: SKILL.md:93의 날짜 표기 과거 서술("이전에는 고정 1ms") |
+| `고정 1ms` | 2 | Changelog.md:15(수정 대상이던 죽은 분기 설명)·:82(과거 기록) |
+| `전송 시 즉시 1ms` | 0 | — |
+| `or the app sending` | 0 | — |
+
+즉 **현재 동작을 잘못 서술하는 잔존 0건**, 남은 4건은 (a) 새로 쓴 정확한 문장 2건, (b) 날짜가 붙은 과거 기록 2건이다.
+검증: 전체 224/224 통과(full-suite-4.xml), 재빌드 오류 0·경고 7.
