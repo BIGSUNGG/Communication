@@ -101,17 +101,17 @@ updated: 2026-11-10
 | R34 | `MessagePipelineTests.Receive_BytesOverCeiling_DisconnectsWithFlowControl` — 주석·문서 정정분은 동작 변경이 없어 별도 회귀 테스트가 없다(수신 상한 자체는 위 테스트가 고정) |
 | R35 | `MessagePipelineTests.ShutdownDrain_NeverHandsTheRawWrapperToTheHandler` |
 | R36 | `MessagePipelineTests.Dispose_DoesNotBlockOnAnInFlightHandler` |
-| R37 | 회귀 테스트 없음 — 주석 정정만이고 실행 코드가 바뀌지 않았다. 계약 유지 근거는 `RudpLoopbackTests.Disconnected_LateSubscriber_ReceivesOneTimeReplay`(주석이 서술한 동작과 일치) |
+| R37 | 회귀 테스트 없음 — 주석 정정만이고 실행 코드가 바뀌지 않았다. 계약 유지 근거는 `SessionTests.Disconnected_LateSubscriber_ReceivesOneTimeReplay`(주석이 서술한 동작과 일치) |
 | R38 | `RudpTlsTests.PinnedConnection_RsaCertificate_EchoRoundTrip`, `PinnedConnection_EcdsaCertificate_EchoRoundTrip` |
 | R39 | `MessagePipelineTests.Dispose_DoesNotBlockOnAnInFlightHandler` |
-| R40 | `RudpLoopbackTests.Connect_SendEcho_Disconnect_RaisesReasons`, `Connect_SendBothDirections_Disconnect_RaisesReasons` |
+| R40 | `RudpLoopbackTests.TransportDisconnectBeforeSessionCreation_LatchedAndReplayed`, `Connect_SendBothDirections_Disconnect_RaisesReasons` |
 | R41 | 회귀 테스트 없음 — XML 주석·스킬 문서 정정만이고 예외 타입(`SendRejectedException`)은 이미 그 타입이었다. 근거: `MessagePipelineTests.SendAsync_TransportRefusal_IsolatesMessage_KeepsSessionAlive` |
 | R42 | `ChurnSoakTests.Rudp_ConnectStorm_RejectionsAndChurn_SlotsRecover_PortRebinds` |
-| R43 | `RudpTlsTests.FaultedTransport_ReportsDisconnected_AndStopsReceiving`, `RudpLoopbackTests.Rudp_Churn_SlotsRecoverEveryRound_AndTagsStayIntact` |
+| R43 | `RudpTlsTests.FaultedTransport_ReportsDisconnected_AndStopsReceiving`, `ChurnSoakTests.Rudp_Churn_SlotsRecoverEveryRound_AndTagsStayIntact` |
 | R44 | `RudpTlsTests.OversizePayload_NonFragmentableMethod_Rejected`, `Tls_StopDuringPendingHandshake_NoLateAccepted` |
 | R45 | `RudpTlsTests.InboundQueueOverflow_FailsClosed`, `MixedDeliveryMethods_AllRoundTripThroughTls` |
 | R26 | `IpcStreamTests.Connect_AbsentPipe_FailsWithinTimeout`, `ConnectTimeout_Set_DoesNotBreakFastLocalConnect` |
-| R27 | `MessagePipelineTests.Dispose_ReturnsRentedBuffer` |
+| R27 | `FramingTests.Dispose_ReturnsRentedBuffer` |
 | R28 | `IpcStreamTests.MaxConnections_OverLimitConnection_IsRejectedImmediately` |
 | R29 | `MessageHandlerTests.HandleMessage_UnregisteredType_SkipsWithoutThrowing`, `HandlerException_IsIsolated_LoopContinues` |
 | R30 | `FramingTests.PipelinedFrames_DoNotCompactPerFrame` |
