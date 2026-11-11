@@ -148,6 +148,8 @@ Baseline: `main@3d4110c` — Release build 오류 0, `dotnet test` 165/165 통�
 
 ## 라운드 10 (검토 커밋 `8733865`) — 세 리뷰어 CLEAN (2라운드 연속 달성)
 
+> 마지막 라운드 검토 커밋 = **`8733865`**. 기계 판독용 사본: `artifacts/commercial-hardening/last-round-review-commit.txt`. 검증: `git diff 8733865 HEAD -- Source Test` 출력 없음(변경 파일 0), 원시 출력은 `verify-output.txt` 끝절에 보존.
+
 | 분야 | 실행 id | run id | modelAttempts 실제 모델 | 판정 |
 | --- | --- | --- | --- | --- |
 | 보안 | `agent_mwbuf059_83c3e604_1l` | `team_20261111081421_5c7abdc1c7daace4` | opencode-go/deepseek-v4.1-flash | **CLEAN** |
