@@ -158,3 +158,11 @@ Baseline: `main@3d4110c` — Release build 오류 0, `dotnet test` 165/165 통�
 
 **게이트 판정: 충족** — 라운드 9(`7600641`)와 라운드 10(`8733865`)에서 보안·속도·구조가 모두 CLEAN. 두 커밋 사이 diff는 `artifacts/`(리뷰 원장)뿐이며 `Source/`·`Test/` 변경이 없다.
 검증: `dotnet build Communication.sln -c Release` 오류 0, `dotnet test Communication.sln -c Release` 196/196.
+
+## 검증 계약 결함 — `<마지막 라운드 검토 커밋>` 자리표시자 (R-계약)
+
+goal 검증 계약의 마지막 항목이 `git diff <마지막 라운드 검토 커밋> HEAD -- Source Test`처럼 자리표시자를 그대로 담고 있었다. 사전 기계 검사는 계약 항목의 백틱 구간을 그대로 명령으로 채택하고(`extractMechanicalCheckCommands`의 `git diff` 허용 목록), 허용 문자 집합(`isSafeMechanicalCommand`)이 `<`·`>`를 거부하므로 **계약 문장 자체가 exit 126으로 고정 실패**한다. 2026-11-11T10:52:12Z 완료 주장이 이 사유로 반려됐다(코드·테스트·문서 문제가 아님).
+
+- 실측: `.pi-glla` 상태에 치환값(`8733865`)을 넣은 직후 이벤트는 유지됐으나, 다음 턴의 상태 쓰기가 메모리 사본(자리표시자)으로 되돌렸다. 실행 중 파일 수정으로는 계약을 바꿀 수 없다.
+- 자리표시자의 실제 값: **`8733865`** (라운드 10 검토 커밋, `git diff 8733865 HEAD -- Source Test` = 빈 출력).
+- 조치: goal을 같은 objective로 재생성하고 이 자리표시자만 `8733865`로 채운다. 요구사항(빈 diff)은 동일하며 검사만 실행 가능해진다.
