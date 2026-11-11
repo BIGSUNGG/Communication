@@ -1,0 +1,16 @@
+=== baseline build 2026-11-10T14:28:22Z HEAD=3d4110c
+  Communication.Tests -> C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll
+
+빌드했습니다.
+
+C:\Projects\DS\DS_Communication\Sandbox\Chat.RUDP\Program.cs(303,12): warning SYSLIB0057: 'X509Certificate2.X509Certificate2(byte[], string?, X509KeyStorageFlags)'은(는) 사용되지 않습니다. 'Loading certificate data through the constructor or Import is obsolete. Use X509CertificateLoader instead to load certificates.' (https://aka.ms/dotnet-warnings/SYSLIB0057) [C:\Projects\DS\DS_Communication\Sandbox\Chat.RUDP\Chat.RUDP.csproj]
+C:\Projects\DS\DS_Communication\Sandbox\Chat.RUDP\Program.cs(167,5): warning CS8602: null 가능 참조에 대한 역참조입니다. [C:\Projects\DS\DS_Communication\Sandbox\Chat.RUDP\Chat.RUDP.csproj]
+C:\Projects\DS\DS_Communication\Sandbox\Chat.RUDP\Program.cs(272,5): warning CS8602: null 가능 참조에 대한 역참조입니다. [C:\Projects\DS\DS_Communication\Sandbox\Chat.RUDP\Chat.RUDP.csproj]
+C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs(36,16): warning SYSLIB0057: 'X509Certificate2.X509Certificate2(byte[], string?, X509KeyStorageFlags)'은(는) 사용되지 않습니다. 'Loading certificate data through the constructor or Import is obsolete. Use X509CertificateLoader instead to load certificates.' (https://aka.ms/dotnet-warnings/SYSLIB0057) [C:\Projects\DS\DS_Communication\Test\Communication.Tests\Communication.Tests.csproj]
+C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs(52,16): warning SYSLIB0057: 'X509Certificate2.X509Certificate2(byte[], string?, X509KeyStorageFlags)'은(는) 사용되지 않습니다. 'Loading certificate data through the constructor or Import is obsolete. Use X509CertificateLoader instead to load certificates.' (https://aka.ms/dotnet-warnings/SYSLIB0057) [C:\Projects\DS\DS_Communication\Test\Communication.Tests\Communication.Tests.csproj]
+C:\Projects\DS\DS_Communication\Test\Communication.Tests\TcpTlsTests.cs(40,40): warning SYSLIB0057: 'X509Certificate2.X509Certificate2(byte[], string?, X509KeyStorageFlags)'은(는) 사용되지 않습니다. 'Loading certificate data through the constructor or Import is obsolete. Use X509CertificateLoader instead to load certificates.' (https://aka.ms/dotnet-warnings/SYSLIB0057) [C:\Projects\DS\DS_Communication\Test\Communication.Tests\Communication.Tests.csproj]
+C:\Projects\DS\DS_Communication\Test\Communication.Tests\RudpTlsTests.cs(348,19): warning CS8602: null 가능 참조에 대한 역참조입니다. [C:\Projects\DS\DS_Communication\Test\Communication.Tests\Communication.Tests.csproj]
+    경고 7개
+    오류 0개
+
+경과 시간: 00:00:32.86
