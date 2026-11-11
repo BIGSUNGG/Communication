@@ -86,6 +86,9 @@ BenchmarkDotNet.Artifacts/
 project.lock.json
 project.fragment.lock.json
 artifacts/
+# 상용 하드닝 리뷰 원장·검증 증거는 감사 대상 산출물이므로 추적한다(audit evidence).
+!artifacts/commercial-hardening/
+!artifacts/commercial-hardening/**
 
 # ASP.NET Scaffolding
 ScaffoldingReadMe.txt
