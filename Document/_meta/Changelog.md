@@ -78,6 +78,9 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 ### 리뷰 라운드 7 (R43)
 - **R43 [해결] DTLS pump 종료 신호** — `RudpDtlsTransport.Close()`가 반복 호출에서도 `_closing` 토큰을 취소하고 `WaitDataAsync`가 이를 관찰한다. `RudpTlsChannel.Dispose`는 펌프를 바운드 대기한 뒤 세마포어를 정리하므로, 원격/호스트 주도 종료에서도 32KB 평문 풀 버퍼가 반환·소거된다.
 
+### 리뷰 라운드 8 (R44)
+- **R44 [해결] DTLS teardown 지연 제거** — pump를 깨우는 `_transport.Close()`를 join **앞**으로 옮기고 join을 1초로 줄였으며 펌프 자기 스레드에서는 생략한다. 이전 순서는 유휴 세션에서도 매번 타임아웃을 소모해, 원격 끊김이 공유 폴링 스레드에서 처리되는 RUDP에서 호스트 전체를 최대 5초 멈출 수 있었다.
+
 ### IPC.Stream (R19·R26)
 
 - **R19 [해결 — 부분] 파이프 접근제어·서버 신원** — `IpcListenerOptions` 신규 타입: `CurrentUserOnly`(bool, 기본 `true` — Windows 전용, Unix 무시), `MaxInstances`(int, 기본 `-1` = 무제한, 양수면 동시성 상한). `new IpcListener(pipeName, IpcListenerOptions)` 오버로드 추가. **`MaxInstances` 기본이 1이 아닌 이유**: netstandard2.1에 `PipeOptions.FirstPipeInstance`가 없어 이름 선점을 원자적으로 할 수 없고, 기본 1이면 다중 클라이언트 IPC 서버가 직렬화된다 — 남는 공백은 앱 핸드셰이크(공유 비밀·피어 계정)로 메운다는 전제를 `Security`에 명시

@@ -181,16 +181,30 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
             return;
         }
 
-        // Bounded wait for the receive pump before the transport's semaphore is disposed: the pump
-        // owns a 32KB pooled plaintext buffer and must return it (R43). Bounded because teardown can
-        // run on the shared polling thread.
+        // Wake the pump BEFORE joining it: the pump parks in the transport's cancellable wait, so the
+        // join below can only succeed once Close() has signalled. Joining first burned the full
+        // timeout on every teardown — including on the shared polling thread (R44).
         try
         {
-            _pump.Wait(TimeSpan.FromSeconds(5));
+            _transport.Close();
         }
         catch
         {
-            // A faulty pump must not block teardown.
+            // Waking is best effort; the wait below is bounded anyway.
+        }
+
+        // Bounded join so the pump returns its 32KB pooled plaintext buffer (R43); skipped when this
+        // very pump is the caller (FailProtocol/FailReceivePump dispose from the pump thread).
+        if (Task.CurrentId != _pump.Id)
+        {
+            try
+            {
+                _pump.Wait(TimeSpan.FromSeconds(1));
+            }
+            catch
+            {
+                // A faulty pump must not block teardown.
+            }
         }
 
         try
