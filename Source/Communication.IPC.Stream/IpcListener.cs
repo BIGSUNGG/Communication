@@ -102,6 +102,7 @@ public sealed class IpcListener : IDisposable
         }
         catch (Exception e)
         {
+            ReleasePipeNameClaim(); // otherwise this process keeps its own claim file and any later Start for the name fails permanently
             throw new InvalidOperationException(
                 $"Failed to create the named pipe '{_pipeName}' — the name is already taken by another server instance, or this account cannot create it (see the inner exception for the platform error).",
                 e);
@@ -286,7 +287,12 @@ public sealed class IpcListener : IDisposable
         // A cross-process lock file, not a named Mutex: Mutex ownership is thread-affine, so a
         // listener started on one thread and stopped on another could never release it
         // (round-2 review NEW#4). FileShare.None is enforced cross-process on Windows and Unix.
-        string path = Path.Combine(Path.GetTempPath(), "ds-communication-ipc-" + SafeFileToken(_pipeName) + ".lock");
+        string directory = Path.Combine(
+            Path.GetTempPath(),
+            "ds-communication-ipc",
+            Environment.UserName.Length == 0 ? "default" : SafeFileToken(Environment.UserName));
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, SafeFileToken(_pipeName) + ".lock");
         try
         {
             _nameClaim = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
@@ -310,18 +316,26 @@ public sealed class IpcListener : IDisposable
         claim?.Dispose();
     }
 
-    /// <summary>Maps a pipe name to a filesystem-safe token for the claim file.</summary>
-    private static string SafeFileToken(string pipeName)
+    /// <summary>
+    /// Maps a name to a collision-free filesystem-safe token (SHA-256 hex). A character
+    /// substitution would let "svc-1" and "svc_1" share a claim file and fail each other
+    /// (round-3 review NEW#2).
+    /// </summary>
+    private static string SafeFileToken(string name)
     {
-        char[] token = new char[pipeName.Length];
-        for (int i = 0; i < pipeName.Length; i++)
+        using System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create();
+        byte[] hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(name));
+        char[] token = new char[hash.Length * 2];
+        for (int i = 0; i < hash.Length; i++)
         {
-            char c = pipeName[i];
-            token[i] = char.IsLetterOrDigit(c) ? c : '_';
+            token[i * 2] = HexDigit(hash[i] >> 4);
+            token[i * 2 + 1] = HexDigit(hash[i] & 0x0F);
         }
 
         return new string(token);
     }
+
+    private static char HexDigit(int value) => (char)(value < 10 ? '0' + value : 'a' + (value - 10));
 
     /// <summary>
     /// Creates one server instance and reserves its instance budget.
