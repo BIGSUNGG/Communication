@@ -193,3 +193,29 @@ public class SessionTests
         }
     }
 }
+
+/// <summary>R22 pin: a session whose handler factory throws must dispose the channel it was given.</summary>
+public class SessionConstructionFailureTests
+{
+    [Fact]
+    public void TcpSession_HandlerFactoryThrows_DisposesChannel()
+    {
+        var channel = new FakeByteChannel();
+
+        Assert.Throws<InvalidOperationException>(() =>
+            new Communication.Network.TCP.TcpSession(channel, new StringConverter(), _ => throw new InvalidOperationException("factory boom")));
+
+        Assert.False(channel.IsConnected, "the channel must be disposed when construction fails");
+    }
+
+    [Fact]
+    public void IpcSession_HandlerFactoryThrows_DisposesChannel()
+    {
+        var channel = new FakeByteChannel();
+
+        Assert.Throws<InvalidOperationException>(() =>
+            new Communication.IPC.Stream.IpcSession(channel, new StringConverter(), _ => throw new InvalidOperationException("factory boom")));
+
+        Assert.False(channel.IsConnected, "the channel must be disposed when construction fails");
+    }
+}
