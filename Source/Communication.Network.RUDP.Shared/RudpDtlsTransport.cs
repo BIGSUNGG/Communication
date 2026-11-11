@@ -29,6 +29,7 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
     private readonly RudpTlsOptions _options;
     private readonly ConcurrentQueue<(byte[] Buffer, int Length)> _inbound = new(); // pooled copies + true length — returned after Receive consumes them
     private readonly SemaphoreSlim _available = new(0);
+    private readonly CancellationTokenSource _closing = new(); // wakes a parked pump on any close, even a repeat
     private readonly object _inboundGate = new(); // guards the queued-record accounting (R18)
     private volatile bool _closed;
     private int _pendingRecords; // records queued for decryption — a real counter, not a queue length guess (R18)
@@ -150,6 +151,16 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
     /// <summary>Closes the transport. In-flight <c>Receive</c> waits release immediately as failed (the handshake-timeout abort path).</summary>
     public void Close()
     {
+        // Signal first and unconditionally: a second Close (host-driven teardown after the peer
+        // already closed) must still wake a pump that re-parked in between (R43).
+        try
+        {
+            _closing.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
         if (_closed)
         {
             return;
@@ -170,11 +181,20 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
     public void Dispose()
     {
         Close();
+        try
+        {
+            _closing.Cancel(); // release a pump parked on WaitDataAsync before the semaphore goes away
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        _closing.Dispose();
         _available.Dispose();
     }
 
     /// <summary>Waits asynchronously for the next record arrival — wakes on both arrival and close.</summary>
-    internal Task WaitDataAsync() => _available.WaitAsync();
+    internal Task WaitDataAsync() => _available.WaitAsync(_closing.Token);
 
     /// <summary>
     /// Whether unconsumed raw records remain queued — the guard that keeps the pump from

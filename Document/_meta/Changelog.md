@@ -75,6 +75,9 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 - **R41 [해결] 백프레셔 거절 예외 문서 정정** — XML doc과 RUDP 스킬 예외 표가 `SendRejectedException`을 가리키도록 수정(앱이 `catch (InvalidOperationException)`으로 백프레셔를 놓치던 계약 드리프트).
 - **R42 [해결] 커넥트 스톰 테스트 결정화** — 상한 세션을 유지한 상태에서 초과 연결 1건을 시도해 거절을 결정적으로 검증(간헐 실패 제거). 전체 스위트 2회 연속 196/196.
 
+### 리뷰 라운드 7 (R43)
+- **R43 [해결] DTLS pump 종료 신호** — `RudpDtlsTransport.Close()`가 반복 호출에서도 `_closing` 토큰을 취소하고 `WaitDataAsync`가 이를 관찰한다. `RudpTlsChannel.Dispose`는 펌프를 바운드 대기한 뒤 세마포어를 정리하므로, 원격/호스트 주도 종료에서도 32KB 평문 풀 버퍼가 반환·소거된다.
+
 ### IPC.Stream (R19·R26)
 
 - **R19 [해결 — 부분] 파이프 접근제어·서버 신원** — `IpcListenerOptions` 신규 타입: `CurrentUserOnly`(bool, 기본 `true` — Windows 전용, Unix 무시), `MaxInstances`(int, 기본 `-1` = 무제한, 양수면 동시성 상한). `new IpcListener(pipeName, IpcListenerOptions)` 오버로드 추가. **`MaxInstances` 기본이 1이 아닌 이유**: netstandard2.1에 `PipeOptions.FirstPipeInstance`가 없어 이름 선점을 원자적으로 할 수 없고, 기본 1이면 다중 클라이언트 IPC 서버가 직렬화된다 — 남는 공백은 앱 핸드셰이크(공유 비밀·피어 계정)로 메운다는 전제를 `Security`에 명시

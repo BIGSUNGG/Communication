@@ -63,6 +63,7 @@ updated: 2026-11-10
 | R40 | 구조 | 중간 | `TryConsumeLatchedDisconnect`가 flag 확인 전에 reason을 읽어 생성 창 경합에서 `Local` 오귀속 | `RudpMessageChannel.cs:186` [해결] — flag를 먼저 소비한 뒤 reason 읽기 |
 | R41 | 구조 | 중간 | XML doc이 백프레셔 거절 예외를 `InvalidOperationException`으로 오기(실제는 `SendRejectedException`) — `catch (InvalidOperationException)`이 놓침 | `RudpMessageChannel.cs:67`, `RudpTransportOptions.cs:104` [해결] — doc 정정 + RUDP 스킬 예외 표에 행 추가 |
 | R42 | 구조 | 중간 | 커넥트 스톰 테스트가 타이밍 의존(`burst`가 `cap`과 겹쳐야만 거절) — 전체 스위트에서 간헐 실패 | `ChurnSoakTests.cs:284` [해결] — `cap` 세션을 유지한 상태에서 1회 초과 연결을 시도해 거절을 결정적으로 검증 |
+| R43 | 구조 | 중간 | 원격/호스트 주도 종료에서 DTLS pump가 재대기 후 세마포어 Dispose로 고아가 되어 32KB 평문 풀 버퍼 미반환 | `RudpDtlsTransport.cs:151` [해결] — `Close()`가 항상 `_closing` 토큰을 취소(2차 호출 포함), `WaitDataAsync`가 취소 가능, `RudpTlsChannel.Dispose`가 펌프를 바운드 대기 후 반납 |
 
 **최종 판정(2026-11-11, 라운드 3 수정 후)**: 높음·중간 항목 R1·R3·R5·R6·R7·R9·R10·R12·R14~R18·R20~R22·R24·R25·R32~R35 = `[해결]`, R4·R11·R19·R23 = `[수용]`(앱 책임·가이드 링크 명시), 낮음 R8·R31 = `[수용]`, R13 = `[잔여]`, R26~R30 = `[해결]`.
 
@@ -103,6 +104,7 @@ updated: 2026-11-10
 | R40 | `RudpLoopbackTests`(핸드셰이크/끊김 경로 전체 — 래치 소비 순서 회귀 없음) |
 | R41 | 문서·스킬 정정(공개 시그니처 유지) — `RudpLoopbackTests`·`MessagePipelineTests` 전체 통과 |
 | R42 | `ChurnSoakTests.Rudp_ConnectStorm_RejectionsAndChurn_SlotsRecover_PortRebinds` |
+| R43 | `RudpTlsTests`(DTLS 송수신·원격 종료 경로 17건) + `RudpLoopbackTests`(churn/슬롯 회수) |
 | R26~R31 | `IpcStreamTests.Connect_AbsentPipe_FailsWithinTimeout`, `ListenerOptions_Defaults_AreCurrentUserOnlyAndUnbounded`, `MessageHandlerTests.HandleMessage_UnregisteredType_SkipsWithoutThrowing`, `FramingTests`, `SignalGateTests` |
 
 ## 리뷰 라운드 1 (2026-11-10) — 신규 R14~R31
