@@ -15,3 +15,8 @@ run5 (final, trx 보존): 통과 196 / 실패 0 — final-run-results.xml
 
 ## 소스 변경 성격
 MessageQueueOptions.cs 변경은 XML 문서 주석(///) 7줄 추가뿐 — 실행 코드 0줄 변경
+
+## 감사 2차 정정 후 재실행 (2026-11-11T13:49:21Z)
+build: 오류 0, 경고 7
+test: 통과 196 / 실패 0
+정정 위치 6곳: MessageQueueOptions.cs XML remarks, Public-API.md:90, Feature-Spec.md:46, SKILL.md:81, Changelog.md:15, artifact 본문

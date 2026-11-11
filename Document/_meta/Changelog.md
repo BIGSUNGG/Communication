@@ -12,7 +12,7 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 ## 2026-11-11 (문서)
 
-- **백프레셔 한계 명시(코드 변경 없음)** — `MessageQueueOptions.MaxPendingMessages`는 큐 점유만 상한하고 **`SendAsync` 슬롯 대기자 수는 상한하지 않는다**(대기자도 메시지 보유, 대기 타임아웃 없음 → 생산자 동시성은 앱 책임). 수신측 상한 초과 시 `FlowControl` 단절이 보유 메시지를 버리고 재전송하지 않음을 함께 기록 → XML 주석 + [[../03-Reference/Public-API|Public-API]]·[[../01-Overview/Feature-Spec|Feature-Spec]] F3-3·`skills/communication-shared` 동기화.
+- **백프레셔 한계 명시(코드 변경 없음)** — `MessageQueueOptions.MaxPendingMessages`는 큐 점유만 상한하고 **`SendAsync` 슬롯 대기자 수는 상한하지 않는다**(대기자도 메시지 보유, 대기 타임아웃 없음 → 생산자 동시성은 앱 책임). 수신측 상한 초과 시 `FlowControl` 단절이 **슬롯을 얻지 못한 그 메시지 하나만** 버리고(`DroppedCount` 계수, 재전송 없음) 이미 큐에 들어간 메시지는 종료 드레인에서 전달됨을 함께 기록 → XML 주석 + [[../03-Reference/Public-API|Public-API]]·[[../01-Overview/Feature-Spec|Feature-Spec]] F3-3·`skills/communication-shared` 동기화.
 
 ## 2026-11-10 (상용 하드닝 배치 1)
 

@@ -33,8 +33,10 @@ public sealed class MessageQueueOptions
     /// slot. Occupancy is capped, waiters are not — each waiting caller still holds its own
     /// message, so an application that fans in unbounded producers must bound its own concurrency
     /// (a waiting send has no deadline of its own; only the caller's cancellation token ends it).
-    /// A receive-side flow-control disconnect drops the messages it was holding — they are never
-    /// retried by the library.
+    /// A receive-side flow-control overflow drops only the message that could not obtain a
+    /// dispatch slot (counted in <see cref="MessagePipeline.DroppedCount"/>) and then disconnects;
+    /// messages already accepted into the dispatch queue are still delivered during the teardown
+    /// drain. Nothing is retransmitted by the library.
     /// </para>
     /// </remarks>
     public int MaxPendingMessages
