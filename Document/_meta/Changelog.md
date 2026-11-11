@@ -10,6 +10,10 @@ updated: 2026-11-11
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-11 — `SendAndFlushAsync` 사전 취소 토큰 회귀 테스트 추가
+
+과거 항목이 "회귀 테스트 포함"이라 적었지만 실제 테스트가 없던 구멍을 닫았다. `MessagePipelineTests.SendAndFlush_PreCanceledToken_CanceledWithoutQueueing`이 (a) 반환 즉시 `IsCanceled`와 전달 토큰 일치, (b) 취소 호출 이후 첫 전송이 전선의 유일한 프레임임(큐 미적재)을 함께 고정한다. 가드를 일회성으로 제거해 테스트가 실제로 실패함을 확인했고(복원·미커밋), 전체 스위트 199/199 통과. 동작 서술은 [[../03-Reference/Public-API]]·`skills/communication-shared`가 이미 담고 있어 문서 변경 없음.
+
 ## 2026-11-11 — `TcpListener.Accepted` 최신 구독자 회귀 테스트 추가
 
 기존 `SubscribeAfterStart_ReceivesAcceptedChannels`는 단일 수락만 덮어 "첫 수락에서 델리게이트를 캐시"하는 회귀를 잡지 못했다. 새 테스트 2건을 추가해 그 구멍을 닫았다 — `TcpLoopbackTests.SubscribeBetweenAccepts_NextAccept_ReachesLateSubscriber`(첫 수락 이후 구독해도 다음 수락이 전달됨)와 `TcpTlsTests.Tls_SubscribeAfterStart_ReceivesAcceptedChannel`(TLS 수락 경로). 일회성 음성 대조로 두 테스트가 각각 해당 회귀를 검출함을 확인했고(주입은 복원·미커밋), 전체 스위트 198/198 통과. 동작 문서는 [[../03-Reference/Public-API]]·[[../03-Reference/Configuration]]·`skills/communication-tcp`가 이미 서술하고 있어 변경 없음.

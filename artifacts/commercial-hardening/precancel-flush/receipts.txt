@@ -1,0 +1,21 @@
+# SendAndFlushAsync 사전 취소 토큰 — 검증 영수증
+HEAD: ef80aa2 + 이번 턴 테스트 추가 / 2026-11-11T14:5x
+
+## 구현 위치
+MessagePipeline.cs:129-136 — SendAndFlushAsync가 cancellationToken.IsCancellationRequested를 먼저 보고
+Task.FromCanceled(cancellationToken)을 반환(EnqueueAsync 호출 없음).
+
+## 계약: "취소된 토큰으로 호출 시 메시지가 송신 큐에 들어가지 않고 TaskCanceled로 끝남" 테스트 추가·통과
+Test/Communication.Tests/MessagePipelineTests.cs — SendAndFlush_PreCanceledToken_CanceledWithoutQueueing
+  dotnet test --filter "FullyQualifiedName~SendAndFlush_PreCanceledToken" → 통과 1 / 실패 0 (new-test-results.xml)
+  검증 3점: task.IsCanceled(반환 즉시) · OperationCanceledException.CancellationToken == 전달 토큰 ·
+           이후 첫 전송이 유일한 프레임("after") → 사전 취소 메시지는 큐에 남지 않음
+
+## 음성 대조 (일회성, 커밋 안 함)
+가드를 제거하고 동일 테스트 실행 → 실패 1/1
+  <Message>Assert.Equal() Failure: Strings differ ... ("dropped" 프레임이 먼저 기록됨) → control-guard-removed.xml
+복원 후 `git diff -- Source` 0줄
+
+## 전체
+dotnet test Communication.sln -c Release → 통과 199 / 실패 0 (full-suite-results.xml: total=199 passed=199 failed=0)
+dotnet build Communication.sln -c Release --no-incremental → 경고 7 / 오류 0 (기존 SYSLIB0057·CS8602)

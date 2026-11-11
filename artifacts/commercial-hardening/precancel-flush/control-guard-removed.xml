@@ -1,0 +1,59 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="bd56dd55-38ab-48c5-a5b8-7fdce1186df3" name="DAESUNG@BIGSUNGG 2026-11-11 23:38:31" runUser="BIGSUNGG\DAESUNG" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-11T23:38:31.1727789+09:00" queuing="2026-11-11T23:38:31.1727794+09:00" start="2026-11-11T23:38:29.9515184+09:00" finish="2026-11-11T23:38:31.1830982+09:00" />
+  <TestSettings name="default" id="c561357c-e326-4912-9365-e4db7682c7f8">
+    <Deployment runDeploymentRoot="DAESUNG_BIGSUNGG_2026-11-11_23_38_31" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="8b644683-a091-4141-b459-21fc551068d0" testId="487e45ae-9532-1eb9-6995-751c75c0c1c5" testName="Communication.Tests.MessagePipelineTests.SendAndFlush_PreCanceledToken_CanceledWithoutQueueing" computerName="BIGSUNGG" duration="00:00:00.0350315" startTime="2026-11-11T23:38:31.0006582+09:00" endTime="2026-11-11T23:38:31.0007176+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="8b644683-a091-4141-b459-21fc551068d0">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Strings differ&#xD;
+           ↓ (pos 0)&#xD;
+Expected: "after"&#xD;
+Actual:   "dropped\u0005\0\0\0after"&#xD;
+           ↑ (pos 0)</Message>
+          <StackTrace>   at Communication.Tests.MessagePipelineTests.SendAndFlush_PreCanceledToken_CanceledWithoutQueueing() in C:\Projects\DS\DS_Communication\Test\Communication.Tests\MessagePipelineTests.cs:line 76&#xD;
+--- End of stack trace from previous location ---</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Communication.Tests.MessagePipelineTests.SendAndFlush_PreCanceledToken_CanceledWithoutQueueing" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="487e45ae-9532-1eb9-6995-751c75c0c1c5">
+      <Execution id="8b644683-a091-4141-b459-21fc551068d0" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.MessagePipelineTests" name="SendAndFlush_PreCanceledToken_CanceledWithoutQueueing" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="487e45ae-9532-1eb9-6995-751c75c0c1c5" executionId="8b644683-a091-4141-b459-21fc551068d0" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="목록에 없는 결과" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="로드된 모든 결과" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="1" executed="1" passed="0" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 10.0.2)&#xD;
+[xUnit.net 00:00:00.26]   Discovering: Communication.Tests&#xD;
+[xUnit.net 00:00:00.34]   Discovered:  Communication.Tests&#xD;
+[xUnit.net 00:00:00.35]   Starting:    Communication.Tests&#xD;
+[xUnit.net 00:00:00.47]       Assert.Equal() Failure: Strings differ&#xD;
+[xUnit.net 00:00:00.47]                  ↓ (pos 0)&#xD;
+[xUnit.net 00:00:00.47]       Expected: "after"&#xD;
+[xUnit.net 00:00:00.47]       Actual:   "dropped\u0005\0\0\0after"&#xD;
+[xUnit.net 00:00:00.47]                  ↑ (pos 0)&#xD;
+[xUnit.net 00:00:00.47]       Stack Trace:&#xD;
+[xUnit.net 00:00:00.47]         C:\Projects\DS\DS_Communication\Test\Communication.Tests\MessagePipelineTests.cs(76,0): at Communication.Tests.MessagePipelineTests.SendAndFlush_PreCanceledToken_CanceledWithoutQueueing()&#xD;
+[xUnit.net 00:00:00.47]         --- End of stack trace from previous location ---&#xD;
+[xUnit.net 00:00:00.48]   Finished:    Communication.Tests&#xD;
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="BIGSUNGG" outcome="Error" timestamp="2026-11-11T23:38:30.9955533+09:00">
+        <Text>[xUnit.net 00:00:00.47]     Communication.Tests.MessagePipelineTests.SendAndFlush_PreCanceledToken_CanceledWithoutQueueing [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

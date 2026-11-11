@@ -48,6 +48,34 @@ public class MessagePipelineTests
         Assert.Equal("hello", Encoding.UTF8.GetString(written, 4, written.Length - 4));
     }
 
+    /// <summary>
+    /// An already-canceled token short-circuits the flush: the message never enters the send queue,
+    /// so nothing reaches the wire and the caller gets a canceled task (no slot taken, no write).
+    /// </summary>
+    [Fact]
+    public async Task SendAndFlush_PreCanceledToken_CanceledWithoutQueueing()
+    {
+        var channel = new FakeByteChannel();
+        var handler = new RecordingHandler();
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler);
+        pipeline.Start();
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        Task canceled = pipeline.SendAndFlushAsync("dropped", cancellationToken: cts.Token);
+
+        Assert.True(canceled.IsCanceled); // canceled at return — nothing was awaited or enqueued
+        OperationCanceledException thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceled);
+        Assert.Equal(cts.Token, thrown.CancellationToken);
+
+        // Deterministic queue proof: the next send is the first and only frame on the wire, so the
+        // pre-canceled message left no queued item behind (no write, no occupied slot).
+        await pipeline.SendAndFlushAsync("after").WaitAsync(TimeSpan.FromSeconds(5));
+        byte[] written = Assert.Single(channel.Writes);
+        Assert.Equal("after", Encoding.UTF8.GetString(written, 4, written.Length - 4));
+    }
+
     [Fact]
     public async Task Send_CoalescesBatchIntoSingleWrite()
     {
