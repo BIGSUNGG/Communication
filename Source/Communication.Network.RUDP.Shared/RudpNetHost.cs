@@ -28,10 +28,12 @@ namespace Communication.Network.RUDP;
 /// </remarks>
 internal sealed class RudpNetHost : INetEventListener, IDisposable
 {
-    // Poll cadence. Under traffic the loop stays at 1ms; a sustained quiet streak with live
+    // Poll cadence. Under event traffic the loop stays at 1ms; a sustained quiet streak with live
     // channels walks the ladder below, so an idle-but-connected host stops waking ~1000 times per
-    // second. Any event (receive, connect, disconnect, latency update) — or the app sending — resets
-    // it to the shortest interval immediately, so the backoff never shows up under load.
+    // second. Any listener event (receive, connect, disconnect, latency update) resets it to the
+    // shortest interval immediately, so the backoff never shows up under event traffic. The send
+    // path does not touch this counter — LiteNetLib triggers its own update/send thread, so a
+    // push-only host that stays quiet is meant to sit on the cap until a reply arrives.
     private const int ActivePollIntervalMs = 1;
     private const int IdlePollIntervalMs = 15;
 

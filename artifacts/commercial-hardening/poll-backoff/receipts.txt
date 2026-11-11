@@ -31,3 +31,10 @@ PollLoop의 백오프 분기가 도달 불가능한 죽은 코드였다:
 ## 트레이드오프
 - 진짜 유휴(접속은 있으나 트래픽 없음) 100ms 이후 첫 패킷은 최대 ~4ms 추가 대기(5ms 상한)
 - 트래픽이 흐르는 동안에는 이벤트가 streak를 리셋하므로 추가 지연 없음(테스트로 고정)
+
+## 감사 지적 반영 (2026-11-11, 2차)
+1. `RudpNetHost.cs` cadence 주석 — "or the app sending" 삭제(송신 경로는 `_pollEvents`를 쓰지 않음: 쓰기 지점 5곳 모두 리스너 콜백), "under load" → "under event traffic".
+   같은 자리에 송신 경로가 이 카운터를 건드리지 않는 이유(LiteNetLib 자체 update/send 스레드)를 명시.
+2. `Document/01-Overview/Commercial-Risk-Scan.md:32` — "이벤트·전송 시 즉시 1ms 복귀" → "리스너 이벤트 시 즉시 1ms 복귀" + 송신 무관 근거.
+3. `Document/03-Reference/Configuration.md:97` — 구 동작("연결된 피어가 있으면 1ms") → 현재 사다리(이벤트 1ms · 100사이클 무이벤트 5ms 상한 · 무접속 15ms) + 송신 무관 근거.
+검증: grep으로 허위 주장 문구 0건 확인, 전체 224/224 통과(full-suite-3.xml), 재빌드 오류 0·경고 7.

@@ -29,7 +29,7 @@ updated: 2026-11-10
 | R6 | 속도 | 높음 | 평문 RUDP **역직렬화가 공유 폴링 스레드에서 실행** — 단일 코어 수신 한계, 전 세션 지연 전파 | `MessagePipeline.OnMessageChannelReceived`(폴링 스레드에서 `_converter.Deserialize`) [해결] |
 | R7 | 보안 | 중간 | RUDP 수신 **메모리 증폭이 파이프라인 검사 아래 계층**에서 이미 발생 | LiteNetLib 재조립 상한(≈90MB, `MaxFragmentsCount` 미튜닝·미노출) > `MaxFrameLength` 4MB; DTLS 봉투 재조립도 64MB(`RudpTlsChannel.MaxMessageLength`) 1차 조립 후 4MB 검사 [해결] |
 | R8 | 속도 | 중간 | DTLS 송신 동기 암호화(BC 순수 C#) — 대형 메시지 = 세션 송신 루프 장기 점유, Mono에서 심화 | `RudpTlsChannel.SendAsync`의 `lock(_gate)` 안 16KB 레코드 청킹 + `_dtls.Send` 동기 [수용] 앱 가이드: [RUDP 스킬](../../skills/communication-rudp/SKILL.md) |
-| R9 | 속도 | 중간 | 1ms 고정 폴링 루프 — 접속 중 상시 1000 wakeup/s/호스트, Windows 타이머 해상도 의존 | `RudpNetHost.PollLoop`/`NextPollIntervalMs` [해결] — 접속 중 100사이클 연속 무이벤트면 5ms 상한으로 감속(200 wakeup/s), 이벤트·전송 시 즉시 1ms 복귀(REG-5 유지: 부하 중 지연 불변). 사다리·경계는 `RudpPollBackoffTests` 4건이 고정, `ponytail ceiling` 주석에 상향 조건 명시 |
+| R9 | 속도 | 중간 | 1ms 고정 폴링 루프 — 접속 중 상시 1000 wakeup/s/호스트, Windows 타이머 해상도 의존 | `RudpNetHost.PollLoop`/`NextPollIntervalMs` [해결] — 접속 중 100사이클 연속 무이벤트면 5ms 상한으로 감속(200 wakeup/s), 리스너 이벤트 시 즉시 1ms 복귀(REG-5 유지: 이벤트 부하 중 지연 불변 — 송신은 LiteNetLib 자체 스레드가 처리하므로 폴링 주기의 영향을 받지 않는다). 사다리·경계는 `RudpPollBackoffTests` 4건이 고정, `ponytail ceiling` 주석에 상향 조건 명시 |
 | R10 | 속도 | 중간 | 세션당 수신 버퍼 64KB 선할당 — 대규모 CCU 메모리 배수 | `LengthPrefixFrameReader.DefaultBufferSize = 64*1024` [해결] |
 | R11 | 운영 | 중간 | 관측성 Trace뿐 — 메트릭·카운터 없음, Unity 서버 기본 무출력 | 전 코드베이스 `Trace.Trace*` 만 존재 [수용] 앱 가이드: [Shared 스킬](../../skills/communication-shared/SKILL.md) |
 | R12 | 보안 | 낮음 | TCP 클라이언트 `checkCertificateRevocation:false` — 폐기 검사 생략(핀닝 쓰면 무관) | `TcpConnector.ConnectAsync`의 `AuthenticateAsClientAsync(..., false)` [해결] |
