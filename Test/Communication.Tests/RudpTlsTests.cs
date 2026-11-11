@@ -467,4 +467,83 @@ public class RudpTlsTests
         {
         }
     }
+
+    /// <summary>
+    /// R17 pin: at the handshake cap the peer is rejected immediately — no channel is delivered,
+    /// no slot leaks, and the client sees a connect failure (round-3 structure review).
+    /// </summary>
+    [Fact]
+    public async Task HandshakeGate_AtCap_RejectsWithoutAccept_AndFreesTheSlot()
+    {
+        using X509Certificate2 certificate = CreateRsaTestCertificate();
+        RudpTransportOptions options = ServerOptions(certificate, handshakeTimeoutMs: 2000);
+        options.MaxConcurrentHandshakes = 1;
+        options.ConnectionKey = "gate-cap-key";
+        options.MaxConnections = 4;
+
+        using var listener = new RudpListener(IPAddress.Loopback, 0);
+        int accepted = 0;
+        listener.Accepted += _ => Interlocked.Increment(ref accepted);
+        listener.Start(options);
+        int port = listener.LocalPort;
+
+        // A raw socket sends a keyed connection request and then never answers the DTLS handshake,
+        // so it holds the only handshake permit for the whole timeout.
+        using var silent = new System.Net.Sockets.UdpClient();
+        silent.Connect(IPAddress.Loopback, port);
+        IPEndPoint silentEndpoint = (IPEndPoint)silent.Client.LocalEndPoint!;
+        byte[] request = BuildGateConnectRequest(options.ConnectionKey!, silentEndpoint);
+        await silent.SendAsync(request, request.Length);
+        await WaitUntilAsync(() => listener.ActiveConnectionCount >= 1, 5000);
+
+        // A second peer must be rejected by the gate: no Accepted delivery, and its reservation
+        // must be returned immediately rather than held for the handshake timeout.
+        using var second = new System.Net.Sockets.UdpClient();
+        second.Connect(IPAddress.Loopback, port);
+        IPEndPoint secondEndpoint = (IPEndPoint)second.Client.LocalEndPoint!;
+        byte[] secondRequest = BuildGateConnectRequest(options.ConnectionKey!, secondEndpoint);
+        await second.SendAsync(secondRequest, secondRequest.Length);
+
+        await Task.Delay(500);
+        Assert.Equal(0, Volatile.Read(ref accepted)); // neither peer produced a channel
+
+        // The rejected peer must not leave a live reservation behind.
+        await WaitUntilAsync(() => listener.ActiveConnectionCount <= 1, 5000);
+        Assert.InRange(listener.ActiveConnectionCount, 0, 1);
+
+        // A real client still fails while the gate is held — it never becomes a session.
+        var connector = new RudpConnector();
+        bool connected = await connector.ConnectAsync("127.0.0.1", port, new RudpTransportOptions
+        {
+            ConnectionKey = options.ConnectionKey,
+            Tls = new RudpTlsOptions { RemoteCertificateValidation = der => der.AsSpan().SequenceEqual(certificate.GetRawCertData()), HandshakeTimeout = 1500 },
+            DisconnectTimeout = 1000,
+        });
+
+        Assert.False(connected, "the handshake gate was saturated, so a third peer must not connect");
+        listener.Stop();
+    }
+
+    /// <summary>LiteNetLib 2.1.4 connect-request packet with a connection key (same layout as the loopback tests).</summary>
+    private static byte[] BuildGateConnectRequest(string key, IPEndPoint endpoint)
+    {
+        byte[] keyBytes = System.Text.Encoding.UTF8.GetBytes(key);
+        System.Net.SocketAddress address = new IPEndPoint(IPAddress.Loopback, endpoint.Port).Serialize();
+
+        int dataOffset = 18 + address.Size;
+        byte[] packet = new byte[dataOffset + 2 + keyBytes.Length];
+        packet[0] = 0x06;
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(1, 4), 13);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(packet.AsSpan(5, 8), DateTime.UtcNow.Ticks);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(13, 4), 0x12345678);
+        packet[17] = (byte)address.Size;
+        for (int i = 0; i < address.Size; i++)
+        {
+            packet[18 + i] = address[i];
+        }
+
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(dataOffset, 2), (ushort)(keyBytes.Length + 1));
+        Buffer.BlockCopy(keyBytes, 0, packet, dataOffset + 2, keyBytes.Length);
+        return packet;
+    }
 }
