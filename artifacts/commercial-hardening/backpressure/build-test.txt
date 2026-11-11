@@ -1,0 +1,17 @@
+# backpressure limit documentation — receipts (docs commit 2834edc)
+
+## build (dotnet build Communication.sln -c Release)
+    경고 7개
+    오류 0개
+
+경과 시간: 00:00:17.92
+
+## tests
+run1 (receipt generation): 실패 1 / 통과 195 — 일시적 실패 1건, 테스트 이름 미기록(아래 주석 참조)
+run2: 통과 196 / 실패 0
+run3: 통과 196 / 실패 0
+run4: 통과 196 / 실패 0
+run5 (final, trx 보존): 통과 196 / 실패 0 — final-run-results.xml
+
+## 소스 변경 성격
+MessageQueueOptions.cs 변경은 XML 문서 주석(///) 7줄 추가뿐 — 실행 코드 0줄 변경
