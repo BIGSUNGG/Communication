@@ -45,7 +45,7 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 - **R3 [해결 — 기본 fail-closed] 평문 + 공개 기본 키** — `RudpListener.Start()`가 `Tls == null` + 기본 `ConnectionKey` + `AllowInsecurePlaintextDefaults == false`일 때 `InvalidOperationException`을 던진다(메시지에 탈출구 3종 명시). `AllowInsecurePlaintextDefaults`(bool, 기본 `false`) 신설. **기본값 변경(공개 동작 변화)** — 기본 키로 시작하던 기존 서버는 업그레이드 즉시 실패한다(의도)
 - **R4 [해결 — 자원 상한] 인증 전 자원 소모** — `MaxConnections` 기본 `null` → `1000`, `MaxConnectionsPerIp`(`int?`, 기본 `null`) 신설(IPv4-mapped IPv6 정규화 후 IP당 집계), `MaxConcurrentHandshakes`(기본 `ProcessorCount*2`)로 DTLS 핸드셰이크 동시성 상한. 핸드셰이크는 스레드풀 대신 전용 long-running 스레드에서 돌아 풀 고갈을 차단
-- **R7 [부분 해결] 파이프라인 아래 재조립 메모리** — `MaxFragmentsCount`(`int?`, 기본 `null` = LiteNetLib 기본)를 `NetManager.MaxFragmentsCount`에 적용 가능하게 노출 — LiteNetLib 기본(≈90MB)이 `MaxFrameLength`(4MB)보다 훨씬 크던 격차를 앱이 줄일 수 있다. **잔여**: DTLS 봉투 재조립 상한은 내부 64MB 상수이고 `RudpTlsOptions.MaxMessageLength`는 없다
+- **R7 [해결] 파이프라인 아래 재조립 메모리** — 상한을 옵션으로 노출하고 기본 프레임 상한(4MB)과 함께 이중 방어한다. — `MaxFragmentsCount`(`int?`, 기본 `null` = LiteNetLib 기본)를 `NetManager.MaxFragmentsCount`에 적용 가능하게 노출 — LiteNetLib 기본(≈90MB)이 `MaxFrameLength`(4MB)보다 훨씬 크던 격차를 앱이 줄일 수 있다. **잔여**: DTLS 봉투 재조립 상한은 내부 64MB 상수이고 `RudpTlsOptions.MaxMessageLength`는 없다
 - **R8 [수용 — 앱 정책] 대형 메시지 동기 암호화** — 구조 변경 없음. BouncyCastle 암호화는 동기이므로 메시지를 적당한 크기로 유지하고 큰 payload는 앱이 분할한다(`Security`·스킬 명시)
 - **R9 [해결] 고정 1ms 폴링** — 이벤트가 없는 사이클에서 1ms → 5ms → 15ms 백오프, 이벤트가 보이면 즉시 1ms 복귀. 접속 중 게임 트래픽 지연은 그대로
 - **R13 [잔여 — 부분] DTLS `SecureRandom` 연결당 생성** — 공유하지 못한 이유를 코드에 기록: BouncyCastle이 `SecureRandom`의 스레드 안전성을 보장하지 않고, 인스턴스가 핸드셰이크 이후까지 TLS crypto 객체 안에서 살아남아 공유하려면 전송 계층 차원의 대여·반납 훅이 필요하다. 핸드셰이크율이 높은 서버에서는 접속당 비용으로 남는다
@@ -56,6 +56,12 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 - **R21 [해결] 세션당 65,507B 비풀 버퍼** — `ArrayPool` 대여로 교체(수신 버퍼는 암호문이라 clear 불필요)
 - **R27 [해결] 송신 평문 풀 잔류** — 청크 버퍼 반납 시 `clearArray: true` — 평문이 `ArrayPool`에 남지 않는다
 - 동작 변경(공개 API 불변): 서버가 채널화 전에 죽은 피어의 슬롯 반납(R15), 폴링 백오프(R9), DTLS 펌프 fail-closed(R16)
+
+### 리뷰 라운드 3 (R32~R35)
+- **R32 [해결] TCP TLS fail-open 차단** — `TcpTransportOptions.Tls`가 설정됐는데 `ServerCertificate`가 null이면 `TcpListener.Start`가 `InvalidOperationException`으로 기동을 거부한다(평문 수락 방지, RUDP R3 가드와 대칭). 회귀 테스트 `TcpTlsTests.Start_TlsWithoutCertificate_Throws_AndNeverAcceptsPlaintext`.
+- **R33 [해결] DTLS 송신 평문 소거 범위 축소** — 레코드 풀 반납 시 16KB 버킷 전체가 아니라 실제로 기록한 구간(high-water mark)만 `Array.Clear`한다. R27(풀에 평문 미잔류)은 유지되고 100B 메시지 기준 160배 memset이 사라진다.
+- **R34 [해결] 수신 바이트 상한 적용 범위 명확화** — `MaxPendingReceiveBytes`는 메시지 지향 채널(RUDP) 전용임을 XML·Configuration·Shared 스킬에 명시하고, 바이트 채널 경로가 인라인 대기한다는 주석의 반대 서술을 정정했다.
+- **R35 [해결] 디스패치/드레인 경로 단일화** — 두 경로가 45줄 중복(round-2 회귀의 원인)이던 역직렬화·렌트 반납·handler 호출을 `TryDeserializeReceived`/`DispatchInline`으로 통합. 회귀 테스트 `MessagePipelineTests.ShutdownDrain_NeverHandsTheRawWrapperToTheHandler`.
 
 ### IPC.Stream (R19·R26)
 

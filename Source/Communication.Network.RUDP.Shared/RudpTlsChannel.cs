@@ -113,6 +113,7 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
                 // no per-chunk allocation. _dtls.Send is synchronous, so BC has consumed the
                 // data before the lock exits (returning is safe).
                 byte[]? record = null;
+                int written = 0; // high-water mark of plaintext bytes written into the record
                 try
                 {
                     for (int offset = 0; offset < payload.Length; offset += ChunkDataSize)
@@ -133,6 +134,10 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
                         record[1] = (byte)(take >> 8);
                         record[2] = (byte)take;
                         payload.Span.Slice(offset, take).CopyTo(record.AsSpan(EnvelopeSize));
+                        if (EnvelopeSize + take > written)
+                        {
+                            written = EnvelopeSize + take;
+                        }
 
                         // Hold the BC gate per record, not per message: the receive pump can then
                         // interleave between records instead of stalling for the whole send (N-5a).
@@ -147,9 +152,12 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
                     _transport.SetNextDelivery(null);
                     if (record is not null)
                     {
-                        // The chunk buffer holds decrypted plaintext — clear it before pooling so
-                        // the next renter never sees another session's message contents (R27).
-                        ArrayPool<byte>.Shared.Return(record, clearArray: true);
+                        // The chunk buffer holds plaintext — clear it before pooling so the next
+                        // renter never sees another session's message contents (R27). Clear only the
+                        // span this send wrote: clearing the whole 16KB pooled bucket per message
+                        // cost a fixed 16KB memset for a 100-byte payload (R33).
+                        Array.Clear(record, 0, written);
+                        ArrayPool<byte>.Shared.Return(record);
                     }
                 }
             }

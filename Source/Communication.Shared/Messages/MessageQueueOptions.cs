@@ -150,6 +150,8 @@ public sealed class MessageQueueOptions
     /// disconnect. Default 32MB.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is not positive.</exception>
+    /// Byte-stream channels (TCP/IPC) are exempt: their receive loop awaits dispatch inline, so at most
+    /// one message is pending and the peer is slowed by not reading.
     public long MaxPendingReceiveBytes
     {
         get => _maxPendingReceiveBytes;

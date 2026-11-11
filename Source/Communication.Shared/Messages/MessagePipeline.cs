@@ -489,9 +489,10 @@ public sealed class MessagePipeline : IDisposable
     {
         // Count messages held while waiting for a slot so accumulation stays bounded: if the
         // handler falls behind, the UDP path cannot slow the peer down, so fail closed and
-        // disconnect (flow control). The byte-channel path never gets here — its receive loop
-        // awaits this call sequentially, so concurrent waits never exceed 1 and the existing
-        // backpressure (stopping further reads) applies.
+        // disconnect (flow control). On byte-stream channels (TCP/IPC) this method is awaited
+        // inline by the receive loop, so concurrent waits never exceed 1 there and the peer is
+        // slowed by simply not reading — the message and byte ceilings bound the message-oriented
+        // (RUDP) path, which has no transport backpressure.
         int waiting = Interlocked.Increment(ref _pendingReceives);
         if (waiting > _options.MaxPendingMessages)
         {
@@ -590,6 +591,43 @@ public sealed class MessagePipeline : IDisposable
         }
     }
 
+    /// <summary>
+    /// Converts one queued item into a message and always returns a pooled rental. Shared by the
+    /// dispatch loop and the shutdown drain — a divergence between those two paths was the round-2
+    /// leak/message-loss regression, so the conversion lives in exactly one place.
+    /// </summary>
+    private bool TryDeserializeReceived(object item, bool reportFailure, out object? message)
+    {
+        message = item;
+        if (item is not RawReceive raw)
+        {
+            return true;
+        }
+
+        message = null;
+        try
+        {
+            message = _converter.Deserialize(raw.Buffer.AsSpan(0, raw.Length));
+            return true;
+        }
+        catch (Exception e)
+        {
+            Interlocked.Increment(ref _droppedCount);
+            Trace.TraceError($"Deserialization failed — message dropped: {e}");
+            if (reportFailure)
+            {
+                RequestDisconnect(DisconnectReason.Error, e);
+            }
+
+            return false;
+        }
+        finally
+        {
+            Interlocked.Add(ref _pendingReceiveBytes, -raw.Length);
+            ArrayPool<byte>.Shared.Return(raw.Buffer);
+        }
+    }
+
     private async Task DispatchLoopAsync()
     {
         try
@@ -602,40 +640,9 @@ public sealed class MessagePipeline : IDisposable
                 while (_receiveQueue.TryDequeue(out object? item))
                 {
                     count++;
-
-                    object? message = item;
-                    if (item is RawReceive raw)
+                    if (TryDeserializeReceived(item, reportFailure: true, out object? message) && message is not null)
                     {
-                        message = null;
-                        try
-                        {
-                            message = _converter.Deserialize(raw.Buffer.AsSpan(0, raw.Length));
-                        }
-                        catch (Exception e)
-                        {
-                            Interlocked.Increment(ref _droppedCount);
-                            Trace.TraceError($"Deserialization failed — message dropped: {e}");
-                            RequestDisconnect(DisconnectReason.Error, e);
-                        }
-                        finally
-                        {
-                            Interlocked.Add(ref _pendingReceiveBytes, -raw.Length);
-                            ArrayPool<byte>.Shared.Return(raw.Buffer);
-                        }
-                    }
-
-                    if (message is null)
-                    {
-                        continue;
-                    }
-
-                    try
-                    {
-                        _handler.HandleMessage(message);
-                    }
-                    catch (Exception e)
-                    {
-                        Trace.TraceError($"Handler exception — isolated, continuing: {e}");
+                        DispatchInline(message);
                     }
                 }
 
@@ -661,42 +668,10 @@ public sealed class MessagePipeline : IDisposable
             while (_receiveQueue.TryDequeue(out object? item))
             {
                 leftover++;
-
-                object? message = item;
-                if (item is RawReceive raw)
+                // Same conversion as the dispatch loop, but teardown failures are not re-reported.
+                if (TryDeserializeReceived(item, reportFailure: false, out object? message) && message is not null)
                 {
-                    // Same contract as the dispatch loop: deserialize on this worker and return the
-                    // pooled buffer. Handing the wrapper to the handler would lose the message and
-                    // leak the rent (round-2 regression fix).
-                    message = null;
-                    try
-                    {
-                        message = _converter.Deserialize(raw.Buffer.AsSpan(0, raw.Length));
-                    }
-                    catch (Exception e)
-                    {
-                        Interlocked.Increment(ref _droppedCount);
-                        Trace.TraceError($"Deserialization failed during drain — message dropped: {e}");
-                    }
-                    finally
-                    {
-                        Interlocked.Add(ref _pendingReceiveBytes, -raw.Length);
-                        ArrayPool<byte>.Shared.Return(raw.Buffer);
-                    }
-                }
-
-                if (message is null)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    _handler.HandleMessage(message);
-                }
-                catch (Exception e)
-                {
-                    Trace.TraceError($"Handler exception — isolated, continuing: {e}");
+                    DispatchInline(message);
                 }
             }
 

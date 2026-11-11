@@ -222,6 +222,33 @@ public class MessagePipelineTests
         Assert.Equal(new object[] { "bad", "good" }, handler.Messages); // receiving continues after the exception
     }
 
+    /// <summary>
+    /// R35: the shutdown drain shares the dispatch loop's conversion, so a queued item is never
+    /// handed to the handler as a raw wrapper — the round-2 regression where the two paths drifted
+    /// lost the message and leaked the rental.
+    /// </summary>
+    [Fact]
+    public async Task ShutdownDrain_NeverHandsTheRawWrapperToTheHandler()
+    {
+        var channel = new FakeMessageChannel();
+        var handler = new RecordingHandler();
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler);
+
+        pipeline.Start();
+
+        for (int i = 0; i < 20; i++)
+        {
+            channel.RaiseReceived(Encoding.UTF8.GetBytes("m" + i));
+        }
+
+        await Task.Delay(50);
+        pipeline.Dispose(); // teardown drains whatever the worker has not consumed yet
+        await Task.Delay(150);
+
+        Assert.All(handler.Messages, m => Assert.IsType<string>(m)); // never the raw wrapper
+        Assert.NotEmpty(handler.Messages); // the queued messages were converted, not dropped as wrappers
+    }
+
     [Fact]
     public void Start_Twice_Throws()
     {

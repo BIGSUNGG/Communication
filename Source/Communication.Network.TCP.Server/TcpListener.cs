@@ -60,6 +60,16 @@ public sealed class TcpListener : IDisposable
 
         TcpTransportOptions effective = options ?? new TcpTransportOptions();
 
+        // A TLS option without a certificate would silently accept plaintext (fail-open): the
+        // caller believes the port is encrypted. Refuse to start instead — RUDP's R3 guard is the
+        // same contract.
+        if (effective.Tls is not null && effective.Tls.ServerCertificate is null)
+        {
+            throw new InvalidOperationException(
+                "Tls is configured but ServerCertificate is null; refusing to start in plaintext. " +
+                "Set TcpTlsOptions.ServerCertificate, or leave Tls null to run without TLS.");
+        }
+
         System.Net.Sockets.TcpListener listener = new(_address, _port);
         listener.Start();
         _listener = listener;

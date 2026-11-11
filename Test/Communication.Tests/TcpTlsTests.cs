@@ -314,4 +314,26 @@ public class TcpTlsTests
     [Fact]
     public void TlsOptions_EmptyTargetHost_Throws()
         => Assert.Throws<ArgumentException>(() => new TcpTlsOptions { TargetHost = "" });
+    /// <summary>
+    /// R32: Tls without a certificate must refuse to start instead of silently accepting plaintext.
+    /// </summary>
+    [Fact]
+    public async Task Start_TlsWithoutCertificate_Throws_AndNeverAcceptsPlaintext()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            listener.Start(new TcpTransportOptions { Tls = new TcpTlsOptions() }));
+        Assert.Contains("ServerCertificate", error.Message, StringComparison.Ordinal);
+
+        // The refused start must not leave a socket accepting: a plaintext client cannot connect.
+        var connector = new TcpConnector();
+        Assert.False(await connector.ConnectAsync("127.0.0.1", 1, new TcpTransportOptions { ConnectTimeout = 300 }));
+        Assert.Equal(0, listener.ActiveConnectionCount);
+
+        // The guard is option-shape only — a certificate starts normally.
+        using X509Certificate2 certificate = CreateTestCertificate();
+        listener.Start(ServerOptions(certificate));
+        Assert.True(((IPEndPoint)listener.LocalEndpoint!).Port > 0);
+    }
 }
