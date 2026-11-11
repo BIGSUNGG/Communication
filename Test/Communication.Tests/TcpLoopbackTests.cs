@@ -222,6 +222,58 @@ public class TcpLoopbackTests
         acceptedChannel!.Dispose();
     }
 
+    /// <summary>
+    /// The event is re-read on every accept, not cached on the first one: a subscriber that joins after
+    /// an earlier accept still receives the next channel. A delegate cached on first use would never
+    /// reach the late subscriber, so the wait below times out instead of passing.
+    /// </summary>
+    [Fact]
+    public async Task SubscribeBetweenAccepts_NextAccept_ReachesLateSubscriber()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+
+        var firstAccepted = new List<IByteChannel>();
+        listener.Accepted += channel =>
+        {
+            lock (firstAccepted)
+            {
+                firstAccepted.Add(channel);
+            }
+        };
+
+        var firstConnector = new TcpConnector();
+        Assert.True(await firstConnector.ConnectAsync("127.0.0.1", port));
+        await WaitUntilAsync(() => AcceptedCount(firstAccepted) == 1);
+
+        // Join only after an accept has already happened, then take one more connection.
+        IByteChannel? lateAccepted = null;
+        listener.Accepted += channel => lateAccepted = channel;
+
+        var secondConnector = new TcpConnector();
+        Assert.True(await secondConnector.ConnectAsync("127.0.0.1", port));
+        await WaitUntilAsync(() => lateAccepted != null); // a cached delegate would time out here
+
+        firstConnector.Channel!.Dispose();
+        secondConnector.Channel!.Dispose();
+        lock (firstAccepted)
+        {
+            foreach (IByteChannel channel in firstAccepted)
+            {
+                channel.Dispose();
+            }
+        }
+    }
+
+    private static int AcceptedCount(List<IByteChannel> accepted)
+    {
+        lock (accepted)
+        {
+            return accepted.Count;
+        }
+    }
+
     [Fact]
     public async Task Connect_ToClosedPort_ReturnsFalse()
     {

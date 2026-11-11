@@ -10,6 +10,10 @@ updated: 2026-11-11
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-11 — `TcpListener.Accepted` 최신 구독자 회귀 테스트 추가
+
+기존 `SubscribeAfterStart_ReceivesAcceptedChannels`는 단일 수락만 덮어 "첫 수락에서 델리게이트를 캐시"하는 회귀를 잡지 못했다. 새 테스트 2건을 추가해 그 구멍을 닫았다 — `TcpLoopbackTests.SubscribeBetweenAccepts_NextAccept_ReachesLateSubscriber`(첫 수락 이후 구독해도 다음 수락이 전달됨)와 `TcpTlsTests.Tls_SubscribeAfterStart_ReceivesAcceptedChannel`(TLS 수락 경로). 일회성 음성 대조로 두 테스트가 각각 해당 회귀를 검출함을 확인했고(주입은 복원·미커밋), 전체 스위트 198/198 통과. 동작 문서는 [[../03-Reference/Public-API]]·[[../03-Reference/Configuration]]·`skills/communication-tcp`가 이미 서술하고 있어 변경 없음.
+
 ## 2026-11-11 (문서)
 
 - **백프레셔 한계 명시(코드 변경 없음)** — `MessageQueueOptions.MaxPendingMessages`는 큐 점유만 상한하고 **`SendAsync` 슬롯 대기자 수는 상한하지 않는다**(대기자도 메시지 보유, 대기 타임아웃 없음 — `SendAsync`엔 토큰 인자가 없고 `SendAndFlushAsync`의 토큰은 큐 적재 후 flush만 취소하므로 **호출자 토큰으로 슬롯 대기를 끝낼 수 없다** → 생산자 동시성은 앱 책임, 마감은 `Task.WhenAny`로 대기 포기). 수신측 상한 초과 시 `FlowControl` 단절이 **슬롯을 얻지 못한 그 메시지 하나만** 버리고(`DroppedCount` 계수, 재전송 없음) 이미 큐에 들어간 메시지는 종료 드레인에서 전달됨을 함께 기록 → XML 주석 + [[../03-Reference/Public-API|Public-API]]·[[../01-Overview/Feature-Spec|Feature-Spec]] F3-3·`skills/communication-shared` 동기화.

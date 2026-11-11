@@ -1,18 +1,19 @@
-# TcpListener.Accepted 최신 구독자 읽기 — 검증 영수증
-HEAD: 1318951 / 2026-11-11T14:12:39Z
+# TcpListener.Accepted 최신 구독자 읽기 — 검증 영수증 (감사 지적 반영 후 2차)
+HEAD: 3677449 + 이번 턴 테스트 추가 / 2026-11-11T14:3x
 
-## 1) 기준선 (현행 소스) — SubscribeAfterStart 2건
-dotnet test --filter FullyQualifiedName~SubscribeAfterStart → 통과 2 / 실패 0 (baseline-pass.xml)
-  · TcpLoopbackTests.SubscribeAfterStart_ReceivesAcceptedChannels → Passed
-  · IpcStreamTests.SubscribeAfterStart_ReceivesAcceptedChannels → Passed
+## 1) 이번 턴 추가한 테스트 (계약의 "추가")
+- Test/Communication.Tests/TcpLoopbackTests.cs: SubscribeBetweenAccepts_NextAccept_ReachesLateSubscriber
+- Test/Communication.Tests/TcpTlsTests.cs: Tls_SubscribeAfterStart_ReceivesAcceptedChannel
+  dotnet test --filter "FullyQualifiedName~Subscribe" → 통과 7 / 실패 0 (new-tests-results.xml)
+  · 신규 2건 outcome="Passed", 기존 TCP/IPC SubscribeAfterStart 2건도 Passed
 
-## 2) 음성 대조 (일회성 stale 스냅샷 주입, 커밋 안 함)
-HandOff의 'Accepted' 읽기를 Start 시점 캡처값(_startupSubscriber)으로 바꾸고 동일 필터 실행
-  → 실패 1 / 통과 1: TcpLoopbackTests...SubscribeAfterStart → Failed (System.TimeoutException: The condition was not satisfied in time.)
-  → 즉 해당 테스트는 “시작 시점 스냅샷” 회귀를 실제로 검출한다 (control-stale-snapshot.xml)
-  → 제어용 수정은 git checkout으로 즉시 되돌림. Source diff 0줄.
+## 2) 음성 대조 (일회성 주입, 커밋 안 함, git checkout으로 복원)
+- Start 시점 스냅샷 주입 → TCP SubscribeAfterStart Failed (TimeoutException), IPC Passed
+  → control-stale-snapshot.xml
+- 첫 수락 델리게이트 캐시 주입(_cachedAccepted ??= Accepted) → 새 between-accepts 테스트 Failed,
+  단일 수락 TLS 테스트 Passed → control2-cached-delegate.xml
+- 복원 후 `git diff -- Source` 0줄
 
 ## 3) 전체
-통과!  - 실패:     0, 통과:   196, 건너뜀:     0, 전체:   196, 기간: 45 s - Communication.Tests.dll (net10.0)
-경고 7개
-오류 0개
+dotnet test Communication.sln -c Release → 통과 198 / 실패 0 / 건너뜀 0 (full-suite-results.xml)
+dotnet build Communication.sln -c Release --no-incremental → 경고 7 / 오류 0 (기존 SYSLIB0057·CS8602)

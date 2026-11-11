@@ -1,0 +1,59 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="e17653f1-ce16-4d0f-97a2-1fc4b38025d6" name="DAESUNG@BIGSUNGG 2026-11-11 23:28:29" runUser="BIGSUNGG\DAESUNG" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-11T23:28:29.9991371+09:00" queuing="2026-11-11T23:28:29.9991378+09:00" start="2026-11-11T23:28:18.5179961+09:00" finish="2026-11-11T23:28:30.4683157+09:00" />
+  <TestSettings name="default" id="d296a7b2-2b38-4e04-b10b-2b612c0aaaba">
+    <Deployment runDeploymentRoot="DAESUNG_BIGSUNGG_2026-11-11_23_28_29" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="524f29c5-f926-4aee-bcba-18265f8a903b" testId="c6b5cad4-4202-89d2-c214-4d37dcb96fdf" testName="Communication.Tests.TcpLoopbackTests.SubscribeBetweenAccepts_NextAccept_ReachesLateSubscriber" computerName="BIGSUNGG" duration="00:00:10.1655300" startTime="2026-11-11T23:28:29.9404368+09:00" endTime="2026-11-11T23:28:29.9405024+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="524f29c5-f926-4aee-bcba-18265f8a903b">
+      <Output>
+        <ErrorInfo>
+          <Message>System.TimeoutException : The condition was not satisfied in time.</Message>
+          <StackTrace>   at Communication.Tests.TcpLoopbackTests.WaitUntilAsync(Func`1 condition, Nullable`1 timeout) in C:\Projects\DS\DS_Communication\Test\Communication.Tests\TcpLoopbackTests.cs:line 23&#xD;
+   at Communication.Tests.TcpLoopbackTests.SubscribeBetweenAccepts_NextAccept_ReachesLateSubscriber() in C:\Projects\DS\DS_Communication\Test\Communication.Tests\TcpLoopbackTests.cs:line 256&#xD;
+--- End of stack trace from previous location ---</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="6662b489-8e73-4e2c-8dfe-9657b02c7ae5" testId="7c3bbae9-10f6-98a7-6ad0-b652ea89c435" testName="Communication.Tests.TcpTlsTests.Tls_SubscribeAfterStart_ReceivesAcceptedChannel" computerName="BIGSUNGG" duration="00:00:00.3709327" startTime="2026-11-11T23:28:30.3294434+09:00" endTime="2026-11-11T23:28:30.3294438+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="6662b489-8e73-4e2c-8dfe-9657b02c7ae5" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Communication.Tests.TcpLoopbackTests.SubscribeBetweenAccepts_NextAccept_ReachesLateSubscriber" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="c6b5cad4-4202-89d2-c214-4d37dcb96fdf">
+      <Execution id="524f29c5-f926-4aee-bcba-18265f8a903b" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpLoopbackTests" name="SubscribeBetweenAccepts_NextAccept_ReachesLateSubscriber" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.TcpTlsTests.Tls_SubscribeAfterStart_ReceivesAcceptedChannel" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="7c3bbae9-10f6-98a7-6ad0-b652ea89c435">
+      <Execution id="6662b489-8e73-4e2c-8dfe-9657b02c7ae5" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.TcpTlsTests" name="Tls_SubscribeAfterStart_ReceivesAcceptedChannel" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="c6b5cad4-4202-89d2-c214-4d37dcb96fdf" executionId="524f29c5-f926-4aee-bcba-18265f8a903b" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="7c3bbae9-10f6-98a7-6ad0-b652ea89c435" executionId="6662b489-8e73-4e2c-8dfe-9657b02c7ae5" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="목록에 없는 결과" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="로드된 모든 결과" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="2" executed="2" passed="1" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 10.0.2)&#xD;
+[xUnit.net 00:00:00.15]   Discovering: Communication.Tests&#xD;
+[xUnit.net 00:00:00.26]   Discovered:  Communication.Tests&#xD;
+[xUnit.net 00:00:00.27]   Starting:    Communication.Tests&#xD;
+[xUnit.net 00:00:10.54]       System.TimeoutException : The condition was not satisfied in time.&#xD;
+[xUnit.net 00:00:10.54]       Stack Trace:&#xD;
+[xUnit.net 00:00:10.54]         C:\Projects\DS\DS_Communication\Test\Communication.Tests\TcpLoopbackTests.cs(23,0): at Communication.Tests.TcpLoopbackTests.WaitUntilAsync(Func`1 condition, Nullable`1 timeout)&#xD;
+[xUnit.net 00:00:10.54]         C:\Projects\DS\DS_Communication\Test\Communication.Tests\TcpLoopbackTests.cs(256,0): at Communication.Tests.TcpLoopbackTests.SubscribeBetweenAccepts_NextAccept_ReachesLateSubscriber()&#xD;
+[xUnit.net 00:00:10.54]         --- End of stack trace from previous location ---&#xD;
+[xUnit.net 00:00:10.94]   Finished:    Communication.Tests&#xD;
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="BIGSUNGG" outcome="Error" timestamp="2026-11-11T23:28:29.9370800+09:00">
+        <Text>[xUnit.net 00:00:10.54]     Communication.Tests.TcpLoopbackTests.SubscribeBetweenAccepts_NextAccept_ReachesLateSubscriber [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

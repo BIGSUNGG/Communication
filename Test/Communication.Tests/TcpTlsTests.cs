@@ -147,6 +147,32 @@ public class TcpTlsTests
         Assert.False(serverSession!.IsConnected());
     }
 
+    /// <summary>
+    /// Late subscription also holds on the TLS accept path: the channel handed off after a completed
+    /// handshake reaches a subscriber that joined after Start (a Start-time delegate snapshot would
+    /// never fire, so the wait below times out instead of passing).
+    /// </summary>
+    [Fact]
+    public async Task Tls_SubscribeAfterStart_ReceivesAcceptedChannel()
+    {
+        using X509Certificate2 certificate = CreateTestCertificate();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start(ServerOptions(certificate));
+        int port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+
+        // Subscribe after Start — reading the latest subscriber on each accept is what delivers it.
+        IByteChannel? accepted = null;
+        listener.Accepted += channel => accepted = channel;
+
+        var connector = new TcpConnector();
+        Assert.True(await connector.ConnectAsync("127.0.0.1", port, ClientOptions()));
+
+        await WaitUntilAsync(() => accepted != null);
+
+        connector.Channel!.Dispose();
+        accepted!.Dispose();
+    }
+
     [Fact]
     public async Task Tls_DefaultValidation_RejectsSelfSignedCertificate()
     {
