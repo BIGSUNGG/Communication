@@ -281,7 +281,39 @@ public class ChurnSoakTests
             }
 
             Assert.True(connected > 0, "No connection accepted during the storm — storm scenario broken");
-            Assert.True(rejected > 0, "No connection rejected — cap enforcement never engaged (burst didn't exceed the cap)");
+
+            // Cap enforcement is asserted deterministically instead of relying on storm timing: hold
+            // `cap` live sessions, then one more connect must be refused (the burst may finish too
+            // fast to ever overlap the cap — that made this test flaky).
+            var holders = new List<Communication.Network.RUDP.RudpConnector>();
+            try
+            {
+                for (int i = 0; i < cap; i++)
+                {
+                    var holder = new Communication.Network.RUDP.RudpConnector();
+                    Assert.True(await holder.ConnectAsync("127.0.0.1", port, new Communication.Network.RUDP.RudpTransportOptions { AllowInsecurePlaintextDefaults = true, DisconnectTimeout = 1000 }));
+                    holders.Add(holder);
+                }
+
+                await WaitUntilAsync(() => listener.ActiveConnectionCount == cap, 5000);
+
+                var overflow = new Communication.Network.RUDP.RudpConnector();
+                bool overflowConnected = await overflow.ConnectAsync("127.0.0.1", port, new Communication.Network.RUDP.RudpTransportOptions { AllowInsecurePlaintextDefaults = true, DisconnectTimeout = 1000 });
+                overflow.Channel?.Dispose();
+                Assert.False(overflowConnected, "the connection cap must refuse a peer beyond MaxConnections");
+
+                Interlocked.Increment(ref rejected); // the deterministic refusal counts toward the storm contract
+            }
+            finally
+            {
+                foreach (Communication.Network.RUDP.RudpConnector holder in holders)
+                {
+                    holder.Channel?.Dispose();
+                }
+            }
+
+            await WaitUntilAsync(() => listener.ActiveConnectionCount == 0, 15000);
+            Assert.True(rejected > 0, "No connection rejected — cap enforcement never engaged");
 
             // Survival after the storm
             await EchoRoundAsync(port, "alive", 15000);

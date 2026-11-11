@@ -64,7 +64,7 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
     /// (<see cref="RudpDeliveryMethod.Sequenced"/>, <see cref="RudpDeliveryMethod.ReliableSequenced"/>,
     /// <see cref="RudpDeliveryMethod.Unreliable"/>). Fails immediately instead of silently dropping.
     /// </exception>
-    /// <exception cref="InvalidOperationException">
+    /// <exception cref="Communication.Shared.Messages.SendRejectedException">
     /// The reliable send queue for this peer already holds <c>RudpTransportOptions.MaxPendingReliablePackets</c>
     /// packets — the message is <b>not</b> sent (backpressure). The session stays up.
     /// </exception>
@@ -184,8 +184,16 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
     /// <summary>Called right after subscribing — consumes a disconnect that happened before subscription (exactly once across the event and latch paths).</summary>
     bool IRudpTransportEvents.TryConsumeLatchedDisconnect(out SharedDisconnectReason reason)
     {
+        // Consume the flag first: the writer publishes the reason *before* setting the flag, so
+        // reading the reason after a successful exchange can never return the default value (R40).
+        if (Interlocked.Exchange(ref _latchedDisconnect, 0) != 1)
+        {
+            reason = SharedDisconnectReason.Local; // not consumed — the caller ignores it
+            return false;
+        }
+
         reason = _latchedReason;
-        return Interlocked.Exchange(ref _latchedDisconnect, 0) == 1;
+        return true;
     }
 
     /// <summary>Whether the method supports fragmentation — in LiteNetLib only ReliableOrdered/ReliableUnordered fragment.</summary>

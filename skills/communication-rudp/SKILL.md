@@ -216,6 +216,7 @@ session.Disconnected += (_, e) =>
 | --- | --- | --- |
 | `ArgumentNullException` | connectors/listeners/options | `host == null` on `ConnectAsync`; null channel/converter/session args; null `ConnectionKey` |
 | `ArgumentException` | option setters | empty `ConnectionKey` |
+| `SendRejectedException` | `SendAsync` on a saturated peer | `RudpTransportOptions.MaxPendingReliablePackets` reached — that message is isolated (`SendFailed`), **the session stays connected**; catch it per message |
 | `ArgumentOutOfRangeException` | option setters | non-positive `DisconnectTimeout`; `MaxConnections`/`MaxConnectionsPerIp`/`MaxPendingReliablePackets`/`MaxFragmentsCount`/`MaxConcurrentHandshakes` at `0` or below |
 | `InvalidOperationException` | `RudpListener.Start` | already started; **bind failure** (port in use); **insecure plaintext defaults** (no `Tls` + default `ConnectionKey` + `AllowInsecurePlaintextDefaults = false`) |
 

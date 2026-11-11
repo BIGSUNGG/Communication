@@ -101,7 +101,7 @@ public sealed class RudpTransportOptions
     /// Cap on packets already waiting in a peer's reliable send queue (backpressure in packets).
     /// A send on a reliable method (<see cref="RudpDeliveryMethod.ReliableOrdered"/>,
     /// <see cref="RudpDeliveryMethod.ReliableUnordered"/>) whose queue has reached the cap fails
-    /// locally with <see cref="InvalidOperationException"/> instead of queueing more — the message
+    /// locally with <see cref="Communication.Shared.Messages.SendRejectedException"/> instead of queueing more — the message
     /// never reaches the wire, and the failure surfaces through <c>MessagePipeline.SendFailed</c>.
     /// LiteNetLib exposes no byte counter for that queue, so the bound is in packets. Unreliable
     /// sends are unaffected, and so is <see cref="RudpDeliveryMethod.ReliableSequenced"/> (LiteNetLib

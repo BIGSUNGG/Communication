@@ -1,13 +1,13 @@
   Communication.Shared -> C:\Projects\DS\DS_Communication\Source\Communication.Shared\bin\Release\netstandard2.1\Communication.Shared.dll
-  Communication.Network.RUDP.Shared -> C:\Projects\DS\DS_Communication\Source\Communication.Network.RUDP.Shared\bin\Release\netstandard2.1\Communication.Network.RUDP.Shared.dll
-  Communication.IPC.Stream -> C:\Projects\DS\DS_Communication\Source\Communication.IPC.Stream\bin\Release\netstandard2.1\Communication.IPC.Stream.dll
   Communication.Network.TCP.Shared -> C:\Projects\DS\DS_Communication\Source\Communication.Network.TCP.Shared\bin\Release\netstandard2.1\Communication.Network.TCP.Shared.dll
-  Communication.Network.RUDP.Server -> C:\Projects\DS\DS_Communication\Source\Communication.Network.RUDP.Server\bin\Release\netstandard2.1\Communication.Network.RUDP.Server.dll
-  Communication.Network.TCP.Client -> C:\Projects\DS\DS_Communication\Source\Communication.Network.TCP.Client\bin\Release\netstandard2.1\Communication.Network.TCP.Client.dll
+  Communication.IPC.Stream -> C:\Projects\DS\DS_Communication\Source\Communication.IPC.Stream\bin\Release\netstandard2.1\Communication.IPC.Stream.dll
   Communication.Network.TCP.Server -> C:\Projects\DS\DS_Communication\Source\Communication.Network.TCP.Server\bin\Release\netstandard2.1\Communication.Network.TCP.Server.dll
-  Communication.Network.RUDP.Client -> C:\Projects\DS\DS_Communication\Source\Communication.Network.RUDP.Client\bin\Release\netstandard2.1\Communication.Network.RUDP.Client.dll
-  Chat.IPC -> C:\Projects\DS\DS_Communication\Sandbox\Chat.IPC\bin\Release\net10.0\Chat.IPC.dll
+  Communication.Network.TCP.Client -> C:\Projects\DS\DS_Communication\Source\Communication.Network.TCP.Client\bin\Release\netstandard2.1\Communication.Network.TCP.Client.dll
   Chat.TCP -> C:\Projects\DS\DS_Communication\Sandbox\Chat.TCP\bin\Release\net10.0\Chat.TCP.dll
+  Chat.IPC -> C:\Projects\DS\DS_Communication\Sandbox\Chat.IPC\bin\Release\net10.0\Chat.IPC.dll
+  Communication.Network.RUDP.Shared -> C:\Projects\DS\DS_Communication\Source\Communication.Network.RUDP.Shared\bin\Release\netstandard2.1\Communication.Network.RUDP.Shared.dll
+  Communication.Network.RUDP.Server -> C:\Projects\DS\DS_Communication\Source\Communication.Network.RUDP.Server\bin\Release\netstandard2.1\Communication.Network.RUDP.Server.dll
+  Communication.Network.RUDP.Client -> C:\Projects\DS\DS_Communication\Source\Communication.Network.RUDP.Client\bin\Release\netstandard2.1\Communication.Network.RUDP.Client.dll
   Chat.RUDP -> C:\Projects\DS\DS_Communication\Sandbox\Chat.RUDP\bin\Release\net10.0\Chat.RUDP.dll
   Communication.Tests -> C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll
 
@@ -15,4 +15,4 @@
     경고 0개
     오류 0개
 
-경과 시간: 00:00:02.30
+경과 시간: 00:00:03.50
