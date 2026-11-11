@@ -12,6 +12,8 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 ## 2026-11-10 (상용 하드닝 배치 1)
 
+- **기본값 변경** — RUDP 재조립 상한(`MaxFragmentsCount` 기본값)이 LiteNetLib ≒90MB에서 **프레임 예산(4MB)에서 유도한 ≈3503분할(≈4.2MB)**로 내려갔다. `MessageQueueOptions.MaxFrameLength`를 4MB 넘게 올리는 앱은 `MaxFragmentsCount`·`RudpTlsOptions.MaxReassembledMessageLength`도 함께 올려야 한다(올리지 않으면 재조립 단계에서 대형 메시지가 버려진다).
+
 [[../05-Decisions/0014-commercial-hardening-batch|ADR 0014]]의 위험 봉쇄 배치 구현·문서화. 호환 정책은 **공개 API 삭제·이름 변경 금지, 추가형 API와 더 안전한 기본값 변경 허용** — 아래 `기본값 변경` 항목은 업그레이드 시 관측 가능한 동작 변화다. 검증: Release 빌드 오류 0, `dotnet test -c Release` **187 통과**.
 
 ### Shared (R1·R5·R6·R10·R14·R20·R22·R25·R29·R30·R31)

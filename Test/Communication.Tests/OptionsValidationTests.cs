@@ -122,4 +122,13 @@ public class OptionsValidationTests
         Assert.Throws<ArgumentOutOfRangeException>(
             () => new MessageQueueOptions { MaxFrameLength = LengthPrefixFramer.MaxFrameLength + 1 });
     }
+
+    [Fact]
+    public void RudpTlsOptions_MaxReassembledMessageLength_Defaults_And_Validates()
+    {
+        var options = new RudpTlsOptions();
+        Assert.Equal(RudpTlsOptions.DefaultMaxReassembledMessageLength, options.MaxReassembledMessageLength);
+        Assert.Throws<ArgumentOutOfRangeException>(() => options.MaxReassembledMessageLength = 0);
+        Assert.Throws<ArgumentOutOfRangeException>(() => options.MaxReassembledMessageLength = 64 * 1024 * 1024 + 1);
+    }
 }

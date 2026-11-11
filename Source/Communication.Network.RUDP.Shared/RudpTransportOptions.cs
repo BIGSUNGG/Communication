@@ -127,9 +127,12 @@ public sealed class RudpTransportOptions
     /// bound just above the frame limit: it is the <b>outermost</b> memory ceiling on the receive
     /// path — it applies <b>before</b> the pipeline-level <c>MaxFrameLength</c> check (which only
     /// sees the already assembled message, and before deserialization). With TLS the DTLS
-    /// envelope layer reassembles first under its own record caps. <c>null</c> (default) keeps
-    /// the LiteNetLib value; values above 65535 are pointless (the wire fragment counter is
-    /// 16-bit). Applies to whichever host the options are passed to (server or client).
+    /// envelope layer reassembles first under its own record caps. <c>null</c> (default) derives the
+    /// bound from the pipeline frame budget (4MB / 1200B payload + slack ≈ 3503 fragments), so a
+    /// default deployment cannot buffer ~90MB per peer. <b>If you raise
+    /// <c>MessageQueueOptions.MaxFrameLength</c> above 4MB, set this explicitly</b> — otherwise
+    /// LiteNetLib drops the oversized message during reassembly and the pipeline never sees it.
+    /// Values above 65535 are pointless (the wire fragment counter is 16-bit). Applies to whichever host the options are passed to (server or client).
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
     public int? MaxFragmentsCount

@@ -84,7 +84,7 @@ updated: 2026-11-10
 | `MaxConnectionsPerIp` | **신규(2026-11-10)** — 원격 IP당 동시 접속 상한(IPv4-mapped IPv6는 IPv4로 정규화해 집계). IP 하나의 독점을 막는 단일 IP 폭주 방어 — `MaxConnections`만으로는 한 호스트가 상한을 다 쓸 수 있다. `null`이면 IP당 제한 없음. 서버 쪽에서만 의미 | `null` |
 | `AllowInsecurePlaintextDefaults` | **신규(2026-11-10)** — 평문 + 기본 `ConnectionKey`로 서버를 시작하는 것을 명시적으로 허용하는 탈출 플래그. `false`면 `RudpListener.Start()`가 `InvalidOperationException`으로 refuse한다(아래 규칙) | `false` |
 | `MaxPendingReliablePackets` | **신규(2026-11-10)** — 피어별 **LiteNetLib 신뢰 큐 깊이 상한**(패킷 수). 도달한 상태에서 신뢰 송신(`ReliableOrdered`·`ReliableUnordered`)을 시도하면 그 메시지만 로컬 실패하고 세션은 유지되며 `MessagePipeline.SendFailed`로 관측된다(느린 피어에 의한 무한 메모리 누적 차단). `Unreliable`·`ReliableSequenced`는 영향받지 않는다. `null`이면 검사 안 함. LiteNetLib이 노출하는 것은 바이트가 아니라 패킷 수이므로 이것이 강제할 수 있는 경계다 | `2048` |
-| `MaxFragmentsCount` | **신규(2026-11-10)** — LiteNetLib 재조립 분할 수 상한(`NetManager.MaxFragmentsCount`에 적용). LiteNetLib 기본값은 `MaxFrameLength`(4MB)와 어관하게 ≒90MB까지 재조립을 허용하므로, 앱이 재조립 상한을 프레임 상한 근처로 끌어내린다. `null` = LiteNetLib 기본 유지 | `null` |
+| `MaxFragmentsCount` | **신규(2026-11-10)** — LiteNetLib 재조립 분할 수 상한(`NetManager.MaxFragmentsCount`에 적용). LiteNetLib 기본값은 `MaxFrameLength`(4MB)와 어관하게 ≒90MB까지 재조립을 허용하므로, 앱이 재조립 상한을 프레임 상한 근처로 끌어내린다. `null` = 프레임 예산(4MB)에서 유도한 ≈3503(≈4.2MB) — `MaxFrameLength`를 4MB 넘게 올리면 반드시 함께 올릴 것 | `null` |
 | `MaxConcurrentHandshakes` | **신규(2026-11-10)** — 동시 DTLS 핸드셰이크 상한. 핸드셰이크는 스레드풀이 아니라 전용 long-running 스레드에서 돌아 풀 고갈을 막는다(리뷰 R17). `null`이면 `ProcessorCount * 2` | `ProcessorCount * 2` |
 | `DisconnectTimeout` | 끊김 판정 시간(ms). UDP는 스트림 끝이 없어 이 값이 **half-open 감지의 유일한 신호**다. 0 이하 거부 | `5000` |
 | `ConnectTimeout` | 클라이언트 연결 시도 상한(ms). 침묵 호스트(블랙홀)에 대한 연결 실패를 이 시간 이내에 확정 — LiteNetLib 기본은 약 5초(500ms × 10회) 고정. `null`이면 기본 유지 | `null` |
@@ -93,9 +93,9 @@ updated: 2026-11-10
 | `Crc32cEnabled` | 패킷 무결성 검사(CRC32c 레이어). 송신마다 체크섬(4바이트)을 붙이고 수신은 **위반 패킷을 프로토콜 처리 전 폐기** — IPv4 UDP 체크섬이 0일 수 있어 손상 패킷이 앱까지 스며드는 것을 막는다. 위변조 **검출**뿐 방지 아님(키 없는 CRC). **양단 같은 설정 필요**(와이어 비호환). 기밀성은 없음(평문 유지) | `false` |
 | `Tls` | 전송 TLS(DTLS 1.2, BouncyCastle). 설정 시 연결 확립 후 신뢰 채널 위에서 핸드셰이크 선행 완료 — 실패·`HandshakeTimeout`(기본 15초) 초과는 채널 폐기 + 슬롯 회수(수락 계속). 서버는 `ServerCertificate`(개인 키 포함 `X509Certificate2`), 클라는 `RemoteCertificateValidation`(핀닝, 권장) 또는 `TargetHost`(이름 일치 — 2.7.0부터 `AllowNameOnlyCertificateMatch=true` 옵트인 필요, 옵트인해도 유효기간 검사 강제) **필수** — 검증 수단이 없거나 옵트인 없는 이름 일치는 기본 거부(fail-closed). 16,381바이트 초과 메시지는 `ReliableOrdered`만 가능(내부 청킹·재조립, 상한 64MB), 그 외 방식 초과는 `ArgumentException`. **양단 같은 설정 필요**(와이어 비호환) — [[../05-Decisions/0009-rudp-tls-dtls | ADR 0009]] | `null`(평문) |
 
-- **poll 간격은 옵션이 아니다** — 호스트당 전용 폴링 스레드 1개가 `PollEvents()`를 드레인한다(접속 중 1ms, 이벤트가 없는 사이클마다 5ms → 15ms 백오프). 스레드 수는 접속 수와 무관하게 고정 — [[../05-Decisions/0007-rudp-three-way-split-and-polling|ADR 0007]].
+- **poll 간격은 옵션이 아니다** — 호스트당 전용 폴링 스레드 1개가 `PollEvents()`를 드레인한다(연결된 피어가 있으면 1ms, 접속이 하나도 없으면 15ms). 스레드 수는 접속 수와 무관하게 고정 — [[../05-Decisions/0007-rudp-three-way-split-and-polling|ADR 0007]].
 - **불안전 기본값 거부(2026-11-10, 공개 동작 변화)** — `RudpListener.Start()`는 **`Tls == null` 이고 `ConnectionKey`가 공개 기본값이며 `AllowInsecurePlaintextDefaults`가 `false`**일 때 `InvalidOperationException`으로 시작을 거부한다. 예외 메시지에 세 가지 탈출구(TLS 설정 / `ConnectionKey` 교체 / 플래그 설정)를 모두 명시한다. 기본 키로 시작하던 기존 코드는 업그레이드 즉시 실패한다(의도된 fail-closed).
-- **재조립 상한은 DTLS보다 앞선 계층에도 있다** — `MaxFragmentsCount`는 LiteNetLib 재조립, `MaxFrameLength`는 파이프라인 검사다. DTLS 봉투 재조립 상한은 여전히 `RudpTlsChannel` 내부 64MB 상수이고 공개 옵션이 없다(잔여 — [[../05-Decisions/0014-commercial-hardening-batch|ADR 0014]]).
+- **재조립 상한은 DTLS보다 앞선 계층에도 있다** — `MaxFragmentsCount`는 LiteNetLib 재조립, `MaxFrameLength`는 파이프라인 검사다. DTLS 봉투 재조립 상한은 `RudpTlsOptions.MaxReassembledMessageLength`(기본 4MB, 최대 64MB)로 공개되어 있고, 초과 시 fail-closed로 끊긴다 — `MaxFrameLength`를 올리면 이 값도 함께 올려야 한다.
 - `UnsyncedEvents`는 노출하지 않는다(기본 `false` 유지) — `true`면 수신 콜백이 소켓 스레드에서 실행되어 앱 코드가 한 번만 블럭해도 전체 접속의 수신이 멈춘다.
 - LiteNetLib 자체 keep-alive(`DisconnectTimeout`)와 앱 하트비트(ping 메시지)는 별개 — 앱이 조율. 라이브러리 하트비트 없음 ([[0003-connection-lifecycle-options]]).
 - 분할 불가 전송 방식의 MTU 초과 송신은 `ArgumentException`이며 **세션이 `Disconnected(Error)`로 끊긴다** — [[../03-Reference/Public-API|Public-API]] § RUDP 런타임 의미.

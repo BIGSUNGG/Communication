@@ -559,7 +559,17 @@ public sealed class MessagePipeline : IDisposable
         {
             // The transport callback must not block (the RUDP polling thread is shared), so a full
             // dispatch queue fails closed instead of waiting for a slot.
-            if (!_receiveSlots.Wait(0))
+            bool slotTaken;
+            try
+            {
+                slotTaken = _receiveSlots.Wait(0);
+            }
+            catch (ObjectDisposedException)
+            {
+                slotTaken = false; // Dispose raced — treat as a full queue and release the rental
+            }
+
+            if (!slotTaken)
             {
                 Interlocked.Add(ref _pendingReceiveBytes, -length);
                 ArrayPool<byte>.Shared.Return(buffer);
