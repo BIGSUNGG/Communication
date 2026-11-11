@@ -1,0 +1,88 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="23e37b8a-f071-4ef8-b0dd-1547ca3021a4" name="DAESUNG@BIGSUNGG 2026-11-11 23:49:52" runUser="BIGSUNGG\DAESUNG" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-11T23:49:52.5190046+09:00" queuing="2026-11-11T23:49:52.5190054+09:00" start="2026-11-11T23:49:50.4579277+09:00" finish="2026-11-11T23:49:52.5756968+09:00" />
+  <TestSettings name="default" id="89b4fd06-ef08-4d4f-92c2-40f39e40b788">
+    <Deployment runDeploymentRoot="DAESUNG_BIGSUNGG_2026-11-11_23_49_52" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="9db40cbc-6759-4051-a729-ad15121be78f" testId="649e1a51-012b-4bc0-9de1-58a99c62c1c2" testName="Communication.Tests.SandboxBroadcastRateLimitTests.Constructor_RejectsBurstBelowOne" computerName="BIGSUNGG" duration="00:00:00.0001898" startTime="2026-11-11T23:49:52.4620778+09:00" endTime="2026-11-11T23:49:52.4620779+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="9db40cbc-6759-4051-a729-ad15121be78f" />
+    <UnitTestResult executionId="4a48ae61-1abf-4535-af7c-4d921e98fa54" testId="276fd542-942b-312c-e46e-452751643388" testName="Communication.Tests.SandboxBroadcastRateLimitTests.Constructor_RejectsNonPositiveOrNonFiniteRate(permitsPerSecond: -1)" computerName="BIGSUNGG" duration="00:00:00.0005526" startTime="2026-11-11T23:49:52.4615696+09:00" endTime="2026-11-11T23:49:52.4615697+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="4a48ae61-1abf-4535-af7c-4d921e98fa54" />
+    <UnitTestResult executionId="00c6d2e9-afee-45b3-a67f-22b987392c2b" testId="d66ef232-5e71-9a36-a1ce-56ba237c7571" testName="Communication.Tests.SandboxBroadcastRateLimitTests.Refill_IsCappedAtBurst_SoIdleTimeCannotBankUnboundedPermits" computerName="BIGSUNGG" duration="00:00:00.0000908" startTime="2026-11-11T23:49:52.4620993+09:00" endTime="2026-11-11T23:49:52.4620993+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="00c6d2e9-afee-45b3-a67f-22b987392c2b" />
+    <UnitTestResult executionId="0c170068-6d38-4ad9-acf2-752b6556d496" testId="70c4ca2c-127a-778a-6858-399cff27cd8b" testName="Communication.Tests.SandboxBroadcastRateLimitTests.Constructor_RejectsNonPositiveOrNonFiniteRate(permitsPerSecond: ∞)" computerName="BIGSUNGG" duration="00:00:00.0001945" startTime="2026-11-11T23:49:52.4619489+09:00" endTime="2026-11-11T23:49:52.4619490+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="0c170068-6d38-4ad9-acf2-752b6556d496" />
+    <UnitTestResult executionId="874b1d68-4a8e-468e-9465-cc9b1a2f6a37" testId="c8344e4f-ecb2-1cd7-865b-b7e191051e89" testName="Communication.Tests.SandboxBroadcastRateLimitTests.Constructor_RejectsNonPositiveOrNonFiniteRate(permitsPerSecond: 0)" computerName="BIGSUNGG" duration="00:00:00.0000117" startTime="2026-11-11T23:49:52.4619801+09:00" endTime="2026-11-11T23:49:52.4619801+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="874b1d68-4a8e-468e-9465-cc9b1a2f6a37" />
+    <UnitTestResult executionId="77fbbab8-fb22-4273-9c59-32e024f772de" testId="bfbb0e66-29e0-cb1d-d75d-8eb754160502" testName="Communication.Tests.SandboxBroadcastRateLimitTests.Constructor_RejectsNonPositiveOrNonFiniteRate(permitsPerSecond: NaN)" computerName="BIGSUNGG" duration="00:00:00.0000049" startTime="2026-11-11T23:49:52.4619983+09:00" endTime="2026-11-11T23:49:52.4619984+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="77fbbab8-fb22-4273-9c59-32e024f772de" />
+    <UnitTestResult executionId="5ee33fec-a232-4c52-90f7-59ff503fd71a" testId="d9b8142a-c37f-40a6-ad94-36cfbbe29e6d" testName="Communication.Tests.SandboxBroadcastRateLimitTests.TryAcquire_AllowsBurst_ThenDropsUntilRefill" computerName="BIGSUNGG" duration="00:00:00.1378924" startTime="2026-11-11T23:49:52.4587162+09:00" endTime="2026-11-11T23:49:52.4587378+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="5ee33fec-a232-4c52-90f7-59ff503fd71a" />
+    <UnitTestResult executionId="0d07797c-d7d8-455e-8b2b-1d7d22c5eb02" testId="220660ca-3187-7555-95c9-1cebb6138c4b" testName="Communication.Tests.SandboxBroadcastRateLimitTests.Forget_ReleasesTheRecipientBucket" computerName="BIGSUNGG" duration="00:00:00.0001730" startTime="2026-11-11T23:49:52.4620303+09:00" endTime="2026-11-11T23:49:52.4620304+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="0d07797c-d7d8-455e-8b2b-1d7d22c5eb02" />
+    <UnitTestResult executionId="b261f7df-7f47-4c1c-987a-59188afd468b" testId="6c5653a0-cb4c-c9c6-d377-f00fde6e87b5" testName="Communication.Tests.SandboxBroadcastRateLimitTests.TryAcquire_BucketsArePerRecipient" computerName="BIGSUNGG" duration="00:00:00.0000783" startTime="2026-11-11T23:49:52.4620541+09:00" endTime="2026-11-11T23:49:52.4620541+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="b261f7df-7f47-4c1c-987a-59188afd468b" />
+    <UnitTestResult executionId="97e05438-3172-4f66-83b2-244240425501" testId="804e4b17-4d4f-579f-c4f2-a2966c6fbbd4" testName="Communication.Tests.SandboxBroadcastRateLimitTests.Broadcast_AppliesThePerRecipientLimitInTheSendLoop" computerName="BIGSUNGG" duration="00:00:00.0520783" startTime="2026-11-11T23:49:52.5119583+09:00" endTime="2026-11-11T23:49:52.5119588+09:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="97e05438-3172-4f66-83b2-244240425501" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Communication.Tests.SandboxBroadcastRateLimitTests.Refill_IsCappedAtBurst_SoIdleTimeCannotBankUnboundedPermits" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="d66ef232-5e71-9a36-a1ce-56ba237c7571">
+      <Execution id="00c6d2e9-afee-45b3-a67f-22b987392c2b" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.SandboxBroadcastRateLimitTests" name="Refill_IsCappedAtBurst_SoIdleTimeCannotBankUnboundedPermits" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.SandboxBroadcastRateLimitTests.TryAcquire_BucketsArePerRecipient" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="6c5653a0-cb4c-c9c6-d377-f00fde6e87b5">
+      <Execution id="b261f7df-7f47-4c1c-987a-59188afd468b" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.SandboxBroadcastRateLimitTests" name="TryAcquire_BucketsArePerRecipient" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.SandboxBroadcastRateLimitTests.Constructor_RejectsNonPositiveOrNonFiniteRate(permitsPerSecond: ∞)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="70c4ca2c-127a-778a-6858-399cff27cd8b">
+      <Execution id="0c170068-6d38-4ad9-acf2-752b6556d496" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.SandboxBroadcastRateLimitTests" name="Constructor_RejectsNonPositiveOrNonFiniteRate" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.SandboxBroadcastRateLimitTests.Constructor_RejectsNonPositiveOrNonFiniteRate(permitsPerSecond: NaN)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="bfbb0e66-29e0-cb1d-d75d-8eb754160502">
+      <Execution id="77fbbab8-fb22-4273-9c59-32e024f772de" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.SandboxBroadcastRateLimitTests" name="Constructor_RejectsNonPositiveOrNonFiniteRate" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.SandboxBroadcastRateLimitTests.Constructor_RejectsNonPositiveOrNonFiniteRate(permitsPerSecond: 0)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="c8344e4f-ecb2-1cd7-865b-b7e191051e89">
+      <Execution id="874b1d68-4a8e-468e-9465-cc9b1a2f6a37" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.SandboxBroadcastRateLimitTests" name="Constructor_RejectsNonPositiveOrNonFiniteRate" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.SandboxBroadcastRateLimitTests.Constructor_RejectsNonPositiveOrNonFiniteRate(permitsPerSecond: -1)" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="276fd542-942b-312c-e46e-452751643388">
+      <Execution id="4a48ae61-1abf-4535-af7c-4d921e98fa54" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.SandboxBroadcastRateLimitTests" name="Constructor_RejectsNonPositiveOrNonFiniteRate" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.SandboxBroadcastRateLimitTests.Constructor_RejectsBurstBelowOne" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="649e1a51-012b-4bc0-9de1-58a99c62c1c2">
+      <Execution id="9db40cbc-6759-4051-a729-ad15121be78f" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.SandboxBroadcastRateLimitTests" name="Constructor_RejectsBurstBelowOne" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.SandboxBroadcastRateLimitTests.Broadcast_AppliesThePerRecipientLimitInTheSendLoop" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="804e4b17-4d4f-579f-c4f2-a2966c6fbbd4">
+      <Execution id="97e05438-3172-4f66-83b2-244240425501" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.SandboxBroadcastRateLimitTests" name="Broadcast_AppliesThePerRecipientLimitInTheSendLoop" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.SandboxBroadcastRateLimitTests.Forget_ReleasesTheRecipientBucket" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="220660ca-3187-7555-95c9-1cebb6138c4b">
+      <Execution id="0d07797c-d7d8-455e-8b2b-1d7d22c5eb02" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.SandboxBroadcastRateLimitTests" name="Forget_ReleasesTheRecipientBucket" />
+    </UnitTest>
+    <UnitTest name="Communication.Tests.SandboxBroadcastRateLimitTests.TryAcquire_AllowsBurst_ThenDropsUntilRefill" storage="c:\projects\ds\ds_communication\test\communication.tests\bin\release\net10.0\communication.tests.dll" id="d9b8142a-c37f-40a6-ad94-36cfbbe29e6d">
+      <Execution id="5ee33fec-a232-4c52-90f7-59ff503fd71a" />
+      <TestMethod codeBase="C:\Projects\DS\DS_Communication\Test\Communication.Tests\bin\Release\net10.0\Communication.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Communication.Tests.SandboxBroadcastRateLimitTests" name="TryAcquire_AllowsBurst_ThenDropsUntilRefill" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="649e1a51-012b-4bc0-9de1-58a99c62c1c2" executionId="9db40cbc-6759-4051-a729-ad15121be78f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="276fd542-942b-312c-e46e-452751643388" executionId="4a48ae61-1abf-4535-af7c-4d921e98fa54" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d66ef232-5e71-9a36-a1ce-56ba237c7571" executionId="00c6d2e9-afee-45b3-a67f-22b987392c2b" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="70c4ca2c-127a-778a-6858-399cff27cd8b" executionId="0c170068-6d38-4ad9-acf2-752b6556d496" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="c8344e4f-ecb2-1cd7-865b-b7e191051e89" executionId="874b1d68-4a8e-468e-9465-cc9b1a2f6a37" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="bfbb0e66-29e0-cb1d-d75d-8eb754160502" executionId="77fbbab8-fb22-4273-9c59-32e024f772de" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d9b8142a-c37f-40a6-ad94-36cfbbe29e6d" executionId="5ee33fec-a232-4c52-90f7-59ff503fd71a" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="220660ca-3187-7555-95c9-1cebb6138c4b" executionId="0d07797c-d7d8-455e-8b2b-1d7d22c5eb02" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="6c5653a0-cb4c-c9c6-d377-f00fde6e87b5" executionId="b261f7df-7f47-4c1c-987a-59188afd468b" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="804e4b17-4d4f-579f-c4f2-a2966c6fbbd4" executionId="97e05438-3172-4f66-83b2-244240425501" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="목록에 없는 결과" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="로드된 모든 결과" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Completed">
+    <Counters total="10" executed="10" passed="10" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 10.0.2)&#xD;
+[xUnit.net 00:00:00.69]   Discovering: Communication.Tests&#xD;
+[xUnit.net 00:00:00.76]   Discovered:  Communication.Tests&#xD;
+[xUnit.net 00:00:00.77]   Starting:    Communication.Tests&#xD;
+[xUnit.net 00:00:01.00]   Finished:    Communication.Tests&#xD;
+</StdOut>
+    </Output>
+  </ResultSummary>
+</TestRun>

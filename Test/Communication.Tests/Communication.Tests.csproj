@@ -23,6 +23,8 @@
     <ProjectReference Include="..\..\Source\Communication.Network.RUDP.Server\Communication.Network.RUDP.Server.csproj" />
     <ProjectReference Include="..\..\Source\Communication.Network.RUDP.Client\Communication.Network.RUDP.Client.csproj" />
     <ProjectReference Include="..\..\Source\Communication.IPC.Stream\Communication.IPC.Stream.csproj" />
+    <ProjectReference Include="..\..\Sandbox\Chat.Shared\Chat.Shared.csproj" />
+    <ProjectReference Include="..\..\Sandbox\Chat.TCP\Chat.TCP.csproj" />
   </ItemGroup>
 
 </Project>

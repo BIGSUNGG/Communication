@@ -12,4 +12,8 @@
     <ProjectReference Include="..\..\Source\Communication.Network.TCP.Client\Communication.Network.TCP.Client.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\Chat.Shared\Chat.Shared.csproj" />
+  </ItemGroup>
+
 </Project>

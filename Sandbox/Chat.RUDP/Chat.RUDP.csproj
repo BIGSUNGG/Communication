@@ -12,4 +12,8 @@
     <ProjectReference Include="..\..\Source\Communication.Network.RUDP.Client\Communication.Network.RUDP.Client.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\Chat.Shared\Chat.Shared.csproj" />
+  </ItemGroup>
+
 </Project>

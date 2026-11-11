@@ -1,0 +1,27 @@
+# 샌드박스 방송 증폭 제한 — 검증 영수증
+HEAD: 4bc32c6 + 이번 턴 구현 / 2026-11-11T15:xx
+
+## 변경
+- 신규: Sandbox/Chat.Shared (BroadcastRateLimiter — 수신자별 토큰 버킷, 기본 20 msg/s·burst 20)
+- 배선: Chat.TCP / Chat.RUDP / Chat.IPC의 ChatHandler.Broadcast가 수신자당 한도 적용, 초과분 드롭+카운트
+- ChatHandler.Leave가 버킷 해제(Forget)
+
+## 테스트
+dotnet test --filter "FullyQualifiedName~SandboxBroadcastRateLimit" → 통과 10 / 실패 0 (new-tests.xml)
+  · burst 소진 후 드롭·리필, idle 시 burst 상한, 수신자별 격리, Forget, 인자 검증(0/-1/NaN/∞/burst<1)
+  · Broadcast가 실제 송신 루프에서 한도 적용(첫 방송 2명 수신, 두 번째 0명, 드롭 2건)
+
+## 전체
+dotnet test Communication.sln -c Release → 통과 209 / 실패 0 (full-suite.xml: total=209 passed=209 failed=0)
+dotnet build Communication.sln -c Release --no-incremental → 경고 7 / 오류 0
+
+## 샌드박스 자체 검증 (3개 전송)
+dotnet run --project Sandbox/Chat.TCP -- --selftest → selftest OK — 3/3
+dotnet run --project Sandbox/Chat.RUDP -- --selftest → selftest OK — 5/5
+dotnet run --project Sandbox/Chat.IPC -- --selftest → selftest OK — 3/3
+
+## 문서
+- Document/04-Guides/Security.md — 앱 책임 표 + 체크리스트 2항에 샌드박스 구현 예시 명시
+- Document/02-Architecture/Code-Structure.md — Sandbox/Chat.Shared 항목 추가
+- Document/03-Reference/Packages.md — 패키징 제외 목록에 Chat.Shared·Chat.IPC 추가
+- Sandbox/Chat.TCP/README.md, Sandbox/Chat.IPC/README.md — 방송 증폭 위험 + 제한 동작 노트

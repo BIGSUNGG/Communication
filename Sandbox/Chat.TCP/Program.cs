@@ -6,6 +6,7 @@ using Communication.Shared.Channels;
 using Communication.Shared.Connection;
 using Communication.Shared.Messages;
 using Communication.Shared.Sessions;
+using Sandbox.Chat;
 
 // 사용:
 //   Chat.TCP server [port]          — 채팅 서버
@@ -182,17 +183,36 @@ public sealed class ChatHandler : MessageHandler
 
     public static void Join(ISession session) => Room[session] = 0;
 
-    public static void Leave(ISession session) => Room.TryRemove(session, out _);
+    /// <summary>Per-recipient broadcast rate limit — one inbound message must not cost unbounded sends (amplification guard).</summary>
+    public static BroadcastRateLimiter BroadcastLimit { get; set; } = new();
 
-    private static void Broadcast(ChatMessage message, ISession? except)
+    public static long DroppedBroadcasts => BroadcastLimit.DroppedCount;
+
+    public static void Leave(ISession session)
     {
+        Room.TryRemove(session, out _);
+        BroadcastLimit.Forget(session); // do not retain a bucket for a departed session
+    }
+
+    /// <summary>
+    /// Broadcasts to every other connected peer within the per-recipient rate limit. Returns how many peers
+    /// actually received it: a drop means the room is being pushed faster than that recipient may be sent to.
+    /// </summary>
+    public static int Broadcast(ChatMessage message, ISession? except)
+    {
+        int sent = 0;
         foreach (ISession peer in Room.Keys)
         {
-            if (!ReferenceEquals(peer, except) && peer.IsConnected())
+            if (ReferenceEquals(peer, except) || !peer.IsConnected() || !BroadcastLimit.TryAcquire(peer))
             {
-                _ = peer.SendAsync(message);
+                continue;
             }
+
+            _ = peer.SendAsync(message);
+            sent++;
         }
+
+        return sent;
     }
 
     private void OnChat(ChatMessage message)

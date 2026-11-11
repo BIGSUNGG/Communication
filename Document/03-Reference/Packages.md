@@ -23,7 +23,7 @@ updated: 2026-10-01
 
 구현 순서: [[../02-Architecture/Implementation-Roadmap|Implementation-Roadmap]]. RUDP 인터림: [[0005-rudp-litenetlib-interim]], RUDP 구성·스레딩: [[0007-rudp-three-way-split-and-polling]].
 
-패키징 제외: `Test/Communication.Tests` (xUnit), `Sandbox/Chat.TCP`, `Sandbox/Chat.RUDP`.
+패키징 제외: `Test/Communication.Tests` (xUnit), `Sandbox/Chat.TCP`, `Sandbox/Chat.RUDP`, `Sandbox/Chat.IPC`, `Sandbox/Chat.Shared`.
 
 ## 역할
 

@@ -31,6 +31,7 @@ DS_Communication/
 ├── Test/
 │   └── Communication.Tests/           # Shared + TCP + RUDP + IPC.Stream 테스트 (xUnit)
 ├── Sandbox/
+│   ├── Chat.Shared/                   # 샌드박스 공용 코드 — 방송 속도 제한(BroadcastRateLimiter)
 │   ├── Chat.TCP/                      # TCP 수동 검증 채팅 샘플
 │   ├── Chat.RUDP/                     # RUDP 수동 검증 채팅 샘플 (--selftest 포함)
 │   └── Chat.IPC/                      # IPC.Stream 수동 검증 채팅 샘플 (--selftest 포함)

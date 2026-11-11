@@ -10,6 +10,10 @@ updated: 2026-11-11
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-11 — 샌드박스 방송 증폭 제한 (항목 7)
+
+채팅 샌드박스의 방송 경로에 **수신자별 송신 속도 제한**을 넣었다. 한 클라이언트가 초당 R개를 보내면 서버 송신이 R × (방 크기 − 1)로 증폭되는 구조를 막기 위해서다. `Sandbox/Chat.Shared/BroadcastRateLimiter`(수신자별 토큰 버킷, 기본 20 msg/s·burst 20, `Stopwatch` 단조 시각)를 TCP·RUDP·IPC 세 샌드박스의 `ChatHandler.Broadcast`에 배선했고, 초과분은 그 수신자에게만 드롭하며 `DroppedBroadcasts`로 집계한다(연결 유지). 세션 이탈 시 버킷은 `Forget`으로 해제된다. 테스트 10건 추가 — burst/리필 상한/수신자별 격리/Forget/인자 검증 + **배선 증명**(얼린 시계에서 첫 방송 2명·두 번째 0명·드롭 2건). 전체 209/209 통과, 세 샌드박스 `--selftest` 정상. 증폭 위험과 샘플 구현 위치를 [[../04-Guides/Security]](앱 책임 표·체크리스트)·샌드박스 README에 기록했고, 라이브러리 기능이 아님을 명시했다. 구조 문서([[../02-Architecture/Code-Structure]])에 `Sandbox/Chat.Shared` 등재.
+
 ## 2026-11-11 — `SendAndFlushAsync` 사전 취소 토큰 회귀 테스트 추가
 
 과거 항목이 "회귀 테스트 포함"이라 적었지만 실제 테스트가 없던 구멍을 닫았다. `MessagePipelineTests.SendAndFlush_PreCanceledToken_CanceledWithoutQueueing`이 (a) 반환 즉시 `IsCanceled`와 전달 토큰 일치, (b) 취소 호출 이후 첫 전송이 전선의 유일한 프레임임(큐 미적재)을 함께 고정한다. 가드를 일회성으로 제거해 테스트가 실제로 실패함을 확인했고(복원·미커밋), 전체 스위트 199/199 통과. 동작 서술은 [[../03-Reference/Public-API]]·`skills/communication-shared`가 이미 담고 있어 문서 변경 없음.

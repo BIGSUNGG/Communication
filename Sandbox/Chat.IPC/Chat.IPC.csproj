@@ -11,4 +11,8 @@
     <ProjectReference Include="..\..\Source\Communication.IPC.Stream\Communication.IPC.Stream.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\Chat.Shared\Chat.Shared.csproj" />
+  </ItemGroup>
+
 </Project>
