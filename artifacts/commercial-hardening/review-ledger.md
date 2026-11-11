@@ -89,3 +89,13 @@ Baseline: `main@3d4110c` — Release build 오류 0, `dotnet test` 165/165 통�
 | 구조 | `agent_mwbp9d2h_8974c942_17` | opencode-go/deepseek-v4.1-flash | ISSUES — 신규 중간 3(드레인 순서·주석 2건) → R36·R37로 수정 |
 
 - 라운드 4에서 구조 지적이 있어 세 리뷰어 연속 CLEAN 카운트는 0으로 리셋했다.
+
+## 라운드 5 (검토 커밋 `23145ac`, 수정 후 `_pending_`)
+
+| 분야 | 실행 id | 요청 모델 | 판정 |
+| --- | --- | --- | --- |
+| 보안 | `agent_mwbpojii_eb6ca748_18` | opencode-go/deepseek-v4.1-flash | ISSUES — 신규 중간 1(DTLS 서버 키 사본) → R38로 수정 |
+| 속도 | (라운드 5 계속) | opencode-go/deepseek-v4.1-flash | — |
+| 구조 | (라운드 5 계속) | opencode-go/deepseek-v4.1-flash | — |
+
+- R38 수정: 인증서별 키 캐시 + `ZeroMemory` 소거. `RudpTlsTests` 17건 통과로 핸드셰이크 경로 회귀 없음 확인.

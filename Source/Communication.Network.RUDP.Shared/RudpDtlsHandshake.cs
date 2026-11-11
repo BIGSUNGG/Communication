@@ -32,6 +32,14 @@ namespace Communication.Network.RUDP;
 /// </remarks>
 internal static class RudpDtlsHandshake
 {
+    /// <summary>
+    /// Per-certificate cache of the parsed server key. Parsing per handshake exported the private
+    /// key to the managed heap on every connection, so under a connect flood several parseable
+    /// copies accumulated; one entry per certificate (weak key — the options own the certificate)
+    /// removes both the repeated export and the repeated allocation (R38).
+    /// </summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<X509Certificate2, AsymmetricKeyParameter> ServerKeyCache = new();
+
     internal static async Task<DtlsTransport> RunAsync(RudpDtlsTransport transport, RudpTlsOptions options, bool isServer)
     {
         // Run the blocking BouncyCastle handshake on the calling thread: the caller is the
@@ -73,24 +81,42 @@ internal static class RudpDtlsHandshake
             }
 
             _certificateDer = certificate.GetRawCertData();
+            _privateKey = ServerKeyCache.GetValue(certificate, static cert => LoadPrivateKey(cert));
+            _isRsa = _privateKey is Org.BouncyCastle.Crypto.Parameters.RsaKeyParameters;
+        }
 
+        private static AsymmetricKeyParameter LoadPrivateKey(X509Certificate2 certificate)
+        {
             using RSA? rsa = certificate.GetRSAPrivateKey();
             if (rsa is not null)
             {
-                _isRsa = true;
-                _privateKey = PrivateKeyFactory.CreateKey(rsa.ExportPkcs8PrivateKey());
-                return;
+                return ImportPrivateKey(rsa.ExportPkcs8PrivateKey());
             }
 
             using ECDsa? ecdsa = certificate.GetECDsaPrivateKey();
             if (ecdsa is not null)
             {
-                _isRsa = false;
-                _privateKey = PrivateKeyFactory.CreateKey(ecdsa.ExportPkcs8PrivateKey());
-                return;
+                return ImportPrivateKey(ecdsa.ExportPkcs8PrivateKey());
             }
 
             throw new NotSupportedException("The server certificate private key must be RSA or ECDSA.");
+        }
+
+        /// <summary>
+        /// Imports the exported PKCS#8 key and zeroes the intermediate copy: the export puts the
+        /// server private key on the managed heap, where a crash dump or heap read would expose it
+        /// (R38).
+        /// </summary>
+        private static AsymmetricKeyParameter ImportPrivateKey(byte[] pkcs8)
+        {
+            try
+            {
+                return PrivateKeyFactory.CreateKey(pkcs8);
+            }
+            finally
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(pkcs8);
+            }
         }
 
         protected override int[] GetSupportedCipherSuites() => _isRsa

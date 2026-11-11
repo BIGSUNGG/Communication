@@ -58,6 +58,7 @@ updated: 2026-11-10
 | R35 | 구조 | 중간 | 디스패치 루프와 종료 드레인이 45줄 중복(round-2 회귀 원인), 드레인 무테스트 | `MessagePipeline.cs:576` [해결] — `TryDeserializeReceived`/`DispatchInline` 단일화 + 드레인 테스트 |
 | R36 | 구조 | 중간 | 종료 드레인이 `Disconnected` 통지와 경합 — 통지 후에도 핸들러가 실행될 수 있었다 | `MessagePipeline.cs:186` [해결] — `Dispose`가 디스패치 워커 드레인을 기다린 뒤 반환(재진입 가드). 회귀 테스트 `MessagePipelineTests.Dispose_DrainsQueuedMessages_BeforeReturning` |
 | R37 | 구조 | 중간 | 주석이 실제 동작과 반대(RUDP pump 버퍼 "ciphertext", 폴링 스레드 "deserializes here") — 평문 소거 제거·스레드 계약 오해 유발 | `RudpTlsChannel.cs:230`, `RudpNetHost.cs:707` [해결] — 평문 복호 위치·디스패치 워커 변환을 주석에 정정 |
+| R38 | 보안 | 중간 | DTLS 서버 개인키를 핸드셰이크마다 export·파싱해 관리 힙에 사본 축적(제로화 없음) | `RudpDtlsHandshake.cs:41` [해결] — 인증서별 1회 캐시(`ConditionalWeakTable`) + 중간 PKCS#8 배열 `ZeroMemory` |
 
 **최종 판정(2026-11-11, 라운드 3 수정 후)**: 높음·중간 항목 R1·R3·R5·R6·R7·R9·R10·R12·R14~R18·R20~R22·R24·R25·R32~R35 = `[해결]`, R4·R11·R19·R23 = `[수용]`(앱 책임·가이드 링크 명시), 낮음 R8·R31 = `[수용]`, R13 = `[잔여]`, R26~R30 = `[해결]`.
 
@@ -93,6 +94,7 @@ updated: 2026-11-10
 | R35 | `MessagePipelineTests.ShutdownDrain_NeverHandsTheRawWrapperToTheHandler` |
 | R36 | `MessagePipelineTests.Dispose_DrainsQueuedMessages_BeforeReturning` |
 | R37 | 문서·주석 정정(동작 회귀 없음) — `RudpTlsTests`/`RudpLoopbackTests` 전체가 계약 유지 확인 |
+| R38 | `RudpTlsTests`(DTLS 핸드셰이크·송수신 17건 — 키 캐시 경로 전체 통과) |
 | R26~R31 | `IpcStreamTests.Connect_AbsentPipe_FailsWithinTimeout`, `ListenerOptions_Defaults_AreCurrentUserOnlyAndUnbounded`, `MessageHandlerTests.HandleMessage_UnregisteredType_SkipsWithoutThrowing`, `FramingTests`, `SignalGateTests` |
 
 ## 리뷰 라운드 1 (2026-11-10) — 신규 R14~R31

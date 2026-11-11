@@ -67,6 +67,9 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 - **R36 [해결] 종료 드레인 순서 고정** — `MessagePipeline.Dispose`가 디스패치 워커의 잔여 드레인을 기다린 뒤 반환한다(핸들러가 자기 세션을 Dispose하는 재진입은 건너뜀). 세션이 파이프라인 정리 후 `Disconnected`를 올리므로 "통지 후 핸들러 실행 없음"이 보장된다. 회귀 테스트 `MessagePipelineTests.Dispose_DrainsQueuedMessages_BeforeReturning`.
 - **R37 [해결] 계약 주석 정정** — RUDP pump 수신 버퍼가 복호된 평문임(반납 전 소거 필수)을 명시하고, 폴링 스레드가 복사만 하고 역직렬화는 디스패치 워커가 수행한다는 사실을 주석에 반영했다.
 
+### 리뷰 라운드 5 (R38)
+- **R38 [해결] DTLS 서버 키 취급 강화** — 인증서별로 파싱한 개인키를 1회만 만들어 `ConditionalWeakTable`로 캐시하고(연결마다 export·파싱 제거), export한 PKCS#8 중간 배열은 `try/finally`에서 `CryptographicOperations.ZeroMemory`로 소거한다. 크래시 덤프·힙 노출 시 서버 키 복원 가능성을 줄인다.
+
 ### IPC.Stream (R19·R26)
 
 - **R19 [해결 — 부분] 파이프 접근제어·서버 신원** — `IpcListenerOptions` 신규 타입: `CurrentUserOnly`(bool, 기본 `true` — Windows 전용, Unix 무시), `MaxInstances`(int, 기본 `-1` = 무제한, 양수면 동시성 상한). `new IpcListener(pipeName, IpcListenerOptions)` 오버로드 추가. **`MaxInstances` 기본이 1이 아닌 이유**: netstandard2.1에 `PipeOptions.FirstPipeInstance`가 없어 이름 선점을 원자적으로 할 수 없고, 기본 1이면 다중 클라이언트 IPC 서버가 직렬화된다 — 남는 공백은 앱 핸드셰이크(공유 비밀·피어 계정)로 메운다는 전제를 `Security`에 명시
