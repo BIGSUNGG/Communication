@@ -54,7 +54,7 @@ stable (2026-11-10) — 배치 구현 완료. `dotnet test -c Release` 187 통�
 | R3 평문 기본값 | `RudpListener.Start()`가 `Tls == null`이고 `ConnectionKey`가 공개 기본값이면 **기본 예외**(`InvalidOperationException`). `AllowInsecurePlaintextDefaults`(기본 `false`)로 옵트인 탈출 | 옵션 1개(기본 fail-closed) |
 | R4 인증 전 자원 | `MaxConnections` 기본값 `1000`, `MaxConnectionsPerIp`(기본 `null`) 추가(연결 요청의 원격 주소로 집계, 해제 시 반납). 앱 인증 이후 레이트 제한·메시지 상한은 문서대로 앱 책임 | 옵션 2개 + 기본값 변경 |
 | R7 재조립 상한 | `MaxFragmentsCount`를 `RudpTransportOptions`로 노출하고, 기본값은 프레임 예산(4MB)에서 유도한 ≈3503분할(≈4.2MB)로 둔다. DTLS 봉투 상한은 `RudpTlsOptions.MaxReassembledMessageLength`(기본 4MB)로 노출 | 옵션 2개 |
-| R9 폴링 | 이벤트가 없으면 백오프(1ms→5ms→15ms), 이벤트 발생 시 즉시 1ms 복귀 | 내부(동작) |
+| R9 폴링 | 2026-11-10 설계안(이벤트 없으면 1ms→5ms→15ms)은 **폐기** — 15ms는 접속 0개 전용이라 접속 중 사다리로 쓸 수 없다. 실제 구현(2026-11-11, [[0007-rudp-three-way-split-and-polling]]): 이벤트 시 1ms · 접속 중 100사이클 연속 무이벤트 시 5ms 상한 · 무채널 15ms, 이벤트 발생 시 즉시 1ms 복귀 | 내부(동작) |
 | R8 DTLS 동기 암호화 | 구조 변경 없이 **문서+가드**: `RudpTlsOptions.MaxMessageLength`로 대형 메시지를 상한(기본 4MB)하고, 대형 메시지 정책은 앱 책임으로 문서화 | 문서 + 기존 옵션 노출 |
 
 ### TCP·IPC 계층 (R12·R19·R22·R24·R26·R28)

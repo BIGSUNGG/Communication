@@ -79,7 +79,7 @@ TCP·RUDP 커넥터는 둘 다 메서드 진입에서 취소 토큰을 먼저 �
 - **R4 [수용 — 앱 책임, 기본 상한은 강화] 인증 전 자원 소모** — `MaxConnections` 기본 `null` → `1000`, `MaxConnectionsPerIp`(`int?`, 기본 `null`) 신설(IPv4-mapped IPv6 정규화 후 IP당 집계), `MaxConcurrentHandshakes`(기본 `ProcessorCount*2`)로 DTLS 핸드셰이크 동시성 상한. 핸드셰이크는 스레드풀 대신 전용 long-running 스레드에서 돌아 풀 고갈을 차단
 - **R7 [해결] 파이프라인 아래 재조립 메모리** — 상한을 옵션으로 노출하고 기본 프레임 상한(4MB)과 함께 이중 방어한다. — `MaxFragmentsCount`(`int?`, 기본 `null` = LiteNetLib 기본)를 `NetManager.MaxFragmentsCount`에 적용 가능하게 노출 — LiteNetLib 기본(≈90MB)이 `MaxFrameLength`(4MB)보다 훨씬 크던 격차를 앱이 줄일 수 있다. **잔여**: DTLS 봉투 재조립 상한은 내부 64MB 상수이고 `RudpTlsOptions.MaxMessageLength`는 없다
 - **R8 [수용 — 앱 정책] 대형 메시지 동기 암호화** — 구조 변경 없음. BouncyCastle 암호화는 동기이므로 메시지를 적당한 크기로 유지하고 큰 payload는 앱이 분할한다(`Security`·스킬 명시)
-- **R9 [해결] 고정 1ms 폴링** — 이벤트가 없는 사이클에서 1ms → 5ms → 15ms 백오프, 이벤트가 보이면 즉시 1ms 복귀. 접속 중 게임 트래픽 지연은 그대로
+- **R9 [해결] 고정 1ms 폴링** — 이벤트가 없는 사이클에서 1ms → 5ms → 15ms 백오프, 이벤트가 보이면 즉시 1ms 복귀. *(사후 정정 2026-11-11: 이 사다리는 접속 중에는 도달 불가능한 분기였고 실제 동작은 접속 중 1ms 고정이었다 — 2026-11-11 항목 참조.)* 접속 중 게임 트래픽 지연은 그대로
 - **R13 [잔여 — 부분] DTLS `SecureRandom` 연결당 생성** — 공유하지 못한 이유를 코드에 기록: BouncyCastle이 `SecureRandom`의 스레드 안전성을 보장하지 않고, 인스턴스가 핸드셰이크 이후까지 TLS crypto 객체 안에서 살아남아 공유하려면 전송 계층 차원의 대여·반납 훅이 필요하다. 핸드셰이크율이 높은 서버에서는 접속당 비용으로 남는다
 - **R15 [해결] 슬롯 누수** — 채널이 되기 전에 사라진 피어의 예약 슬롯을 반납한다. 이전에는 누수가 누적되면 상한 고갈 후 프로세스 재시작 전까지 복구 불가
 - **R16 [해결] DTLS 수신 펌프 무음 종료** — 예외에서 조용히 `return`하지 않고 `Disconnected(Error)` 1회 + `Close()`로 fail-closed(이전: `IsConnected()==true`인 채 수신만 영구 정지)
@@ -188,7 +188,7 @@ TCP·RUDP 커넥터는 둘 다 메서드 진입에서 취소 토큰을 먼저 �
 - **null-host 검증 통일(공개 동작 변화)** — `TcpConnector.ConnectAsync(null)`이 `false`가 아니라 `ArgumentNullException`(RUDP와 통일). 회귀 테스트 2종 추가(TCP·RUDP)
 - **DTLS 송신 할당 제거** — `RudpTlsChannel.SendAsync` 청크 버퍼 ArrayPool화(청크당 할당 제거, 16,384B 정확한 풀 버킷), `RudpDtlsTransport.Send`의 `record.ToArray()` 이중 복사 제거(BC 내부 버퍼를 Memory로 직통 — 채널 송신 동기 완료 의존 주석). net6 BC Span 경로도 풀 대여로 할당 0
 - **`RudpDtlsTransport._available` 결정적 폐기** — `IDisposable` 구현(닫힘 + 세마포어 폐기), 랩 채널 Dispose·핸드셰이크 실패 경로 연결. 폐기 후 남은 펌프 대기는 즉시 실패로 종료(매달림 창 제거), 폐쇄 후 늦은 레코드는 신호 없이 폐기
-- **RUDP 폴링 무접속 백오프** — 접속 중 1ms 유지(게임 트래픽 지연 불변), 무접속 15ms(빈 서버 idle CPU 저감 — 연결 요청 수뜽 지연 ≤15ms는 핸드셰이크 RTT 대비 무시). [[../00-AI/GLOSSARY|GLOSSARY]]·[[../03-Reference/Configuration|Configuration]]·[[../01-Overview/Feature-Spec|Feature-Spec]]·[[../01-Overview/Audit-Full-Scan|Audit-Full-Scan]]·[[../05-Decisions/0007-rudp-three-way-split-and-polling|ADR 0007]]·루트 `RUDP.md` 동기화 + `ponytail:` 천장 주석 갱신
+- **RUDP 폴링 무접속 백오프** — 접속 중 1ms 유지(게임 트래픽 지연 불변), 무접속 15ms(빈 서버 idle CPU 저감 *(사후 정정 2026-11-11: 접속 중 감속은 그 시점에 동작하지 않았다 — 2026-11-11 항목 참조.)* — 연결 요청 수뜽 지연 ≤15ms는 핸드셰이크 RTT 대비 무시). [[../00-AI/GLOSSARY|GLOSSARY]]·[[../03-Reference/Configuration|Configuration]]·[[../01-Overview/Feature-Spec|Feature-Spec]]·[[../01-Overview/Audit-Full-Scan|Audit-Full-Scan]]·[[../05-Decisions/0007-rudp-three-way-split-and-polling|ADR 0007]]·루트 `RUDP.md` 동기화 + `ponytail:` 천장 주석 갱신
 - 테스트 150→152(null-host 2종). TLS 20종·전체 스위트 통과
 
 ## 2026-09-13 (2.5.2 릴리스 — 커넥터 Channel 재시도 계약 수정)

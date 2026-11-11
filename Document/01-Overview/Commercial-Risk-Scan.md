@@ -84,7 +84,7 @@ updated: 2026-11-10
 | R5 | `MessagePipelineTests.SendAsync_TransportRefusal_IsolatesMessage_KeepsSessionAlive` |
 | R6 | `MessagePipelineTests.Receive_BytesOverCeiling_DisconnectsWithFlowControl` |
 | R7 | `OptionsValidationTests`(기본값·검증), `CustomMaxFrameLength_OverLimitFrame_IsRejected` |
-| R9 | `RudpLoopbackTests.FourConcurrentClients_OnSingleListener_AllRoundTrip`(1ms 유지 경로) |
+| R9 | `RudpPollBackoffTests` 4건(무접속 15ms·이벤트 1ms·100사이클 경계 5ms 상한·복귀), `RudpLoopbackTests.FourConcurrentClients_OnSingleListener_AllRoundTrip`(이벤트 부하에서 1ms 유지) |
 | R10 | `FramingTests.LargeFrame_ShrinksBufferAfterConsumption`, `Dispose_ReturnsRentedBuffer` |
 | R12 | `TcpTlsTests.MinimumTlsVersion_Default_IsTls12`, `MinimumTlsVersion_AppliedToHandshake_Tls12OnlyConnect` |
 | R14 | `SessionTests.Disconnected_ConcurrentSubscribe_DuringDisconnect_IsNeverLost` |
@@ -185,7 +185,7 @@ DTLS 미설정(기본)은 평문 UDP + 키 없는 CRC32c(`Crc32cEnabled`는 손�
 
 ### R9 — 1ms 폴링
 
-접속 1개 이상 시 항상 1ms 슬립 루프(호스트당 1000 wakeup/s). 게임 지연 최소화 목적의 공개된 트레이드오프(ponytail 주석)지만: (a) Windows에서는 타이머 해상도 미조정 시 실제 간격이 커질 수 있음, (b) 이벤트 드레인이 직렬화되어 있어 대규모 CCU에서 폴링 스레드가 처짐(하나의 코어가 RUDP 전체 수신 상한). 2.6.0의 폴링 백오프(idle 15ms)는 접속 0개에만 적용된다.
+**2026-11-11 기준 주기**: 리스너 이벤트가 있으면 1ms, 접속이 있는 채로 100사이클(≈100ms) 연속 무이벤트면 5ms 상한(200 wakeup/s), 접속이 하나도 없으면 15ms. 어떤 이벤트든 즉시 1ms로 복귀하고, **송신은 이 주기의 영향을 받지 않는다**(LiteNetLib 자체 update/send 경로). 이전의 '접속 중 감속'은 도달 불가능한 분기여서 실제로는 접속 중 항상 1ms였다(2026-11-11 배선). 남는 리스크: (a) Windows에서는 타이머 해상도 미조정 시 실제 간격이 커질 수 있음, (b) 이벤트 드레인이 직렬화되어 있어 대규모 CCU에서 폴링 스레드가 처짐(하나의 코어가 RUDP 전체 수신 상한) — 감속은 (b)를 늘리지 않고 유휴 wakeup만 줄인다.
 
 ## 기타 확인된 중간·낮음
 
