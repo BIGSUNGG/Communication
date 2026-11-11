@@ -15,7 +15,7 @@ public sealed class NamedPipeByteChannel : IByteChannel
 {
     private readonly PipeStream _stream;
     private readonly Action? _onDispose;
-    private volatile bool _disposed;
+    private int _disposed; // Interlocked latch — a double Dispose must not run the owner callback twice
 
     /// <summary>Wraps a connected pipe stream. Dispose closes it (severing the connection).</summary>
     public NamedPipeByteChannel(PipeStream stream)
@@ -35,7 +35,7 @@ public sealed class NamedPipeByteChannel : IByteChannel
     /// true until this channel is disposed or the pipe reports itself disconnected. Real death
     /// detection is read/write driven — a broken pipe surfaces as EOF/IO error in the pipeline.
     /// </summary>
-    public bool IsConnected => !_disposed && _stream.IsConnected;
+    public bool IsConnected => Volatile.Read(ref _disposed) == 0 && _stream.IsConnected;
 
     public ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         => _stream.ReadAsync(buffer, cancellationToken);
@@ -45,12 +45,11 @@ public sealed class NamedPipeByteChannel : IByteChannel
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
         try
         {
             _stream.Dispose();

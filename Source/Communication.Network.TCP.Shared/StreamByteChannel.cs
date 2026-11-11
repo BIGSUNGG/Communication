@@ -18,7 +18,7 @@ public sealed class StreamByteChannel : IByteChannel
     private readonly Stream _stream;
     private readonly Socket _socket;
     private readonly Action? _onDispose;
-    private volatile bool _disposed;
+    private int _disposed; // Interlocked latch — a double Dispose must not run the owner callback twice
 
     /// <summary>Wraps a TCP client. Dispose closes the <see cref="TcpClient"/>.</summary>
     public StreamByteChannel(TcpClient client)
@@ -56,7 +56,7 @@ public sealed class StreamByteChannel : IByteChannel
     /// <summary>The raw socket, for applying socket options such as keep-alive.</summary>
     public Socket Socket => _socket;
 
-    public bool IsConnected => !_disposed && _socket.Connected;
+    public bool IsConnected => Volatile.Read(ref _disposed) == 0 && _socket.Connected;
 
     public ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         => _stream.ReadAsync(buffer, cancellationToken);
@@ -66,12 +66,11 @@ public sealed class StreamByteChannel : IByteChannel
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
         try
         {
             // TcpClient path: dispose the client (stream included); stream path: dispose the

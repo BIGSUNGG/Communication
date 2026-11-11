@@ -126,7 +126,7 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
             int pending = PendingReliablePackets(method);
             if (pending >= pendingCap)
             {
-                return Faulted(new InvalidOperationException(
+                return Faulted(new Communication.Shared.Messages.SendRejectedException(
                     $"Cannot send: the reliable send queue for peer {_peer.Id} already holds {pending} packets (cap {pendingCap}). " +
                     "The message was not queued — retry once the peer drains its queue, or raise RudpTransportOptions.MaxPendingReliablePackets."));
             }

@@ -606,7 +606,11 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         if (!admitted)
         {
             Trace.TraceWarning("RUDP TLS handshake rejected — too many concurrent handshakes (MaxConcurrentHandshakes).");
+            // Same teardown order as the failure path: close the transport, dispose the wrapped
+            // transport (frees its semaphore) and the channel (disconnects the peer) so no
+            // half-open LiteNetLib peer outlives its slot (round-2 NEW#7).
             transport.Close();
+            transport.Dispose();
             ReleaseChannel(channel, SharedDisconnectReason.FlowControl);
             return;
         }

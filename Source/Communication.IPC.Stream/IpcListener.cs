@@ -42,7 +42,7 @@ public sealed class IpcListener : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _acceptLoop;
     private int _connectionCount; // accepted-but-not-yet-disposed channels — basis for cap enforcement
-    private Mutex? _nameClaim; // cross-process claim on the pipe name — prevents a second server/squatter sharing it
+    private FileStream? _nameClaim; // cross-process claim on the pipe name (lock file) — prevents a second server sharing it
     private int _liveInstances;   // created-but-not-yet-disposed server instances (pending + connected) — basis for MaxInstances
     private bool _loggedInstanceWait; // instance-budget wait — trace once per wait burst
 
@@ -283,74 +283,44 @@ public sealed class IpcListener : IDisposable
     /// <exception cref="InvalidOperationException">Another live listener (or a squatter) already holds the name.</exception>
     private void ClaimPipeName()
     {
-        string safeName = _pipeName.Replace('\\', '_').Replace('/', '_');
-        Mutex? mutex = null;
-        foreach (string scope in new[] { "Global\\", string.Empty })
-        {
-            try
-            {
-                mutex = new Mutex(initiallyOwned: false, $"DS_Communication.Ipc.{scope}{safeName}");
-                break;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                mutex?.Dispose();
-                mutex = null;
-            }
-            catch (IOException)
-            {
-                mutex?.Dispose();
-                mutex = null;
-            }
-        }
-
-        if (mutex is null)
-        {
-            return; // this platform/runtime does not offer named mutexes — instance creation remains the only check
-        }
-
-        bool acquired;
+        // A cross-process lock file, not a named Mutex: Mutex ownership is thread-affine, so a
+        // listener started on one thread and stopped on another could never release it
+        // (round-2 review NEW#4). FileShare.None is enforced cross-process on Windows and Unix.
+        string path = Path.Combine(Path.GetTempPath(), "ds-communication-ipc-" + SafeFileToken(_pipeName) + ".lock");
         try
         {
-            acquired = mutex.WaitOne(0);
+            _nameClaim = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         }
-        catch (AbandonedMutexException)
+        catch (IOException)
         {
-            acquired = true; // the previous owner died without releasing — we now own it
-        }
-
-        if (!acquired)
-        {
-            mutex.Dispose();
             throw new InvalidOperationException(
-                $"The named pipe '{_pipeName}' is already served by another listener (or a process holding the name). Two servers must not share a pipe name — clients cannot tell the instances apart.");
+                $"The named pipe '{_pipeName}' is already served by another listener (or a process holds the name). Two servers must not share a pipe name — clients cannot tell the instances apart.");
         }
-
-        _nameClaim = mutex;
+        catch (UnauthorizedAccessException)
+        {
+            _nameClaim = null; // the temp directory is not writable — instance creation remains the only check
+        }
     }
 
     /// <summary>Releases the cross-process name claim (Stop/Dispose).</summary>
     private void ReleasePipeNameClaim()
     {
-        Mutex? mutex = _nameClaim;
+        FileStream? claim = _nameClaim;
         _nameClaim = null;
-        if (mutex is null)
+        claim?.Dispose();
+    }
+
+    /// <summary>Maps a pipe name to a filesystem-safe token for the claim file.</summary>
+    private static string SafeFileToken(string pipeName)
+    {
+        char[] token = new char[pipeName.Length];
+        for (int i = 0; i < pipeName.Length; i++)
         {
-            return;
+            char c = pipeName[i];
+            token[i] = char.IsLetterOrDigit(c) ? c : '_';
         }
 
-        try
-        {
-            mutex.ReleaseMutex();
-        }
-        catch (ApplicationException)
-        {
-            // Not the owner (claim failed earlier) — nothing to release.
-        }
-        finally
-        {
-            mutex.Dispose();
-        }
+        return new string(token);
     }
 
     /// <summary>

@@ -674,3 +674,45 @@ public class MessagePipelineTests
         Assert.Equal("ok", Encoding.UTF8.GetString(written, 4, written.Length - 4));
     }
 }
+
+/// <summary>R25/R5 pin: a transport refusal (peer queue saturated) isolates the message instead of killing the session.</summary>
+public class MessagePipelineSendRejectionTests
+{
+    [Fact]
+    public async Task SendAsync_TransportRefusal_IsolatesMessage_KeepsSessionAlive()
+    {
+        var channel = new FakeMessageChannel();
+        var handler = new RecordingHandler();
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler);
+
+        int failures = 0;
+        Exception? observed = null;
+        pipeline.SendFailed += (_, e) =>
+        {
+            Interlocked.Increment(ref failures);
+            observed = e.Error;
+        };
+
+        int disconnects = 0;
+        pipeline.Disconnected += (_, _) => Interlocked.Increment(ref disconnects);
+
+        pipeline.Start();
+        channel.FailSend(new SendRejectedException("peer queue saturated"));
+
+        // Fire-and-forget: the refusal is isolated (SendFailed + counter) instead of faulting the
+        // session. SendAndFlushAsync would surface the exception to the caller by design.
+        await pipeline.SendAsync("refused");
+
+        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+        while (Interlocked.CompareExchange(ref failures, 0, 0) == 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.Equal(1, failures);
+        Assert.IsType<SendRejectedException>(observed);
+        Assert.Equal(0, disconnects);              // a slow peer must not be able to kill its own session
+        Assert.Equal(1, pipeline.SendFailedCount);
+        Assert.Equal(0, pipeline.SentCount);
+    }
+}

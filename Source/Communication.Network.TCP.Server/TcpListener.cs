@@ -426,6 +426,18 @@ public sealed class TcpListener : IDisposable
         // Registered after the handoff (not before): a session created by the handler is already in
         // TcpSessionRegistry by now, so the stop teardown sees it. Tracking earlier would let a Stop
         // raced from inside the handler dispose the channel under the session being created on it.
-        TryTrack(channel); // false = the listener stopped meanwhile — the app already owns the connection, so it is left alone
+        if (!TryTrack(channel))
+        {
+            // The listener stopped between accept and handoff: nobody else can stop this connection,
+            // so it must be closed here or it survives as a live socket with no owner (round-2 NEW#3).
+            try
+            {
+                channel.Dispose();
+            }
+            catch
+            {
+                // Teardown failures must not break the accept loop's shutdown.
+            }
+        }
     }
 }
