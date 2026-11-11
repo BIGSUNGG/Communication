@@ -34,9 +34,16 @@ internal static class RudpDtlsHandshake
 {
     internal static async Task<DtlsTransport> RunAsync(RudpDtlsTransport transport, RudpTlsOptions options, bool isServer)
     {
-        Task<DtlsTransport> handshake = Task.Run(() => isServer
-            ? new DtlsServerProtocol().Accept(new RudpDtlsServer(options), transport)
-            : new DtlsClientProtocol().Connect(new RudpDtlsClient(options), transport));
+        // Run the blocking BouncyCastle handshake on the calling thread: the caller is the
+        // dedicated long-running handshake task, so a Task.Run hop would only move the block onto a
+        // pool thread and starve the pool under a connect flood (round-2 review N-1).
+        Task<DtlsTransport> handshake = Task.Factory.StartNew(
+            () => isServer
+                ? (DtlsTransport)new DtlsServerProtocol().Accept(new RudpDtlsServer(options), transport)
+                : new DtlsClientProtocol().Connect(new RudpDtlsClient(options), transport),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
 
         Task timeout = Task.Delay(options.HandshakeTimeout);
         if (await Task.WhenAny(handshake, timeout).ConfigureAwait(false) == timeout)

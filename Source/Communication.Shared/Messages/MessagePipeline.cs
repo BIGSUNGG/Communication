@@ -326,6 +326,7 @@ public sealed class MessagePipeline : IDisposable
             pending.Flush?.TrySetResult(true);
         }
 
+        Interlocked.Add(ref _sentCount, _batch.Count);
         _sendSlots.Release(_batch.Count); // one release per batch
     }
 
@@ -363,7 +364,14 @@ public sealed class MessagePipeline : IDisposable
                     {
                         await _messageChannel!.SendAsync(writer.WrittenMemory, item.Options, _cts.Token).ConfigureAwait(false);
                         item.Flush?.TrySetResult(true); // flush first — caller completion survives a lost slot release in a Dispose race
+                        Interlocked.Increment(ref _sentCount);
                         _sendSlots.Release();
+                    }
+                    catch (SendRejectedException e)
+                    {
+                        // Transport refusal (peer queue saturated) — isolate this message only. A slow
+                        // peer must not be able to kill its own session (round-2 regression fix).
+                        IsolateFailedSend(item, e);
                     }
                     catch (Exception e)
                     {
@@ -624,9 +632,37 @@ public sealed class MessagePipeline : IDisposable
             // Messages that arrived just before the disconnect/stop are still delivered
             // before the loop exits.
             int leftover = 0;
-            while (_receiveQueue.TryDequeue(out object? message))
+            while (_receiveQueue.TryDequeue(out object? item))
             {
                 leftover++;
+
+                object? message = item;
+                if (item is RawReceive raw)
+                {
+                    // Same contract as the dispatch loop: deserialize on this worker and return the
+                    // pooled buffer. Handing the wrapper to the handler would lose the message and
+                    // leak the rent (round-2 regression fix).
+                    message = null;
+                    try
+                    {
+                        message = _converter.Deserialize(raw.Buffer.AsSpan(0, raw.Length));
+                    }
+                    catch (Exception e)
+                    {
+                        Interlocked.Increment(ref _droppedCount);
+                        Trace.TraceError($"Deserialization failed during drain — message dropped: {e}");
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(raw.Buffer);
+                    }
+                }
+
+                if (message is null)
+                {
+                    continue;
+                }
+
                 try
                 {
                     _handler.HandleMessage(message);

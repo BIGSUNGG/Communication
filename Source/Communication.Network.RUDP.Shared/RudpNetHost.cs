@@ -588,7 +588,27 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     /// </summary>
     private async Task RunTlsHandshakeAsync(RudpMessageChannel channel, RudpDtlsTransport transport)
     {
-        await _handshakeGate.WaitAsync().ConfigureAwait(false);
+        // Reject rather than queue: an unbounded wait would hold the reservation (and its inbound
+        // buffer) for minutes under a connect flood while the handshake deadline only starts once a
+        // permit is granted (round-2 review N-2). A rejected peer is dropped immediately.
+        bool admitted;
+        try
+        {
+            admitted = await _handshakeGate.WaitAsync(TimeSpan.Zero).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            admitted = false;
+        }
+
+        if (!admitted)
+        {
+            Trace.TraceWarning("RUDP TLS handshake rejected — too many concurrent handshakes (MaxConcurrentHandshakes).");
+            transport.Close();
+            ReleaseChannel(channel, SharedDisconnectReason.FlowControl);
+            return;
+        }
+
         try
         {
             Org.BouncyCastle.Tls.DtlsTransport dtls;
