@@ -27,6 +27,7 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
 
     private readonly RudpMessageChannel _channel;
     private readonly RudpTlsOptions _options;
+    private readonly ArrayPool<byte> _bufferPool;
     private readonly ConcurrentQueue<(byte[] Buffer, int Length)> _inbound = new(); // pooled copies + true length — returned after Receive consumes them
     private readonly SemaphoreSlim _available = new(0);
     private readonly CancellationTokenSource _closing = new(); // wakes a parked pump on any close, even a repeat
@@ -50,8 +51,21 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
     {
         _channel = channel ?? throw new ArgumentNullException(nameof(channel));
         _options = options ?? throw new ArgumentNullException(nameof(options));
+        _bufferPool = ArrayPool<byte>.Shared;
         _channel.MessageReceived += OnRecordReceived;
         _channel.TransportDisconnected += OnTransportDisconnected;
+    }
+
+    /// <summary>
+    /// Test seam — a transport without channel wiring and with the given pool, so the queue and
+    /// teardown paths (pooled-buffer return, accounting) can be driven deterministically without
+    /// a peer or a receive pump (COM-PERF-002).
+    /// </summary>
+    internal RudpDtlsTransport(RudpTlsOptions options, ArrayPool<byte> bufferPool)
+    {
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _bufferPool = bufferPool ?? throw new ArgumentNullException(nameof(bufferPool));
+        _channel = null!; // never touched by the queue/teardown paths this seam exists for
     }
 
     public int GetReceiveLimit() => DatagramLimit;
@@ -89,7 +103,7 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
 
                 int n = Math.Min(buffer.Length, record.Length);
                 record.Buffer.AsSpan(0, n).CopyTo(buffer);
-                ArrayPool<byte>.Shared.Return(record.Buffer); // consumer took what it needs — the pooled copy goes back
+                _bufferPool.Return(record.Buffer); // consumer took what it needs — the pooled copy goes back
                 return n;
             }
 
@@ -137,7 +151,7 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
             throw new IOException("The RUDP DTLS transport is closed.");
         }
 
-        byte[] packet = ArrayPool<byte>.Shared.Rent(record.Length);
+        byte[] packet = _bufferPool.Rent(record.Length);
         try
         {
             record.CopyTo(packet);
@@ -147,7 +161,7 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(packet);
+            _bufferPool.Return(packet);
         }
     }
 
@@ -170,6 +184,20 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
         }
 
         _closed = true;
+
+        // Hand back every queued record's pooled buffer: after a close nothing will ever be served
+        // from the queue, and at the cap that is up to MaxPendingRecords rentals stranded in the
+        // pool (COM-PERF-002). `_closed` above already stops new enqueues, so this drain is final.
+        lock (_inboundGate)
+        {
+            while (_inbound.TryDequeue(out (byte[] Buffer, int Length) leftover))
+            {
+                _pendingRecords--;
+                _pendingBytes -= leftover.Length;
+                _bufferPool.Return(leftover.Buffer);
+            }
+        }
+
         try
         {
             _available.Release(); // lets a waiter observe _closed
@@ -283,7 +311,7 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
                 // The payload is valid only inside the callback (IMessageChannel contract) — copy to
                 // take ownership. Rent from the pool: this path runs on the polling thread and an
                 // unpooled copy per record turns all inbound DTLS traffic into GC garbage (round-2 N-3).
-                byte[] copy = ArrayPool<byte>.Shared.Rent(record.Length);
+                byte[] copy = _bufferPool.Rent(record.Length);
                 record.Span.CopyTo(copy);
                 _inbound.Enqueue((copy, record.Length));
             }

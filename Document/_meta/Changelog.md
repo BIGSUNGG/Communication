@@ -10,6 +10,10 @@ updated: 2026-11-28
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-28 — DTLS 종료 시 인바운드 풀 버퍼 반환 (COM-PERF-002)
+
+`RudpDtlsTransport`는 수신 레코드를 `ArrayPool<byte>.Shared`에서 빌려 큐에 넣지만, `Close`/`Dispose`가 큐를 비우지 않아 종료 시점에 남은 레코드의 버퍼가 영구히 회수되지 않았다(상한 `MaxPendingRecords`=256 / `MaxPendingBytes`=1MB → 최대 256건·1MB 정체). `Close()`가 `_closed = true`로 신규 적재를 막은 뒤 `_inboundGate` 안에서 큐를 모두 비우고, `_pendingRecords`/`_pendingBytes`를 함께 되돌리며 각 버퍼를 풀에 반환한다. 풀 참조는 `_bufferPool` 필드로 모아 테스트 시임(카운팅 풀 주입)에서 계측한다. 회귀: `RudpDtlsTransportTests.Dispose_ReturnsQueuedRecordBuffers_AndClearsPendingAccounting`(3건 적재 → `Dispose` → 대기 카운트 0, Rent 3 == Return 3) — 소켓·펌프가 없는 단위 테스트라 결정적이다. 반환 라인을 빼는 음성 대조에서 실패.
+
 ## 2026-11-28 — 핸드셰이크·연결 타임아웃 타이머 취소 (COM-PERF-001)
 
 성공한 핸드셰이크·연결이 타임아웃 타이머를 취소하지 않았다: `Task.Delay(고정시간, CancellationToken.None)`은 경주가 끝나도 정해진 시간만큼 계속 살아있어 연결마다 최대 15초(TCP TLS·DTLS 핸드셰이크) 또는 `ConnectTimeout`만큼 타이머가 쌓였다. 세 경로(`TlsHandshake.AwaitAsync`, `TcpConnector.ConnectAsync`의 connect 타임아웃, `RudpDtlsHandshake.RunAsync`)를 취소 가능한 지연(`CancellationTokenSource(timeout)` + `Task.Delay(Timeout.Infinite, token)`)으로 바꾸고 경주가 결정되는 즉시(`finally`) 취소한다. 타임아웃·취소·실패 경로의 동작과 예외 계약은 그대로다(성공 경로만 타이머를 조기 해제). 회귀는 타이밍 추론 없이 **타이머 태스크 자체를 계측**한다(`TcpTlsTests.SuccessfulHandshake_CancelsTimeoutTimer`, `TcpLoopbackTests.ConnectTimeout_Set_DoesNotBreakFastLocalConnect` 강화, `RudpTlsTests.SuccessfulHandshake_CancelsTimeoutTimer` — 정적 필드를 공유하므로 stale 태스크가 아닌 **새로 장전된** 태스크만 인정). 취소 호출을 빼는 음성 대조에서 3건 모두 실패(복원). `TcpConnector.LastConnectTimeoutTask`·`TlsHandshake.LastTimeoutTask`·`RudpDtlsHandshake.LastTimeoutTask`는 internal 테스트 시임이며 공개 API 변화는 없다(TCP.Client csproj에 `InternalsVisibleTo` 1줄 추가).
