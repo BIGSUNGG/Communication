@@ -143,16 +143,7 @@ internal static class TlsHandshake
 {
     private static int _tls13Rejected;
 
-    /// <summary>
-    /// Waits for the handshake within the timeout. On timeout, disposes the stream to abort
-    /// the in-flight handshake and returns <c>false</c> (the abort faults the handshake task,
-    /// so its exception is observed here too). If the handshake itself fails, the exception
-    /// propagates to the caller as-is.
-    /// </summary>
-    /// <summary>
-    /// Test seam: the timeout task armed by the last call. A finished race must leave it canceled —
-    /// otherwise the timer stays armed for the full timeout (COM-PERF-001).
-    /// </summary>
+    /// <summary>Test seam: the timeout task armed by the last call — a finished race must leave it canceled (COM-PERF-001).</summary>
     internal static Task? LastTimeoutTask;
 
     /// <summary>
@@ -338,6 +329,12 @@ internal static class TlsHandshake
         }
     }
 
+    /// <summary>
+    /// Waits for the handshake within the timeout. On timeout, disposes the stream to abort
+    /// the in-flight handshake and returns <c>false</c> (the abort faults the handshake task,
+    /// so its exception is observed here too). If the handshake itself fails, the exception
+    /// propagates to the caller as-is.
+    /// </summary>
     public static async Task<bool> AwaitAsync(SslStream ssl, Task handshake, int timeoutMs)
     {
         // A cancellable delay (not a fixed duration): the timer is released as soon as the race is
