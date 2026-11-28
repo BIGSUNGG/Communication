@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
@@ -353,6 +353,7 @@ public sealed class MessagePipeline : IDisposable
                 // this item; keep sending the rest.
                 writer.RewindTo(frameStart);
                 IsolateFailedSend(item, e);
+                RetireSendItem(item);
                 continue;
             }
 
@@ -379,7 +380,7 @@ public sealed class MessagePipeline : IDisposable
             foreach (PendingSend pending in _batch)
             {
                 pending.Flush?.TrySetException(e);
-                FinishSendItem(pending); // left the queue, never reached the wire
+                RetireSendItem(pending); // left the queue, never reached the wire
             }
 
             throw;
@@ -400,7 +401,7 @@ public sealed class MessagePipeline : IDisposable
 
         Interlocked.Add(ref _sentCount, _batch.Count);
         CommunicationMetrics.RecordSent(_batch.Count, writer.WrittenCount - (_batch.Count * LengthPrefixFramer.HeaderSize), Transport, SessionId);
-        _sendSlots.Release(_batch.Count); // one release per batch
+        _sendSlots.Release(_batch.Count); // one release per item
     }
 
     private async Task SendLoopMessageAsync()
@@ -414,61 +415,69 @@ public sealed class MessagePipeline : IDisposable
 
                 while (_sendQueue.TryDequeue(out PendingSend item))
                 {
-                    writer.Clear();
-
-                    ReadOnlyMemory<byte> payload;
+                    // The item has left the queue: every exit from here on — success, isolation,
+                    // serialization failure, transport failure, cancellation — must return its
+                    // queue accounting and slot exactly once (F03.4 leak).
                     try
                     {
-                        if (item.Payload is { } prepared)
-                        {
-                            // Budget mode — serialized at enqueue time.
-                            payload = new ReadOnlyMemory<byte>(prepared, 0, item.PayloadBytes);
-                        }
-                        else
-                        {
-                            _converter.Serialize(item.Message, writer);
+                        writer.Clear();
 
-                            // Empty payload / over limit — enforce the same contract as the receiver
-                            // (reject before deserialization) at send time, so this item is isolated
-                            // locally instead of the peer dropping the connection (same validation
-                            // as the byte path).
-                            ValidatePayloadLength(writer.WrittenCount);
-                            payload = writer.WrittenMemory;
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        // Serialization/validation failure — isolate this item and keep sending.
-                        IsolateFailedSend(item, e);
-                        continue;
-                    }
-
-                    bool timing = CommunicationMetrics.SendTimingEnabled;
-                    long startedTimestamp = timing ? Stopwatch.GetTimestamp() : 0;
-                    try
-                    {
-                        await _messageChannel!.SendAsync(payload, item.Options, _cts.Token).ConfigureAwait(false);
-                        if (timing)
+                        ReadOnlyMemory<byte> payload;
+                        try
                         {
-                            CommunicationMetrics.RecordSendDuration(CommunicationMetrics.ElapsedMilliseconds(startedTimestamp), Transport, SessionId);
+                            if (item.Payload is { } prepared)
+                            {
+                                // Budget mode — serialized at enqueue time.
+                                payload = new ReadOnlyMemory<byte>(prepared, 0, item.PayloadBytes);
+                            }
+                            else
+                            {
+                                _converter.Serialize(item.Message, writer);
+
+                                // Empty payload / over limit — enforce the same contract as the receiver
+                                // (reject before deserialization) at send time, so this item is isolated
+                                // locally instead of the peer dropping the connection (same validation
+                                // as the byte path).
+                                ValidatePayloadLength(writer.WrittenCount);
+                                payload = writer.WrittenMemory;
+                            }
+                        }
+                        catch (Exception e)
+                        {
+                            // Serialization/validation failure — isolate this item and keep sending.
+                            IsolateFailedSend(item, e);
+                            continue;
                         }
 
-                        item.Flush?.TrySetResult(true); // flush first — caller completion survives a lost slot release in a Dispose race
-                        Interlocked.Increment(ref _sentCount);
-                        CommunicationMetrics.RecordSent(1, payload.Length, Transport, SessionId);
-                        FinishSendItem(item);
-                        _sendSlots.Release();
+                        bool timing = CommunicationMetrics.SendTimingEnabled;
+                        long startedTimestamp = timing ? Stopwatch.GetTimestamp() : 0;
+                        try
+                        {
+                            await _messageChannel!.SendAsync(payload, item.Options, _cts.Token).ConfigureAwait(false);
+                            if (timing)
+                            {
+                                CommunicationMetrics.RecordSendDuration(CommunicationMetrics.ElapsedMilliseconds(startedTimestamp), Transport, SessionId);
+                            }
+
+                            item.Flush?.TrySetResult(true); // flush first — caller completion survives a lost slot release in a Dispose race
+                            Interlocked.Increment(ref _sentCount);
+                            CommunicationMetrics.RecordSent(1, payload.Length, Transport, SessionId);
+                        }
+                        catch (SendRejectedException e)
+                        {
+                            // Transport refusal (peer queue saturated) — isolate this message only. A slow
+                            // peer must not be able to kill its own session (round-2 regression fix).
+                            IsolateFailedSend(item, e);
+                        }
+                        catch (Exception e)
+                        {
+                            item.Flush?.TrySetException(e);
+                            throw;
+                        }
                     }
-                    catch (SendRejectedException e)
+                    finally
                     {
-                        // Transport refusal (peer queue saturated) — isolate this message only. A slow
-                        // peer must not be able to kill its own session (round-2 regression fix).
-                        IsolateFailedSend(item, e);
-                    }
-                    catch (Exception e)
-                    {
-                        item.Flush?.TrySetException(e);
-                        throw;
+                        RetireSendItem(item);
                     }
                 }
 
@@ -845,12 +854,10 @@ public sealed class MessagePipeline : IDisposable
         }
     }
 
-    /// <summary>Isolates a single send item: faults its flush, returns its slot and queue accounting, and logs a diagnostic. The send loop continues.</summary>
+    /// <summary>Isolates a single send item: faults its flush and reports it as failed. The send loop continues; the item's queue accounting and slot are returned by the caller's <see cref="RetireSendItem"/>.</summary>
     private void IsolateFailedSend(PendingSend item, Exception e)
     {
         item.Flush?.TrySetException(e);
-        ReleaseSlotQuietly();
-        FinishSendItem(item);
         ReportIsolatedSend(e);
     }
 
@@ -928,6 +935,17 @@ public sealed class MessagePipeline : IDisposable
     /// dequeued item (each item leaves the queue through one of those paths), and returns the budget
     /// payload rental with it.
     /// </summary>
+    /// <summary>
+    /// Returns a send item's queue accounting and slot exactly once. Called from a <c>finally</c> for
+    /// every item that has left the send queue — the single retirement point shared by success,
+    /// isolation, serialization failure, transport failure, and cancellation (F03.4 leak).
+    /// </summary>
+    private void RetireSendItem(PendingSend item)
+    {
+        FinishSendItem(item);
+        ReleaseSlotQuietly();
+    }
+
     private void FinishSendItem(PendingSend item)
     {
         if (item.Payload is { } payload)

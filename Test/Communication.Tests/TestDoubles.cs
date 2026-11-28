@@ -209,6 +209,8 @@ internal sealed class FakeMessageChannel : IMessageChannel
 {
     private readonly object _lock = new();
     private readonly List<(byte[] Payload, SendOptions? Options)> _sent = new();
+    private readonly TaskCompletionSource<bool> _sendEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource<bool>? _sendGate;
     private volatile bool _connected = true;
     private volatile Exception? _sendFailure;
 
@@ -233,18 +235,58 @@ internal sealed class FakeMessageChannel : IMessageChannel
     /// <summary>Fails subsequent sends with the given exception.</summary>
     public void FailSend(Exception failure) => _sendFailure = failure;
 
+    /// <summary>Clears a failure installed by <see cref="FailSend"/>.</summary>
+    public void ClearSendFailure() => _sendFailure = null;
+
+    /// <summary>Completes when the first send enters the channel (before any blocking gate).</summary>
+    public Task SendEntered => _sendEntered.Task;
+
+    /// <summary>Blocks subsequent sends until <see cref="ReleaseSends"/>; the gate honors the send cancellation token, like a real channel.</summary>
+    public void BlockSends()
+    {
+        lock (_lock)
+        {
+            _sendGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    public void ReleaseSends()
+    {
+        TaskCompletionSource<bool>? gate;
+        lock (_lock)
+        {
+            gate = _sendGate;
+            _sendGate = null;
+        }
+
+        gate?.TrySetResult(true);
+    }
+
     /// <summary>Raises <see cref="MessageReceived"/> as if from the remote.</summary>
     public void RaiseReceived(ReadOnlyMemory<byte> payload) => MessageReceived?.Invoke(payload);
 
     /// <summary>Hook invoked right after a send is recorded (test use).</summary>
     public Action? OnSend { get; set; }
 
-    public ValueTask SendAsync(ReadOnlyMemory<byte> payload, SendOptions? options = null, CancellationToken cancellationToken = default)
+    public async ValueTask SendAsync(ReadOnlyMemory<byte> payload, SendOptions? options = null, CancellationToken cancellationToken = default)
     {
+        _sendEntered.TrySetResult(true);
+
+        TaskCompletionSource<bool>? gate;
+        lock (_lock)
+        {
+            gate = _sendGate;
+        }
+
+        if (gate != null)
+        {
+            await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         Exception? failure = _sendFailure;
         if (failure != null)
         {
-            return ValueTask.FromException(failure);
+            throw failure;
         }
 
         lock (_lock)
@@ -253,7 +295,6 @@ internal sealed class FakeMessageChannel : IMessageChannel
         }
 
         OnSend?.Invoke();
-        return default;
     }
 
     public void Dispose() => _connected = false;

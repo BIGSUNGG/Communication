@@ -10,7 +10,7 @@ namespace Communication.Tests;
 /// <summary>
 /// Send-byte budget (<see cref="MessageQueueOptions.MaxPendingBytes"/>): the default stays unlimited, an
 /// over-budget message is refused through the existing rejection path, and the byte balance always returns
-/// to zero — no matter whether the item was sent, refused or drained.
+/// to zero — no matter whether the item was sent, refused, cancelled or drained.
 /// </summary>
 public class MessageQueueBudgetTests
 {
@@ -39,9 +39,8 @@ public class MessageQueueBudgetTests
     [Fact]
     public void NonPositiveBudget_IsRejected()
     {
-        MessageQueueOptions options = new();
-        Assert.Throws<ArgumentOutOfRangeException>(() => options.MaxPendingBytes = 0);
-        Assert.Throws<ArgumentOutOfRangeException>(() => options.MaxPendingBytes = -1);
+        Assert.Throws<ArgumentOutOfRangeException>(() => new MessageQueueOptions { MaxPendingBytes = 0 });
+        Assert.Throws<ArgumentOutOfRangeException>(() => new MessageQueueOptions { MaxPendingBytes = -1 });
     }
 
     [Fact]

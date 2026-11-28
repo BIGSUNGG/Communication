@@ -190,9 +190,10 @@ public sealed class MessageQueueOptions
     /// </summary>
     /// <remarks>
     /// <b>What the budget counts:</b> the serialized payload length of every message that has entered the
-    /// queue and has not yet been written to the transport (or isolated/dropped). Reserved before enqueueing,
-    /// released when the message leaves the queue, so <see cref="MessagePipeline.PendingBytes"/> is the exact
-    /// residual under concurrency.
+    /// queue and has not yet been retired. Reserved before enqueueing and released exactly once on every
+    /// path that leaves the queue — written to the transport, isolated as oversized/refused, cancelled by
+    /// <c>Dispose</c>/stop, or failed by the transport mid-send — so <see cref="MessagePipeline.PendingBytes"/>
+    /// is the exact residual under concurrency and never goes negative.
     /// <para>
     /// <b>Cost when set:</b> the message is serialized on the caller's thread (the unset path serializes on the
     /// send loop) so its size is known before it can enter the queue — this makes <c>SendAsync</c> the point
@@ -208,7 +209,7 @@ public sealed class MessageQueueOptions
     public long? MaxPendingBytes
     {
         get => _maxPendingBytes;
-        set
+        init
         {
             if (value is { } budget && budget <= 0) throw new ArgumentOutOfRangeException(nameof(value));
             _maxPendingBytes = value;
