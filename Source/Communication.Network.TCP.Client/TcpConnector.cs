@@ -84,18 +84,14 @@ public sealed class TcpConnector
                         _ = connectTask.ContinueWith(static t => { _ = t.Exception; }, TaskScheduler.Default);
                         return false;
                     }
-
-                    await connectTask.ConfigureAwait(false);
                 }
                 finally
                 {
                     connectTimeout.Cancel(); // a completed connect must not leave the timer armed
                 }
             }
-            else
-            {
-                await connectTask.ConfigureAwait(false);
-            }
+
+            await connectTask.ConfigureAwait(false);
         }
         catch (Exception) when (cancellationToken.IsCancellationRequested)
         {
