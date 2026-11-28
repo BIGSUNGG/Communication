@@ -292,6 +292,20 @@ public class TcpTlsTests
         Assert.Equal(0, acceptedCount); // before the fix, a late HandOff would make this 1
     }
 
+    /// <summary>
+    /// A successful handshake must cancel its timeout timer — a fixed-duration delay would stay
+    /// armed for the whole <c>HandshakeTimeout</c> after every connection (COM-PERF-001).
+    /// </summary>
+    [Fact]
+    public async Task SuccessfulHandshake_CancelsTimeoutTimer()
+    {
+        using SslStream unused = new(new MemoryStream()); // AwaitAsync only touches the stream on the timeout path
+        Assert.True(await TlsHandshake.AwaitAsync(unused, Task.CompletedTask, TcpTlsOptions.DefaultHandshakeTimeoutMs));
+
+        Assert.NotNull(TlsHandshake.LastTimeoutTask);
+        Assert.True(TlsHandshake.LastTimeoutTask!.IsCanceled); // released, not running down the full 15 s
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

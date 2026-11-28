@@ -23,6 +23,12 @@ public sealed class TcpConnector
     /// <summary>The channel, available after a successful connect. <c>null</c> on failure.</summary>
     public IByteChannel? Channel { get; private set; }
 
+    /// <summary>
+    /// Test seam: the timeout task armed by the last connect attempt. A completed connect leaves it
+    /// canceled (COM-PERF-001).
+    /// </summary>
+    internal Task? LastConnectTimeoutTask { get; private set; }
+
     /// <returns>Whether the connection succeeded. Cancellation throws <see cref="OperationCanceledException"/>.</returns>
     /// <remarks>
     /// With <paramref name="options"/> <c>null</c>, a fresh <see cref="TcpTransportOptions"/> is used —
@@ -67,16 +73,29 @@ public sealed class TcpConnector
             // disposes the client, failing connectTask immediately.
             if (effective.ConnectTimeout is { } connectTimeoutMs)
             {
-                Task timeoutTask = Task.Delay(connectTimeoutMs, CancellationToken.None);
-                if (await Task.WhenAny(connectTask, timeoutTask).ConfigureAwait(false) == timeoutTask)
+                using CancellationTokenSource connectTimeout = new(connectTimeoutMs);
+                Task timeoutTask = Task.Delay(Timeout.Infinite, connectTimeout.Token);
+                LastConnectTimeoutTask = timeoutTask; // test seam
+                try
                 {
-                    client.Dispose();
-                    _ = connectTask.ContinueWith(static t => { _ = t.Exception; }, TaskScheduler.Default);
-                    return false;
+                    if (await Task.WhenAny(connectTask, timeoutTask).ConfigureAwait(false) == timeoutTask)
+                    {
+                        client.Dispose();
+                        _ = connectTask.ContinueWith(static t => { _ = t.Exception; }, TaskScheduler.Default);
+                        return false;
+                    }
+
+                    await connectTask.ConfigureAwait(false);
+                }
+                finally
+                {
+                    connectTimeout.Cancel(); // a completed connect must not leave the timer armed
                 }
             }
-
-            await connectTask.ConfigureAwait(false);
+            else
+            {
+                await connectTask.ConfigureAwait(false);
+            }
         }
         catch (Exception) when (cancellationToken.IsCancellationRequested)
         {

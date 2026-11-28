@@ -443,6 +443,11 @@ public class TcpLoopbackTests
         var connector = new TcpConnector();
         Assert.True(await connector.ConnectAsync("127.0.0.1", port, new TcpTransportOptions { ConnectTimeout = 5000 }));
         Assert.NotNull(connector.Channel);
+
+        // The completed connect must release its timeout timer, not keep it armed for 5 s (COM-PERF-001).
+        Assert.NotNull(connector.LastConnectTimeoutTask);
+        Assert.True(connector.LastConnectTimeoutTask!.IsCanceled);
+
         connector.Channel!.Dispose();
     }
 

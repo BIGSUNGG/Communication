@@ -33,6 +33,12 @@ namespace Communication.Network.RUDP;
 internal static class RudpDtlsHandshake
 {
     /// <summary>
+    /// Test seam: the timeout task armed by the last handshake. A decided race must leave it
+    /// canceled — otherwise the timer stays armed for the full timeout (COM-PERF-001).
+    /// </summary>
+    internal static Task? LastTimeoutTask;
+
+    /// <summary>
     /// Per-certificate cache of the parsed server key. Parsing per handshake exported the private
     /// key to the managed heap on every connection, so under a connect flood several parseable
     /// copies accumulated; one entry per certificate (weak key — the options own the certificate)
@@ -53,15 +59,26 @@ internal static class RudpDtlsHandshake
             TaskCreationOptions.LongRunning,
             TaskScheduler.Default);
 
-        Task timeout = Task.Delay(options.HandshakeTimeout);
-        if (await Task.WhenAny(handshake, timeout).ConfigureAwait(false) == timeout)
+        // A cancellable delay: the timer is released as soon as the race is decided, so a
+        // successful handshake never keeps a HandshakeTimeout-long timer alive.
+        using CancellationTokenSource timeoutCancellation = new(options.HandshakeTimeout);
+        Task timeout = Task.Delay(Timeout.Infinite, timeoutCancellation.Token);
+        LastTimeoutTask = timeout; // test seam
+        try
         {
-            transport.Close(); // fails the pending Receive immediately, aborting the handshake
-            _ = handshake.ContinueWith(static t => { _ = t.Exception; }, TaskScheduler.Default); // observe the aborted handshake's exception — prevents an unobserved exception
-            throw new TimeoutException($"The RUDP TLS handshake did not complete within {options.HandshakeTimeout}ms.");
-        }
+            if (await Task.WhenAny(handshake, timeout).ConfigureAwait(false) == timeout)
+            {
+                transport.Close(); // fails the pending Receive immediately, aborting the handshake
+                _ = handshake.ContinueWith(static t => { _ = t.Exception; }, TaskScheduler.Default); // observe the aborted handshake's exception — prevents an unobserved exception
+                throw new TimeoutException($"The RUDP TLS handshake did not complete within {options.HandshakeTimeout}ms.");
+            }
 
-        return await handshake.ConfigureAwait(false); // propagate failure exceptions (pinning rejection, protocol errors, etc.)
+            return await handshake.ConfigureAwait(false); // propagate failure exceptions (pinning rejection, protocol errors, etc.)
+        }
+        finally
+        {
+            timeoutCancellation.Cancel();
+        }
     }
 
     /// <summary>Server peer — offers only ECDHE + AES-GCM suites matching the certificate key type (RSA/ECDSA).</summary>

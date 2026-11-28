@@ -13,4 +13,9 @@
     <ProjectReference Include="..\Communication.Network.TCP.Shared\Communication.Network.TCP.Shared.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Test seam only (LastConnectTimeoutTask) — no public surface change. -->
+    <InternalsVisibleTo Include="Communication.Tests" />
+  </ItemGroup>
+
 </Project>

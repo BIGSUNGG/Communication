@@ -130,6 +130,38 @@ public class RudpTlsTests
         Assert.Equal(message, received.Single());
     }
 
+    /// <summary>
+    /// A successful DTLS handshake must cancel its timeout timer — a fixed-duration delay would
+    /// stay armed for the whole <c>HandshakeTimeout</c> after every connection (COM-PERF-001).
+    /// Both ends handshake, so wait until the last armed timer (either end) is released.
+    /// </summary>
+    [Fact]
+    public async Task SuccessfulHandshake_CancelsTimeoutTimer()
+    {
+        using X509Certificate2 certificate = CreateRsaTestCertificate();
+        using RudpListener listener = StartEchoListener(ServerOptions(certificate));
+
+        Task? previous = RudpDtlsHandshake.LastTimeoutTask; // static across tests — only a fresh arm counts, never a stale canceled task
+        RudpConnector connector = await ConnectPinnedClientAsync(listener.LocalPort, certificate.GetRawCertData());
+        using IDisposable _ = connector.Channel!;
+
+        // The timer must be released promptly (3 s ≪ the 15 s HandshakeTimeout), not left to expire.
+        Task? released = null;
+        for (int i = 0; i < 300 && released is null; i++)
+        {
+            Task? current = RudpDtlsHandshake.LastTimeoutTask;
+            if (current is not null && !ReferenceEquals(current, previous) && current.IsCanceled)
+            {
+                released = current;
+                break;
+            }
+
+            await Task.Delay(10);
+        }
+
+        Assert.NotNull(released); // a fresh timer was canceled right after the handshake, not 15 s later
+    }
+
     [Fact]
     public async Task PinnedConnection_EcdsaCertificate_EchoRoundTrip()
     {

@@ -134,26 +134,43 @@ internal static class TlsHandshake
     /// so its exception is observed here too). If the handshake itself fails, the exception
     /// propagates to the caller as-is.
     /// </summary>
+    /// <summary>
+    /// Test seam: the timeout task armed by the last call. A finished race must leave it canceled —
+    /// otherwise the timer stays armed for the full timeout (COM-PERF-001).
+    /// </summary>
+    internal static Task? LastTimeoutTask;
+
     public static async Task<bool> AwaitAsync(SslStream ssl, Task handshake, int timeoutMs)
     {
-        Task timeout = Task.Delay(timeoutMs, CancellationToken.None);
-        if (await Task.WhenAny(handshake, timeout).ConfigureAwait(false) == timeout)
+        // A cancellable delay (not a fixed duration): the timer is released as soon as the race is
+        // decided, so a successful handshake never keeps a 15 s timer alive.
+        using CancellationTokenSource timeoutCancellation = new(timeoutMs);
+        Task timeout = Task.Delay(Timeout.Infinite, timeoutCancellation.Token);
+        LastTimeoutTask = timeout; // test seam
+        try
         {
-            try
+            if (await Task.WhenAny(handshake, timeout).ConfigureAwait(false) == timeout)
             {
-                ssl.Dispose(); // disposal immediately fails the in-flight handshake.
-            }
-            catch
-            {
-                // A disposal failure must not block the timeout path.
+                try
+                {
+                    ssl.Dispose(); // disposal immediately fails the in-flight handshake.
+                }
+                catch
+                {
+                    // A disposal failure must not block the timeout path.
+                }
+
+                // Observe the aborted handshake task's exception — prevents an unobserved exception.
+                _ = handshake.ContinueWith(static t => { _ = t.Exception; }, TaskScheduler.Default);
+                return false;
             }
 
-            // Observe the aborted handshake task's exception — prevents an unobserved exception.
-            _ = handshake.ContinueWith(static t => { _ = t.Exception; }, TaskScheduler.Default);
-            return false;
+            await handshake.ConfigureAwait(false); // propagate the failure exception
+            return true;
         }
-
-        await handshake.ConfigureAwait(false); // propagate the failure exception
-        return true;
+        finally
+        {
+            timeoutCancellation.Cancel();
+        }
     }
 }
