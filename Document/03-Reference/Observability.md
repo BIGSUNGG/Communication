@@ -27,7 +27,7 @@ updated: 2026-11-29
 | `communication.payload.bytes_sent` | Counter&lt;long&gt; | `By` | transport, session_id | 채널로 나간 페이로드 바이트(프리픽스 제외) |
 | `communication.payload.bytes_received` | Counter&lt;long&gt; | `By` | transport, session_id | 채널에서 들어온 페이로드 바이트(프리픽스 제외) |
 | `communication.connect.attempts` | Counter&lt;long&gt; | `{attempt}` | transport | `ConnectAsync` 호출 1건당 1회(성공·실패 무관) |
-| `communication.connect.rejected` | Counter&lt;long&gt; | `{connection}` | transport, reason | 수락 거절. `reason`: `max_connections`, `max_connections_per_ip`, `key_mismatch`, `not_server`, `handshake_limit`, `tls_handshake`, `dtls_handshake`, `insecure_plaintext` |
+| `communication.connect.rejected` | Counter&lt;long&gt; | `{connection}` | transport, reason | 수락 거절. `reason`: `max_connections`, `max_connections_per_ip`, `key_mismatch`, `not_server`, `handshake_limit`, `tls_handshake`, `timeout`(TLS 핸드셰이크 시간 초과), `dtls_handshake`, `insecure_plaintext`(리스너 **기동 시 1회** — 평문 기본키 fail-closed 거절은 연결별로 발생하지 않는다) |
 | `communication.handshakes.failed` | Counter&lt;long&gt; | `{handshake}` | transport, reason | 핸드셰이크 실패. `reason`: `timeout`, `tls_handshake`, `dtls_handshake`, `handshake_limit` |
 | `communication.sessions.active` | UpDownCounter&lt;long&gt; | `{session}` | transport | 세션 생성(+1) / 종료(−1). 파이프라인 부착 시점에 +1, 마지막 단절 정리 시 −1 |
 | `communication.queue.pending_messages` | UpDownCounter&lt;long&gt; | `{message}` | transport, session_id, direction | 큐 점유 건수. `direction` = `send` \| `receive` |
