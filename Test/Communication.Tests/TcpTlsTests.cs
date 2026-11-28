@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -9,6 +10,7 @@ using Communication.Shared.Connection;
 using Communication.Shared.Messages;
 using Communication.Shared.Sessions;
 using Xunit;
+using Xunit.Abstractions;
 using RawTcpClient = System.Net.Sockets.TcpClient;
 using RawTcpListener = System.Net.Sockets.TcpListener;
 using TcpListener = Communication.Network.TCP.TcpListener;
@@ -23,6 +25,10 @@ namespace Communication.Tests;
 [Collection("network-loopback")]
 public class TcpTlsTests
 {
+    private readonly ITestOutputHelper _output;
+
+    public TcpTlsTests(ITestOutputHelper output) => _output = output;
+
     private static X509Certificate2 CreateTestCertificate()
     {
         using RSA rsa = RSA.Create(2048);
@@ -426,7 +432,11 @@ public class TcpTlsTests
             });
             if (!(await TryTlsHandshakeAsync(((IPEndPoint)probe.LocalEndpoint!).Port, SslProtocols.Tls13)).Connected)
             {
-                return; // this platform has no TLS 1.3 to negotiate
+                // Not a silent pass: this host's TLS provider cannot negotiate 1.3 at all (e.g. Schannel with
+                // 1.3 switched off), so only the allowed-set half of the contract is observable here — that
+                // half is pinned unconditionally by MinimumTlsVersion_Default_AllowsTls12AndTls13.
+                _output.WriteLine("Skipped the negotiated-protocol assertion: this platform cannot negotiate TLS 1.3.");
+                return;
             }
         }
 
@@ -437,6 +447,131 @@ public class TcpTlsTests
 
         Assert.True(connected, "a TLS 1.3-only client must complete the handshake against the default options");
         Assert.Equal(SslProtocols.Tls13, negotiated);
+    }
+
+    /// <summary>
+    /// COM-SEC-001: the runtime can define the TLS 1.3 flag while the OS provider rejects it, so the default
+    /// set must degrade instead of failing every connection. A rejected 1.3 attempt is retried once on the
+    /// same connection with TLS 1.2 alone — and once that succeeds, the process remembers it, so the next
+    /// connection starts at TLS 1.2 (one attempt) instead of paying a failed 1.3 attempt every time.
+    /// Drives <see cref="TlsHandshake.AuthenticateAsync"/> directly: both real sides close over the same
+    /// process-wide seam, so a socket test could not attribute the rejection to one side deterministically.
+    /// </summary>
+    [Fact]
+    public async Task PlatformRejectingTls13_RetriesOnceWithTls12_ThenRemembersTheDowngrade()
+    {
+        TlsHandshake.ResetDowngradeForTests();
+        SslProtocols defaultSet = new TcpTlsOptions().MinimumTlsVersion; // the set under test — Tls12 | Tls13 by default
+        try
+        {
+            List<SslProtocols> masks = [];
+            TlsHandshake.InjectHandshakeFault = () =>
+            {
+                masks.Add(TlsHandshake.LastAttemptProtocols);
+                if (masks.Count == 1)
+                {
+                    throw new PlatformNotSupportedException("simulated OS without TLS 1.3");
+                }
+            };
+
+            (SslStream ssl, _) = await RunFakeHandshakeAsync(defaultSet);
+            using (ssl)
+            {
+                Assert.Equal(2, TlsHandshake.LastAttemptCount); // exactly one retry
+                Assert.Equal(2, masks.Count);
+                Assert.Equal(defaultSet, masks[0]); // the first attempt kept the default (1.3) set
+                Assert.Equal(TcpTlsOptions.DefaultMinimumTlsVersion, masks[1]); // the retry dropped to TLS 1.2 only
+            }
+
+            Assert.True(TlsHandshake.Tls13RejectedByPlatform); // remembered for later connections
+
+            // (b) the remembered downgrade makes the next handshake start at 1.2 — no wasted 1.3 attempt.
+            (SslStream second, List<SslProtocols> secondRequested) = await RunFakeHandshakeAsync(defaultSet);
+            using (second)
+            {
+                Assert.Equal(1, TlsHandshake.LastAttemptCount);
+                Assert.Equal(TcpTlsOptions.DefaultMinimumTlsVersion, Assert.Single(secondRequested));
+            }
+        }
+        finally
+        {
+            TlsHandshake.ResetDowngradeForTests();
+        }
+    }
+
+    /// <summary>
+    /// COM-SEC-001: the retry is capped at one and a failure is never swallowed — if TLS 1.2 fails too, the
+    /// platform exception reaches the caller unchanged and the downgrade is not remembered (the next attempt
+    /// may still use 1.3, e.g. after the user re-enabled it on the host).
+    /// </summary>
+    [Fact]
+    public async Task PlatformRejectingTls13_AndTls12_FailsWithThePlatformException_AfterOneRetry()
+    {
+        TlsHandshake.ResetDowngradeForTests();
+        SslProtocols defaultSet = new TcpTlsOptions().MinimumTlsVersion;
+        try
+        {
+            TlsHandshake.InjectHandshakeFault = () => throw new PlatformNotSupportedException("simulated platform without usable TLS");
+
+            await Assert.ThrowsAsync<PlatformNotSupportedException>(() => RunFakeHandshakeAsync(defaultSet));
+            Assert.Equal(2, TlsHandshake.LastAttemptCount); // one attempt + one retry, no loop
+            Assert.False(TlsHandshake.Tls13RejectedByPlatform);
+        }
+        finally
+        {
+            TlsHandshake.ResetDowngradeForTests();
+        }
+    }
+
+    /// <summary>
+    /// COM-SEC-001: a protocol set the caller pinned is never downgraded behind its back — pinning TLS 1.3
+    /// keeps failing as documented instead of silently negotiating 1.2.
+    /// </summary>
+    [Fact]
+    public async Task PinnedProtocolSet_IsNeverDowngraded()
+    {
+        TlsHandshake.ResetDowngradeForTests();
+        try
+        {
+            TlsHandshake.InjectHandshakeFault = () => throw new AuthenticationException("simulated rejection");
+
+            await Assert.ThrowsAsync<AuthenticationException>(() => RunFakeHandshakeAsync(SslProtocols.Tls13));
+            Assert.Equal(1, TlsHandshake.LastAttemptCount);
+            Assert.False(TlsHandshake.Tls13RejectedByPlatform);
+        }
+        finally
+        {
+            TlsHandshake.ResetDowngradeForTests();
+        }
+    }
+
+    /// <summary>
+    /// Runs <see cref="TlsHandshake.AuthenticateAsync"/> with a fake platform handshake: the socket pair only
+    /// satisfies NetworkStream's "connected" requirement — the fake does no I/O, so the attempt counts as "no
+    /// peer exchange" and the pair can be closed right away. The recorded protocol sets show what each attempt
+    /// requested, and the timeout race resolves immediately — no timing dependency.
+    /// </summary>
+    private static async Task<(SslStream Stream, List<SslProtocols> Requested)> RunFakeHandshakeAsync(SslProtocols protocols)
+    {
+        using Socket listener = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        listener.Listen(1);
+        using Socket client = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        client.Connect(listener.LocalEndPoint!);
+        using Socket server = listener.Accept();
+
+        List<SslProtocols> requested = [];
+        SslStream ssl = await TlsHandshake.AuthenticateAsync(
+            server,
+            validation: null,
+            protocols,
+            (_, attemptProtocols) =>
+            {
+                requested.Add(attemptProtocols);
+                return Task.CompletedTask;
+            },
+            TcpTlsOptions.DefaultHandshakeTimeoutMs);
+        return (ssl, requested);
     }
 
     /// <summary>Raw (non-library) TLS handshake — the negotiated protocol, or <c>Connected=false</c> on any failure.</summary>

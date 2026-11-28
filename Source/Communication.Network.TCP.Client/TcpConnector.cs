@@ -123,16 +123,16 @@ public sealed class TcpConnector
             SslStream? ssl = null;
             try
             {
-                ssl = new SslStream(client.GetStream(), leaveInnerStreamOpen: false, tls.RemoteCertificateValidation);
-                Task handshake = ssl.AuthenticateAsClientAsync(
-                    tls.TargetHost ?? host,
-                    clientCertificates: null,
-                    enabledSslProtocols: tls.MinimumTlsVersion,
-                    checkCertificateRevocation: tls.CheckCertificateRevocation);
-                if (!await TlsHandshake.AwaitAsync(ssl, handshake, tls.HandshakeTimeout).ConfigureAwait(false))
-                {
-                    throw new TimeoutException($"The TLS handshake did not complete within {tls.HandshakeTimeout}ms.");
-                }
+                ssl = await TlsHandshake.AuthenticateAsync(
+                    client.Client,
+                    tls.RemoteCertificateValidation,
+                    tls.MinimumTlsVersion,
+                    (stream, protocols) => stream.AuthenticateAsClientAsync(
+                        tls.TargetHost ?? host,
+                        clientCertificates: null,
+                        enabledSslProtocols: protocols,
+                        checkCertificateRevocation: tls.CheckCertificateRevocation),
+                    tls.HandshakeTimeout).ConfigureAwait(false);
             }
             catch (Exception) when (cancellationToken.IsCancellationRequested)
             {

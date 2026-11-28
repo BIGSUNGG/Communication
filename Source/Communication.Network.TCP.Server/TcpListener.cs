@@ -49,6 +49,7 @@ public sealed class TcpListener : IDisposable
     /// <summary>Test seam — throws right before a TLS channel's hand-off, so the slot-reclaim path on a hand-off failure can be covered (COM-ARCH-001).</summary>
     internal Action? InjectHandOffFault { get; set; }
 
+
     /// <remarks>
     /// With <paramref name="options"/> <c>null</c>, a fresh <see cref="TcpTransportOptions"/> is used — so the
     /// safe defaults (<see cref="TcpTransportOptions.MaxConnections"/> = 1000, keep-alive on) apply to the
@@ -358,39 +359,36 @@ public sealed class TcpListener : IDisposable
         SslStream? ssl = null;
         try
         {
-            ssl = new SslStream(client.GetStream(), leaveInnerStreamOpen: false);
-            Task handshake = ssl.AuthenticateAsServerAsync(
-                certificate,
-                clientCertificateRequired: false,
-                enabledSslProtocols: tls.MinimumTlsVersion,
-                checkCertificateRevocation: tls.CheckCertificateRevocation);
-            if (!await TlsHandshake.AwaitAsync(ssl, handshake, tls.HandshakeTimeout).ConfigureAwait(false))
-            {
-                throw new TimeoutException($"The TLS handshake did not complete within {tls.HandshakeTimeout}ms.");
-            }
+            ssl = await TlsHandshake.AuthenticateAsync(
+                client.Client,
+                validation: null, // server side: the client certificate is not inspected (clientCertificateRequired: false)
+                tls.MinimumTlsVersion,
+                (stream, protocols) => stream.AuthenticateAsServerAsync(
+                    certificate,
+                    clientCertificateRequired: false,
+                    enabledSslProtocols: protocols,
+                    checkCertificateRevocation: tls.CheckCertificateRevocation),
+                tls.HandshakeTimeout).ConfigureAwait(false);
         }
         catch (Exception e)
         {
             Trace.TraceError($"TLS handshake failed — closing the connection and continuing to accept: {e}");
             try
             {
-                ssl?.Dispose(); // closing the stream also closes the inner NetworkStream → socket. If SslStream creation itself failed (null), the client is closed below.
+                ssl?.Dispose(); // the handshake wrapper leaves the inner stream open (COM-SEC-001 retry seam), so…
             }
             catch
             {
                 // A close failure must not block cleanup.
             }
 
-            if (ssl is null)
+            try
             {
-                try
-                {
-                    client.Dispose(); // failed before stream creation — dispose the client directly.
-                }
-                catch
-                {
-                    // A close failure must not block cleanup.
-                }
+                client.Dispose(); // …the client is closed on every failure path, which closes the NetworkStream and the socket too
+            }
+            catch
+            {
+                // A close failure must not block cleanup.
             }
 
             Interlocked.Decrement(ref _connectionCount); // release the slot reserved by the accept loop
@@ -406,6 +404,15 @@ public sealed class TcpListener : IDisposable
             try
             {
                 ssl.Dispose();
+            }
+            catch
+            {
+                // A close failure must not block cleanup.
+            }
+
+            try
+            {
+                client.Dispose(); // the stream left its inner stream open (handshake retry seam)
             }
             catch
             {
@@ -446,7 +453,16 @@ public sealed class TcpListener : IDisposable
 
             try
             {
-                ssl.Dispose(); // no channel was created — closing the stream also closes the inner NetworkStream and socket
+                ssl.Dispose(); // the handshake wrapper leaves the inner stream open (COM-SEC-001 retry seam), so…
+            }
+            catch
+            {
+                // A close failure must not escape the fire-and-forget task.
+            }
+
+            try
+            {
+                client.Dispose(); // …the socket is closed here — nothing else owns it on this path
             }
             catch
             {

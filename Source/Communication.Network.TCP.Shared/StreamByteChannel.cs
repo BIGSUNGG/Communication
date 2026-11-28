@@ -73,16 +73,23 @@ public sealed class StreamByteChannel : IByteChannel
 
         try
         {
-            // TcpClient path: dispose the client (stream included); stream path: dispose the
-            // stream — SslStream.Dispose closes all the way down through the inner
-            // NetworkStream to the socket.
+            // TcpClient path: dispose the client (stream included). Stream path: dispose the stream, then the
+            // socket — the TLS stream is created with leaveInnerStreamOpen (a failed handshake must keep the
+            // connection for the TLS 1.2 retry, COM-SEC-001), so the socket no longer closes with it.
             if (_client != null)
             {
                 _client.Dispose();
             }
             else
             {
-                _stream.Dispose();
+                try
+                {
+                    _stream.Dispose();
+                }
+                finally
+                {
+                    _socket.Dispose();
+                }
             }
         }
         catch

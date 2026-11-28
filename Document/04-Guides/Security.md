@@ -65,7 +65,7 @@ updated: 2026-11-28
 | 가드 | 동작 | 근거 옵션·기본값 |
 | --- | --- | --- |
 | RUDP 불안전 기본값 거부 | `Tls == null` + 기본 `ConnectionKey` + 옵트인 안 함 → `RudpListener.Start()`가 `InvalidOperationException`(메시지에 탈출구 3종 명시). 업그레이드 후 기존 평문 서버가 즉시 실패하는 것이 의도된 결과다 | `AllowInsecurePlaintextDefaults` = `false` |
-| TLS 프로토콜 집합 | 핸드셰이크가 `SslProtocols.None`(OS 기본)이나 구 프로토콜로 나가지 않고 TLS 1.2 이상을 요구한다. 기본 집합은 TLS 1.2 + TLS 1.3 — 최신 프로토콜이 기본 설정에서 조용히 꺼지지 않는다(1.3 미지원 런타임은 1.2만) | `TcpTlsOptions.MinimumTlsVersion` = `Tls12 \| Tls13` |
+| TLS 프로토콜 집합 | 핸드셰이크가 `SslProtocols.None`(OS 기본)이나 구 프로토콜로 나가지 않고 TLS 1.2 이상을 요구한다. 기본 집합은 TLS 1.2 + TLS 1.3 — 최신 프로토콜이 기본 설정에서 조용히 꺼지지 않는다(1.3 미지원 런타임은 1.2만) | `TcpTlsOptions.MinimumTlsVersion` = `Tls12 \| Tls13`. OS TLS 공급자가 TLS 1.3을 지원하지 않아 기본 집합의 핸드셰이크가 거부되면 TLS 1.2 단독으로 1회 재시도하고, 성공 시 이후 연결은 TLS 1.2로 시작한다(경고 1줄) — 1.3을 기본으로 유지하면서 1.3 미지원 호스트의 연결 실패를 막는다 |
 | 접속 수 상한(기본 활성) | TCP `MaxConnections`와 RUDP `MaxConnections`의 기본이 무제한 → **1000**. RUDP는 접속 요청 시점에 슬롯을 예약하므로 한 폴링 배치의 다수 요청이 상한을 함께 넘지 못한다 | TCP·RUDP `MaxConnections` = `1000` |
 | IP당 접속 상한 | 한 호스트가 전체 슬롯을 독점하지 못하게 한다(IPv4-mapped IPv6 정규화 후 집계) | `RudpTransportOptions.MaxConnectionsPerIp`(`null` = 제한 없음) |
 | 핸드셰이크 동시성 상한 | DTLS 핸드셰이크는 전용 long-running 스레드 + 상한(기본 `ProcessorCount*2`) — 폭주·지연 피어로 스레드풀이 고갈되지 않는다 | `MaxConcurrentHandshakes` |
