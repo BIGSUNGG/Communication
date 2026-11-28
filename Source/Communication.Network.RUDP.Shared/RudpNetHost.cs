@@ -612,15 +612,13 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         }
 
         RudpDtlsTransport transport = new(channel, _tls!);
+        transport.DispatchThreadId = Environment.CurrentManagedThreadId; // test seam (COM-PERF-003)
 
-        // LongRunning: the handshake blocks synchronously for up to HandshakeTimeout (15s default),
-        // so a pool thread per handshake would starve the pool under a connect flood (R17).
-        _ = Task.Factory.StartNew(
-                () => RunTlsHandshakeAsync(channel, transport),
-                CancellationToken.None,
-                TaskCreationOptions.LongRunning,
-                TaskScheduler.Default)
-            .Unwrap();
+        // Direct call: RunTlsHandshakeAsync's first statement hands the blocking work to
+        // RudpDtlsHandshake's own long-running thread, so the previous dedicated wrapper thread here
+        // only added a second OS thread per handshake for the few instructions before that await
+        // (COM-PERF-003).
+        _ = RunTlsHandshakeAsync(channel, transport);
     }
 
     /// <summary>Logs at most once per second — every other flood path throttles the same way.</summary>

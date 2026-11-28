@@ -48,6 +48,7 @@ internal static class RudpDtlsHandshake
 
     internal static async Task<DtlsTransport> RunAsync(RudpDtlsTransport transport, RudpTlsOptions options, bool isServer)
     {
+        transport.HandshakeStartThreadId = Environment.CurrentManagedThreadId; // test seam (COM-PERF-003)
         // Run the blocking BouncyCastle handshake on the calling thread: the caller is the
         // dedicated long-running handshake task, so a Task.Run hop would only move the block onto a
         // pool thread and starve the pool under a connect flood (round-2 review N-1).

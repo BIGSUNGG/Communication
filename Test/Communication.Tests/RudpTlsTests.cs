@@ -131,6 +131,25 @@ public class RudpTlsTests
     }
 
     /// <summary>
+    /// One DTLS handshake must cost exactly the dedicated long-running thread that blocks in the
+    /// handshake (<c>RudpDtlsHandshake</c>) — not a second wrapper thread scheduled on top of it,
+    /// which only ran the few instructions before that await (COM-PERF-003).
+    /// </summary>
+    [Fact]
+    public async Task Handshake_StartsOnDispatchThread_NotOnAnExtraDedicatedThread()
+    {
+        using X509Certificate2 certificate = CreateRsaTestCertificate();
+        using RudpListener listener = StartEchoListener(ServerOptions(certificate));
+
+        RudpConnector connector = await ConnectPinnedClientAsync(listener.LocalPort, certificate.GetRawCertData());
+        using IMessageChannel channel = connector.Channel!;
+
+        RudpDtlsTransport transport = ((RudpTlsChannel)channel).TransportForTests;
+        Assert.NotEqual(0, transport.DispatchThreadId);
+        Assert.Equal(transport.DispatchThreadId, transport.HandshakeStartThreadId); // same thread — no wrapper hop
+    }
+
+    /// <summary>
     /// A successful DTLS handshake must cancel its timeout timer — a fixed-duration delay would
     /// stay armed for the whole <c>HandshakeTimeout</c> after every connection (COM-PERF-001).
     /// Both ends handshake, so wait until the last armed timer (either end) is released.

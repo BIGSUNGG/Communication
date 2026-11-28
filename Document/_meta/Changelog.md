@@ -10,6 +10,10 @@ updated: 2026-11-28
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-28 — DTLS 핸드셰이크가 OS 스레드 1개만 쓰도록 축소 (COM-PERF-003)
+
+`RudpNetHost.StartTlsHandshake`가 `Task.Factory.StartNew(..., LongRunning)`으로 핸드셰이크를 전용 스레드에 넘기고, 그 안의 `RudpDtlsHandshake.RunAsync`가 다시 LongRunning 스레드를 띄워 **핸드셰이크 1건당 OS 스레드 2개**가 생성됐다(바깥 스레드는 첫 `await`에서 곧바로 반환). 이제 `RunTlsHandshakeAsync`를 직접 호출한다 — 그 첫 문장이 BouncyCastle 블로킹 핸드셰이크를 `RudpDtlsHandshake`의 전용 스레드로 넘기므로 스레드 1개다. `MaxConcurrentHandshakes` 상한·타임아웃·실패 시 정리 경로는 그대로다. 회귀: `RudpTlsTests.Handshake_StartsOnDispatchThread_NotOnAnExtraDedicatedThread` — 연결별 트랜스포트에 dispatch 스레드 id와 핸드셰이크 시작 스레드 id를 기록해 "같은 스레드"임을 요구한다(정적 필드 없음 → 병렬·서버/클라이언트 인터리브에 안전). 바깥 `StartNew`를 되돌리면 이 테스트가 실패한다.
+
 ## 2026-11-28 — DTLS 종료 시 인바운드 풀 버퍼 반환 (COM-PERF-002)
 
 `RudpDtlsTransport`는 수신 레코드를 `ArrayPool<byte>.Shared`에서 빌려 큐에 넣지만, `Close`/`Dispose`가 큐를 비우지 않아 종료 시점에 남은 레코드의 버퍼가 영구히 회수되지 않았다(상한 `MaxPendingRecords`=256 / `MaxPendingBytes`=1MB → 최대 256건·1MB 정체). `Close()`가 `_closed = true`로 신규 적재를 막은 뒤 `_inboundGate` 안에서 큐를 모두 비우고, `_pendingRecords`/`_pendingBytes`를 함께 되돌리며 각 버퍼를 풀에 반환한다. 풀 참조는 `_bufferPool` 필드로 모아 테스트 시임(카운팅 풀 주입)에서 계측한다. 회귀: `RudpDtlsTransportTests.Dispose_ReturnsQueuedRecordBuffers_AndClearsPendingAccounting`(3건 적재 → `Dispose` → 대기 카운트 0, Rent 3 == Return 3) — 소켓·펌프가 없는 단위 테스트라 결정적이다. 반환 라인을 빼는 음성 대조에서 실패.

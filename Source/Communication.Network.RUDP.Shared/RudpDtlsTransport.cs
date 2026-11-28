@@ -284,6 +284,12 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
     /// <summary>Test seam — pushes a raw record through the same inbound path as the wire (overflow coverage).</summary>
     internal void InjectRecord(ReadOnlyMemory<byte> record) => OnRecordReceived(record);
 
+    /// <summary>Test seam — the thread that dispatched the handshake (COM-PERF-003).</summary>
+    internal int DispatchThreadId { get; set; }
+
+    /// <summary>Test seam — the thread the handshake actually started on; must equal <see cref="DispatchThreadId"/> (no extra dedicated wrapper thread).</summary>
+    internal int HandshakeStartThreadId { get; set; }
+
     /// <summary>Test seam — makes the next <see cref="Receive(Span{byte},int)"/> throw, so the receive-pump fail-closed path can be covered deterministically.</summary>
     internal void InjectReceiveFault(Exception error) => _injectedReceiveFault = error;
 
