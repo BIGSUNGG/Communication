@@ -10,6 +10,10 @@ updated: 2026-11-28
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-28 — TLS 1.3 미지원 OS에서 기본 집합 자동 강등 (COM-SEC-001)
+
+`MinimumTlsVersion`의 기본 집합(`Tls12 | Tls13`)은 그대로 두되, 런타임이 1.3 플래그를 알면서 OS TLS 공급자(Schannel 등)가 지원하지 않는 호스트에서 기본 설정의 모든 연결이 실패하던 문제를 런타임 강등으로 막았다 — 기본 집합의 핸드셰이크가 플랫폼 거부(`PlatformNotSupportedException`/`NotSupportedException`/`AuthenticationException`)로 실패하면 같은 연결에서 `Tls12` 단독으로 **1회만** 재시도하고(경고 추적 1줄), 성공하면 프로세스가 그 사실을 기억해 이후 연결은 처음부터 `Tls12`로 시작하며, 사용자가 고정한 집합은 강등하지 않는다. 재시도는 "플랫폼이 피어를 만지기 전에 거부한 경우"로 한정한다(`TlsHandshake.AttemptStream`) — 평문 클라이언트처럼 이미 바이트를 주고받은 실패를 재시도하면 핸드셰이크 타임아웃까지 슬롯이 묶인다. 회귀: `TcpTlsTests.PlatformRejectingTls13_RetriesOnceWithTls12_ThenRemembersTheDowngrade`·`PlatformRejectingTls13_AndTls12_FailsWithThePlatformException_AfterOneRetry`·`PinnedProtocolSet_IsNeverDowngraded`(+ 채널 생성 후 실패 분기 `TlsPostCreateFailure_ReclaimsSlot_SoTheNextConnectionIsAccepted`). `Document/03-Reference/Configuration.md`·`Document/04-Guides/Security.md`·`README.md`·`skills/communication-tcp/SKILL.md`에 강등 동작을 명시했다.
+
 ## 2026-11-28 — TLS 채널 전달 실패 시 슬롯 회수 (COM-ARCH-001)
 
 `TcpListener.HandshakeTlsAsync`의 마지막 줄 `HandOff(CreateTrackedChannel(ssl, client.Client))`가 try 밖에 있어, 핸드셰이크 성공 직후 채널 생성/전달이 실패하면(예: 소켓이 먼저 닫혀 `TcpClient.Client`가 던지는 경우) `MaxConnections` 슬롯이 영구히 누수되고 예외는 fire-and-forget 태스크에 미관측으로 남았다. 이제 전달을 try로 감싸 실패를 Trace로 남기고, 채널이 만들어졌으면 그 Dispose 훅(슬롯 1회 회수)을, 만들어지지 않았으면 `SslStream`을 정리한 뒤 슬롯을 직접 되돌린다(이중 회수 없음). 회귀: `TcpTlsTests.TlsHandOffFailure_ReclaimsSlot_SoTheNextConnectionIsAccepted` — `MaxConnections=1` + `InjectHandOffFault` 시임으로 전달 실패를 주입하고 `ActiveConnectionCount`가 0으로 돌아온 뒤 다음 연결이 수락되는지 확인한다. 가드를 제거하면 이 테스트가 타임아웃으로 실패한다. `Document/03-Reference/Configuration.md`의 MaxConnections 절에 전달 실패도 슬롯을 반환한다는 계약을 명시했다.
