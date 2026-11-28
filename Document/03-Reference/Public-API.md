@@ -3,7 +3,7 @@ project: DS_Communication
 type: reference
 status: draft
 tags: [reference, api]
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # Public API
@@ -77,12 +77,22 @@ Task SendAndFlushAsync(object message, SendOptions? options = null, Cancellation
 void Disconnect();
 bool IsConnected();
 
+// 읽기 전용 집계(2026-11-29) — 기본 구현(DIM)은 0을 반환하므로 기존 구현체는 깨지지 않는다
+long SentCount { get; }
+long ReceivedCount { get; }
+long SendFailedCount { get; }
+long DroppedCount { get; }
+long PendingMessages { get; }
+long PendingBytes { get; }
+
 event EventHandler<DisconnectedEventArgs> Disconnected; // 세션당 1회 + 늦은 구독 즉시 재생(구독당 1회)
 // DisconnectedEventArgs.Reason: DisconnectReason { Local, Remote, Error, Timeout, FlowControl }
 // DisconnectedEventArgs.Exception? (Error·FlowControl·TCP 경로 Timeout일 때; RUDP 전송 끊김 통지는 null)
 ```
 
-**재접속 이벤트 없음.** 앱이 `Disconnected` 후 `ConnectAsync` + `new Session`.
+`Session.SessionId`(long)는 프로세스 전역 단조 증가 식별자다 — 계측 태그 `session_id`로 쓰이며, 앱 로깅 상관관계에도 쓸 수 있다.
+
+**재접속 이벤트 없음.** 재시도 루프는 `ReconnectingConnector<T>`가 제공하고, 세션 재수립·상태 재전송은 여전히 앱(DRPC) 몫이다 — 아래 § 재연결.
 
 ## 런타임 의미 (합의 2026-08-31)
 
@@ -264,8 +274,77 @@ interface IMessageConverter
 }
 ```
 
+## 재연결 — `ReconnectingConnector<T>` / `ReconnectPolicy` (2026-11-29)
+
+재연결 **정책·루프는 전송 계층(Shared) 소관**이다. 앱(DS_RPC 등)은 이 API를 소비만 한다. 세션 재수립·애플리케이션 상태 재전송 프로토콜은 범위 밖(앱 몫).
+
+```text
+public sealed record ReconnectPolicy
+{
+    TimeSpan InitialDelay { get; init; }   // 기본 250ms
+    TimeSpan MaxDelay { get; init; }       // 기본 30s — 지터 적용 후에도 절대 넘지 않는다
+    double   Multiplier { get; init; }     // 기본 2.0 (>= 1)
+    double   JitterFactor { get; init; }   // 기본 0.2 (0~1) — 지연의 ±비율
+    int?     MaxAttempts { get; init; }    // 기본 null = 무제한
+
+    TimeSpan NextDelay(int attempt, Random? random = null); // 순수 계산 — 같은 입력이면 같은 출력(결정적 난수 주입 가능)
+}
+
+public sealed class ReconnectingConnector<T> : IAsyncDisposable where T : IAsyncDisposable
+{
+    ReconnectingConnector(ReconnectPolicy? policy = null);   // null이면 ReconnectPolicy.Default
+
+    bool IsConnected { get; }
+    int  Attempt { get; }                                    // 연속 실패 횟수(성공 시 0으로 리셋)
+    event Action<ReconnectState>? StateChanged;              // Reconnecting | Reconnected | AttemptFailed | Stopped
+
+    Task<T?> ConnectAsync(Func<CancellationToken, Task<T>> connect, CancellationToken cancellationToken = default);
+}
+```
+
+계약:
+
+- **attempt 번호**: `NextDelay(0)`이 첫 재시도 지연이다 — `NextDelay(attempt)`는 `InitialDelay * Multiplier^attempt`를 상한·지터로 클램프한 값.
+- `connect` 델리게이트가 `null`을 반환하거나 예외를 던지면 실패로 보고 `NextDelay`만큼 **취소 가능한** 대기 후 재시도한다(대기 중 취소 → `Stopped`, 예외 없이 `null` 반환).
+- 성공 시 `Attempt = 0`, `IsConnected = true`, `Reconnected` 이벤트. 이전 연결은 반환하지 않는다 — 델리게이트가 소유권을 갖는다.
+- `StateChanged`의 `AttemptFailed`는 `ReconnectState.Reason`(`DisconnectReason`: `Timeout`/`Error`/`Local`)과 원인 예외를 담는다.
+- **동시 호출**: 진행 중인 루프가 있으면 새 루프를 만들지 않고 같은 Task를 돌려준다(단일 비행).
+- `DisposeAsync`는 대기 중이면 즉시 종료하고 예외를 흘리지 않는다. 보유 중인 연결(`T`)도 함께 Dispose한다.
+- `T`는 `IAsyncDisposable`이어야 한다 — 세션 계층(`IDisposable`)은 앱이 어댑터로 감싼다(Sandbox `Sandbox/Chat.RUDP` 예시).
+- **루프는 끊김을 스스로 감지하지 않는다** — 재시도는 `ConnectAsync`를 다시 호출할 때(또는 앱이 `Disconnected`를 받고 호출할 때) 시작된다.
+
+```csharp
+await using var reconnection = new ReconnectingConnector<MyTransport>(
+    new ReconnectPolicy { InitialDelay = TimeSpan.FromMilliseconds(250), MaxAttempts = 10 });
+
+MyTransport? connection = await reconnection.ConnectAsync(async ct =>
+{
+    if (!await connector.ConnectAsync(host, port, cancellationToken: ct)) throw new InvalidOperationException("connect failed");
+    return new MyTransport(connector.Channel!);   // 실패는 예외로 알린다(또는 null)
+});
+```
+
+## 관측성 — `Meter("Communication")`
+
+계측 이름·태그·구독 예시는 [[../03-Reference/Observability|Observability]]에 고정했다. `MessagePipeline`의 기존 카운터(`SentCount`/`SendFailedCount`/`DroppedCount`)는 그대로 두고 계측에 연결했다.
+
+```text
+MessagePipeline
+{
+    string? Transport { get; set; }   // "tcp" | "rudp" | "ipc" — 계측 태그
+    string? SessionId { get; set; }   // 계측 태그(활성 세션만)
+    long SentCount { get; }
+    long ReceivedCount { get; }
+    long SendFailedCount { get; }
+    long DroppedCount { get; }
+    long PendingMessages { get; }
+    long PendingBytes { get; }        // 예산 모드에서만 0이 아니다
+}
+```
+
 ## 관련
 
 - [[../04-Guides/Getting-Started|Getting-Started]]
+- [[../03-Reference/Observability|Observability]] — 계측 이름표·태그·구독 코드
 - [[Session]] · [[Handler]] · [[Pipeline]] · [[Channel]]
 - [[Implementation-Roadmap]] · [[../03-Reference/Configuration|Configuration]]

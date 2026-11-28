@@ -3,12 +3,24 @@ project: DS_Communication
 type: overview
 status: draft
 tags: [meta, changelog]
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # Changelog
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
+
+## 2026-11-29 — 관측성: `Meter("Communication")`/`ActivitySource` (COM-OBS-001)
+
+사용자가 **EventSource가 아닌 `System.Diagnostics.Metrics`** 를 선택함에 따라, 라이브러리 전체가 정적 인스턴스 **1개씩**만 쓰는 `Meter("Communication")`·`ActivitySource("Communication")`(`Source/Communication.Shared/Observability/CommunicationMetrics.cs`, 신설)로 계측을 노출한다. 모든 기록 지점은 태그를 만들기 전에 `Instrument.Enabled`를 검사하므로 리스너가 없으면 할당도 거의 없다. 계측 이름은 테스트·문서가 검사하는 계약: Counter `communication.messages.sent`/`.received`/`.send_failed`/`.dropped`(reason)/`.payload.bytes_sent`/`.payload.bytes_received`/`.connect.attempts`/`.connect.rejected`(reason)/`.handshakes.failed`(reason), UpDownCounter `communication.sessions.active`/`.queue.pending_messages`(direction)/`.queue.pending_bytes`(direction), Histogram `communication.handshake.duration`/`.send.duration`(ms). `MessagePipeline`의 기존 카운터(`SentCount`/`SendFailedCount`/`DroppedCount`, `MessagePipeline.cs:83-89`)를 그대로 계측에 연결하고 `ISession`/`Session`에 읽기 전용 집계 6종(기본 구현 DIM — 기존 구현체 비파괴)을 추가했다. 거절 계수는 `TcpListener`(MaxConnections·TLS 핸드셰이크), `IpcListener`, `RudpListener`(평문 기본키 fail-closed), `RudpNetHost`(not_server·max_connections·max_connections_per_ip·key_mismatch·handshake_limit·dtls_handshake)에 넣었고, 핸드셰이크 소요는 `TlsTlsOptions.AuthenticateAsync` 래퍼와 `RudpNetHost`가 기록한다(기존 `AuthenticateAsync` 본체는 `AuthenticateCoreAsync`로 이름만 바꿔 로직 불변). 부수적으로 netstandard2.1에 없는 `IsExternalInit`을 `Source/Communication.Shared/Compatibility/IsExternalInit.cs`(internal)로 보충하고 `System.Diagnostics.DiagnosticSource` 8.0.1을 Shared에 참조했다. 기존 `Trace` 호출은 **제거하지 않았다**. 회귀: `CommunicationMetricsTests` 10종 — 목록 고정(`MeterAndActivitySource_AreTheDocumentedSingleton`·`EveryDocumentedInstrument_IsPublished`)과 송신/수신 바이트(프레임 프리픽스 제외)·격리·드롭 사유·세션 게이지·송신 큐 게이지·거절 태그·히스토그램 활성화를 각각 검증한다(계측명을 바꾸면 실패). `Document/03-Reference/Observability.md`(신설)·`Public-API`·`Configuration`·`Getting-Started`·`README.md`·`skills/communication-shared/SKILL.md` 갱신.
+
+## 2026-11-29 — 재연결 정책·루프를 전송 계층으로 (COM-RECONN-001)
+
+"재접속은 앱 몫"이던 계약을 계층 결정에 따라 바꿨다: 재시도 **정책·루프는 `Communication.Shared.Reconnect`가 소유**하고 앱(DS_RPC/UniNet)은 소비만 한다(세션 재수립·앱 상태 재전송은 여전히 범위 밖). `ReconnectPolicy`(sealed record: `InitialDelay` 250ms·`MaxDelay` 30s·`Multiplier` 2.0·`JitterFactor` 0.2·`MaxAttempts` null)의 `NextDelay(attempt, random)`은 순수 계산으로, 지연을 상한으로 클램프한 뒤 지터를 적용하고 **다시 클램프**해 상한이 절대 넘지 않는다(잘못된 설정은 `ArgumentOutOfRangeException`). `ReconnectingConnector<T>`는 실패마다 취소 가능한 대기 후 재시도하고 성공 시 attempt를 0으로 리셋하며, `StateChanged`(`Reconnecting`/`Reconnected`/`AttemptFailed`(끊김 사유 `DisconnectReason` 포함)/`Stopped`)로 상태를 알리고, 동시 `ConnectAsync` 호출을 하나의 루프로 합치고(단일 비행), `DisposeAsync`는 30초 대기 중이라도 즉시 반환하며 예외를 흘리지 않는다(관측자 예외도 격리). `T`는 `IAsyncDisposable`이어야 하므로 `Sandbox/Chat.RUDP --client`는 세션을 `ClientConnection` 어댑터로 감싸 재연결 데모로 바꿨다(채팅 UX 불변). 회귀: `ReconnectPolicyTests` 13종(수열·상한·지터 경계·검증·결정적 난수) + `ReconnectingConnectorTests` 12종(MaxAttempts·취소·성공 후 리셋·동시 호출 1루프·Dispose 중 대기·관측자 격리) = 25. `Document/03-Reference/Configuration.md` §재접속 재작성·`Getting-Started` §4 재작성·`00-AI/CONTEXT.md`의 "재접속은 앱" 문장 정정.
+
+## 2026-11-29 — 송신 바이트 예산 `MessageQueueOptions.MaxPendingBytes` (COM-BUDGET-001)
+
+ADR 0014 구현 편차 4로 미뤄두었던 **R5 바이트 상한**을 구현했다. `MaxPendingBytes`(기본 **`null`** = 무제한 → 기본 동작 불변, `0`·음수 거부)를 설정하면 파이프라인이 송신 큐에 넣기 **전에** 직렬화 후 프레임 본문 길이를 예약(`Interlocked.Add`)하고, 예산을 넘기는 송신은 대기하지 않고 **격리**된다 — `SendAndFlushAsync`는 기존 거절 경로의 `SendRejectedException`으로 실패하고, 발사-망각 `SendAsync`는 그 메시지만 드롭되며 세션은 유지된다(`communication.messages.dropped{reason=budget}`·`communication.queue.pending_bytes{direction=send}` 갱신). 예약 반납은 송신 완료·거절·취소·Dispose·구독 실패 경로 모두에서 일어나 잔량이 음수가 되지 않는다(동시 송신 50건 경합 테스트). 예산 모드에서는 프레임 길이를 미리 알아야 하므로 직렬화가 호출자 스레드에서 일어난다(기본 모드는 종전대로 송신 루프 직렬화 — 동작 불변). RUDP는 LiteNetLib이 와이어 바이트를 노출하지 않으므로 **파이프라인 계상만** 한다(ADR 0014:89의 근거 유지, 문서에 한계 명시). 회귀: `MessageQueueBudgetTests` 8종 — 무제한 기본 불변·초과 거절+잔량 복구·직렬화 실패 예약 반납·동시 경합 잔량 정확·Dispose 시 전액 반납·거절이 후속 송신을 오염시키지 않음. `ADR 0014` 구현 편차 4에 완료 표기, `Configuration`·`Observability`·`skills/communication-shared/SKILL.md`에 옵션·한계 반영.
 
 ## 2026-11-28 — TLS 1.3 미지원 OS에서 기본 집합 자동 강등 (COM-SEC-001)
 

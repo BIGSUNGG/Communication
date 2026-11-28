@@ -3,7 +3,7 @@ project: DS_Communication
 type: reference
 status: draft
 tags: [reference, configuration]
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # Configuration
@@ -16,6 +16,7 @@ updated: 2026-11-28
 | ------ | ------ | ------------ |
 | `MaxPendingMessages` | 송신/Handler 큐 백프레셔 상한; 도달 시 **비동기 대기** — 메시지 단위 채널(RUDP) 경로는 슬롯 대기(메시지 보유)까지 동일 상한으로 강제하고 초과 시 **흐름 제어 단절**(`FlowControl`) | `10_000` |
 | `MaxPendingReceiveBytes` | **신규(2026-11-10)** — 수신 디스패치 큐의 **바이트 상한**(기본 32MB). `MaxPendingMessages`는 개수만 제한하므로 큰 메시지 10,000건이 수십 GB가 될 수 있다. 초과 시 `FlowControl` 단절(fail-closed) | `32MB` — **적용 범위**: 메시지 지향 채널(RUDP). 바이트 스트림 채널(TCP·IPC)은 수신 루프가 디스패치를 인라인 대기하므로 큐 깊이가 1을 넘지 않고, 피어는 읽기를 멈춰 자연히 감속된다. |
+| `MaxPendingBytes` | **신규(2026-11-29)** — **송신** 큐의 바이트 예산(직렬화 후 프레임 바디 길이 합). 큐에 넣기 **전에** 예약하고, 예산을 넘기는 송신은 대기하지 않고 **격리**된다 — `SendAndFlushAsync`는 `SendRejectedException`을 던지고, 발사-망각 `SendAsync`는 그 메시지만 드롭되며 세션은 유지된다. 예약·반납은 인터락 회계라 동시 송신에서도 잔량이 음수가 되지 않는다. `null`(무제한)·`0` 이하 거부. **비용**: 예산 모드에서는 직렬화가 호출자 스레드에서 일어나 프레임 길이를 미리 알 수 있어야 한다(기본 모드는 지금처럼 송신 루프에서 직렬화 — 동작 불변). `FrameTimeout`·`MaxFrameLength`와 함께 쓰면 1프레임 상한을 넘는 예약이 불가능해 사실상 무의미 | `null`(무제한) |
 | `InlineDispatch` | `true`면 수신 경로 즉시 디스패치(느린 핸들러가 수신 차단) — **단, 메시지 단위 채널(RUDP) 경로에서는 무시**된다(수신 콜백이 세션 간 공유 폴링 스레드에서 실행되므로 항상 큐 디스패치 강제) | `false` (내부 큐) |
 | `CoalesceLimitBytes` | 바이트 채널 송신 시 한 번의 write로 묶는 배치 상한(바이트); 상한 도달 시 즉시 전송 — 배치는 상한 후 최대 1프레임 초과 허용 | `65_536` |
 | `FrameTimeout` | 수신 프레임 완료 마감(슬로로리스 방어). 프레임의 **첫 바이트 도착 순간** 시작, 마감 내 미완성 시 `DisconnectReason.Timeout` 단절. 완전 유휴 연결(바이트 0)은 대상 아님 — 하트비트는 앱 책임. `null`/`TimeSpan.Zero`로 비활성화 | `30초` |
@@ -134,13 +135,32 @@ updated: 2026-11-28
 
 `MaxInstances` 기본이 1이 아니라 무제한인 이유: netstandard2.1에는 `PipeOptions.FirstPipeInstance`가 없어 이름 선점(anti-squat)을 원자적으로 할 수 없고, 기본 1로 두면 다중 클라이언트 IPC 서버가 직렬화된다. 이름 선점 공백은 앱 핸드셰이크(공유 비밀·피어 계정 확인)로 매우는 것을 전제한다 — [[../04-Guides/Security|Security]].
 
-## 재접속
+## 재접속 (2026-11-29)
 
-라이브러리 옵션 없음. 앱이 `Disconnected` 후 Connect + 새 Session. [[../04-Guides/Getting-Started|Getting-Started]] § 재접속.
+재연결 **정책·루프는 라이브러리 소관**이다(`Communication.Shared.Reconnect`) — 앱이 재시도 수열을 직접 돌리지 않는다. 세션 재수립·애플리케이션 상태 재전송은 여전히 앱(DRPC) 몫이다.
+
+| 멤버 | 설명 | 기본 |
+| ------ | ------ | ------ |
+| `ReconnectPolicy.InitialDelay` | 첫 재시도 지연. 0 이하 거부 | `250ms` |
+| `ReconnectPolicy.MaxDelay` | 지연 상한 — **지터 적용 후에도** 이 값을 넘지 않는다. `InitialDelay`보다 작으면 거부 | `30s` |
+| `ReconnectPolicy.Multiplier` | 지수 계수(1 이상). `NextDelay(attempt)` = `InitialDelay * Multiplier^attempt`를 상한·지터로 클램프 | `2.0` |
+| `ReconnectPolicy.JitterFactor` | 지터 비율(0~1). 지연에 `±JitterFactor` 범위의 균등 난수를 곱한다. 0이면 결정적 | `0.2` |
+| `ReconnectPolicy.MaxAttempts` | 연속 실패 허용 횟수. 초과 시 `Stopped` 이벤트 후 `null` 반환. `null` = 무제한 | `null` |
+
+`ReconnectingConnector<T>.ConnectAsync(connect, ct)`는 실패마다 `NextDelay`만큼 **취소 가능한** 대기 후 재시도하고, 성공 시 `Attempt`를 0으로 리셋한다. 진행 중 루프가 있으면 새 루프를 만들지 않는다(단일 비행). `DisposeAsync`는 대기 중이어도 즉시 반환하며 예외를 흘리지 않는다 — 상세 계약·예시는 [[../03-Reference/Public-API|Public-API]] § 재연결.
+
+```csharp
+await using var reconnection = new ReconnectingConnector<ClientConnection>(new ReconnectPolicy { MaxAttempts = 5 });
+reconnection.StateChanged += state => logger.LogInformation("{Phase} attempt={Attempt} reason={Reason}", state.Phase, state.Attempt, state.Reason);
+ClientConnection? connection = await reconnection.ConnectAsync(async ct => { /* 연결 실패는 예외로 */ });
+```
+
+`ReconnectingConnector`는 **끊김을 스스로 감지하지 않는다** — 세션의 `Disconnected`를 받은 앱이 `ConnectAsync`를 다시 호출해야 루프가 시작된다. `Sandbox/Chat.RUDP --client`가 이 형태의 최소 예시다.
 
 ## 관련
 
 - [[../03-Reference/Public-API|Public-API]]
+- [[../03-Reference/Observability|Observability]] — 계측 이름표·태그
 - [[0003-connection-lifecycle-options]]
 - [[../05-Decisions/0007-rudp-three-way-split-and-polling|0007-rudp-three-way-split-and-polling]]
 - [[../03-Reference/Packages|Packages]]

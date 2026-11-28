@@ -134,7 +134,8 @@ Runnable end-to-end samples live in [`Sandbox/Chat.TCP`](Sandbox/Chat.TCP/) and 
 - Connectors/listeners only open channels (`ConnectAsync` → `bool`, then `Channel`; `Accepted` event). The **application creates every session** (`new TcpSession(channel, converter, handlerFactory)`), injecting converter, handler factory, and queue options (ADR 0006).
 - Disconnect is observed through exactly one event: `Session.Disconnected` with `DisconnectReason` — `Local`, `Remote`, `Error`, `Timeout`, or `FlowControl` (plus `DisconnectedEventArgs.Exception` where applicable). Fires exactly once per session; a subscriber added after the disconnect is replayed once immediately, so late subscription can never miss it. Subscriber exceptions are isolated.
 - `session.Disconnect()` and `Dispose()` produce `Disconnected(Local)`. Sending on a disconnected (or not-yet-attached) session returns an already-faulted `Task` — it never throws synchronously and never silently drops.
-- **No reconnect, no heartbeat.** After `Disconnected`, the app reconnects (`ConnectAsync` + a new session; on the server side, a fresh session per accept) and implements ping/keep-alive at the application level. TCP keep-alive is **on by default** (60 s idle, 15 s interval, 4 retries) so the OS reaps dead peers; a live-but-idle connection is unaffected, and keep-alive says nothing about application health.
+- **No heartbeat.** After `Disconnected`, the app creates a new session and implements ping/keep-alive at the application level; the *retry policy* (backoff, jitter, cap, attempt limit) is the library's job — see [Reconnect policy](#reconnect-policy). TCP keep-alive is **on by default** (60 s idle, 15 s interval, 4 retries) so the OS reaps dead peers; a live-but-idle connection is unaffected, and keep-alive says nothing about application health.
+- **Read-only aggregates on the session** — `ISession.SentCount`, `ReceivedCount`, `SendFailedCount`, `DroppedCount`, `PendingMessages`, `PendingBytes` (default interface implementations returning 0, so custom `ISession` implementations keep compiling). Same numbers drive the metrics below.
 
 ### Serialization injection (`IMessageConverter`)
 
@@ -152,6 +153,7 @@ Runnable end-to-end samples live in [`Sandbox/Chat.TCP`](Sandbox/Chat.TCP/) and 
 ### Send queue, backpressure, and coalesce batching
 
 - Sends are queued; at `MessageQueueOptions.MaxPendingMessages` (default **10,000**) the sender asynchronously waits for space — no drops, no exceptions.
+- **`MessageQueueOptions.MaxPendingBytes`** (default **`null`** = unlimited, behavior unchanged) caps the *serialized* bytes sitting in the send queue. Reserving happens before the message enters the queue, so an over-budget send is isolated instead of waited for: `SendAndFlushAsync` throws `SendRejectedException`, fire-and-forget `SendAsync` drops just that message, and the session stays connected. Accounting is interlocked — concurrent senders never leave the residual negative, and completion/rejection/dispose/subscribe-failure paths all release their reservation. Budget mode serializes on the caller's thread (the byte cost must be known up front); RUDP still measures only the pipeline payload, since LiteNetLib does not expose wire bytes.
 - Byte-channel sends are coalesced: queued frames are batched into a single channel write up to `CoalesceLimitBytes` (default **65,536** bytes; a batch may overshoot by at most one frame).
 - A failing serialization or length check isolates only that item — its `SendAndFlushAsync` faults, slots are returned, and the send loop keeps running. A send failure never tears down the session.
 - **`MessagePipeline.SendFailed`** (`EventHandler<SendFailureEventArgs>`, `args.Error`) reports each isolated outbound message — serialization failure, empty/over-limit payload, or a transport refusal (e.g. the RUDP per-peer reliable queue at its cap). Without it a fire-and-forget `SendAsync` failure is invisible; `SentCount`, `SendFailedCount`, and `DroppedCount` expose the same picture as counters.
@@ -163,6 +165,18 @@ Runnable end-to-end samples live in [`Sandbox/Chat.TCP`](Sandbox/Chat.TCP/) and 
 - Message channels: payloads arrive with boundaries preserved (no framer); the transport callback only copies the payload into a pooled buffer and deserialization runs on the per-session dispatch worker, so a slow converter no longer blocks the RUDP polling thread. The over-limit pending-receive guard force-closes with `DisconnectReason.FlowControl` instead of accumulating without bound.
 - Deserialized messages go to your `IMessageHandler`. Handlers are synchronous (`void HandleMessage(object)`); `MessageHandler` provides concurrent-safe `Register<T>()` and falls back to the most specific registered base type/interface. Handler exceptions are traced and isolated — the receive loop survives.
 - `MessageQueueOptions.InlineDispatch` (default `false`) runs handlers directly on the receive loop for hot paths; the message-channel (RUDP) path always queues because receive callbacks share the transport's polling thread.
+
+### Reconnect policy (`ReconnectingConnector<T>`, 2026-11-29)
+
+- `ReconnectPolicy` is a value record: `InitialDelay` (**250 ms**), `MaxDelay` (**30 s**), `Multiplier` (**2.0**), `JitterFactor` (**0.2**), `MaxAttempts` (**`null`** = unlimited). `NextDelay(attempt, random)` is a pure function — capped, jittered, clamped again so the cap is a hard ceiling — and rejects invalid policies with `ArgumentOutOfRangeException`.
+- `ReconnectingConnector<T>` owns the retry loop: waits a cancellable `NextDelay` per failure, resets `Attempt` to 0 on success, reports `StateChanged` (`Reconnecting` / `Reconnected` / `AttemptFailed` with `DisconnectReason` / `Stopped`), returns `null` on cancellation or `MaxAttempts` exhaustion, collapses concurrent `ConnectAsync` calls onto one loop, and `DisposeAsync` exits a 30-second wait immediately without throwing.
+- Out of scope by design: session re-establishment and application-state resend — those remain the app's (DS_RPC's) protocol. `Sandbox/Chat.RUDP --client` is the working example.
+
+### Observability (`Meter("Communication")`, 2026-11-29)
+
+- One static `Meter("Communication")` and one `ActivitySource("Communication")` for the whole library (not `EventSource`). Instruments are checked with `Instrument.Enabled` before any tag is built, so a process with no listener pays essentially nothing.
+- Counters for messages/payload bytes/connect attempts/connect rejections/handshake failures, up-down counters for active sessions and queue depth (`direction=send|receive`), histograms for handshake and send duration. Tags: `transport` (`tcp`/`rudp`/`ipc`), `session_id` (active sessions only), `reason`, `direction`.
+- Existing `Trace` calls stay — metrics are an additional layer, not a replacement. Full instrument table, tag rules, and `MeterListener` / OpenTelemetry snippets: [Document/03-Reference/Observability.md](Document/03-Reference/Observability.md).
 
 ### Flow control
 
@@ -189,8 +203,9 @@ Details: [Document/04-Guides/Security.md](Document/04-Guides/Security.md) · TCP
 | [RUDP.md](RUDP.md) | RUDP usage and behavior — delivery methods, options, polling thread model, DTLS, full example |
 | [Document/03-Reference/Public-API.md](Document/03-Reference/Public-API.md) | Full public API contract |
 | [Document/03-Reference/Configuration.md](Document/03-Reference/Configuration.md) | Every option and default |
+| [Document/03-Reference/Observability.md](Document/03-Reference/Observability.md) | Metrics — every instrument name, tags, `MeterListener`/OpenTelemetry subscription, RUDP byte-accounting limits |
 | [Document/02-Architecture/Overview.md](Document/02-Architecture/Overview.md) | Architecture — layers, channels, pipeline ([Session](Document/02-Architecture/Session.md), [Pipeline](Document/02-Architecture/Pipeline.md), [Channel](Document/02-Architecture/Channel.md), [Handler](Document/02-Architecture/Handler.md)) |
-| [Document/04-Guides/Getting-Started.md](Document/04-Guides/Getting-Started.md) | More usage patterns (keep-alive, reconnect loop, heartbeat) |
+| [Document/04-Guides/Getting-Started.md](Document/04-Guides/Getting-Started.md) | More usage patterns (reconnect policy, metrics subscription, keep-alive, heartbeat) |
 | [Document/04-Guides/Security.md](Document/04-Guides/Security.md) | Converter safety constraints and production checklist |
 | [Document/05-Decisions/](Document/05-Decisions/) | ADRs 0001–0014 — why the stack is shaped this way |
 

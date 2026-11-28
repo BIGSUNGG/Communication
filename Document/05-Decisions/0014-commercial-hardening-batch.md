@@ -10,7 +10,7 @@ updated: 2026-11-10
 
 ## Status
 
-stable (2026-11-10) — 배치 구현 완료. `dotnet test -c Release` 187 통과. 설계와 달라진 부분은 아래 `구현 편차`에 남겼다. 항목별 해결·잔여 판정은 [[../_meta/Changelog|Changelog]] 2026-11-10 섹션을 본다.
+stable (2026-11-10) — 배치 구현 완료. `dotnet test -c Release` 187 통과. 설계와 달라진 부분은 아래 `구현 편차`에 남겼다. 항목별 해결·잔여 판정은 [[../_meta/Changelog|Changelog]] 2026-11-10 섹션을 본다. 구현 편차 4(R5 바이트 상한)는 2026-11-29 라운드 2에서 구현 완료(`COM-BUDGET-001`).
 
 ## Context
 
@@ -86,7 +86,7 @@ stable (2026-11-10) — 배치 구현 완료. `dotnet test -c Release` 187 통�
 1. **IPC 이름 선점(anti-squat) 불가** — R19는 `MaxInstances=1` + `PipeOptions.FirstPipeInstance`로 이름을 원자적으로 선점하는 계획이었지만, **`FirstPipeInstance`가 netstandard2.1에 없다**. 대신 (a) `IpcListenerOptions.CurrentUserOnly = true`(Windows, 같은 계정만 접속) + (b) 앱 핸드셰이크(공유 비밀·피어 계정 확인)로 이름 선점·스푸핑 위험을 메운다. `MaxInstances` 기본은 **무제한(`-1`)** — 1로 두면 다중 클라이언트 IPC 서버가 직렬화되어 옵트인이 아닌 제약이 된다.
 2. **R13(핸드셰이크 `SecureRandom` 캐싱) 이연** — 설계는 서버 인스턴스당 1회 생성·재사용이었지만, **BouncyCastle이 `SecureRandom`의 스레드 안전성을 문서로 보장하지 않고** 인스턴스가 핸드셰이크 종료 후에도 TLS crypto 객체 안에서 살아남아 동시 접근이 생길 수 있다. 안전한 공유는 전송 계층 차원의 대여·반납 훅을 전제로 하므로 이 배치에서는 보류하고 **잔여**로 둔다(이유는 코드에 기록).
 3. **DTLS 봉투 상한** — 설계의 `RudpTlsOptions.MaxMessageLength` 이름 대신 `MaxReassembledMessageLength`(기본 4MB, 최대 64MB)로 공개했고 `RudpTlsChannel`이 이를 강제한다(초과 시 fail-closed). `MessageQueueOptions.MaxFrameLength`를 올릴 때는 이 값과 `MaxFragmentsCount`를 함께 올려야 한다.
-4. **R5의 바이트 상한 미구현** — 설계는 `MessageQueueOptions.MaxPendingBytes`(직렬화 바이트 상한)였으나, 이 배치에서는 **피어별 신뢰 큐 패킷 수**(`MaxPendingReliablePackets` = 2048)와 `SendFailed` 관측으로만 봉쇄했다. LiteNetLib이 바이트를 노출하지 않는 것이 직접 이유이며, 파이프라인 공통 바이트 예산은 남은 작업이다.
+4. **R5의 바이트 상한 미구현 → 2026-11-29 구현 완료** — 설계는 `MessageQueueOptions.MaxPendingBytes`(직렬화 바이트 상한)였으나 이 배치 당시에는 **피어별 신뢰 큐 패킷 수**(`MaxPendingReliablePackets` = 2048)와 `SendFailed` 관측으로만 봉쇄했고, LiteNetLib이 바이트를 노출하지 않는 것이 직접 이유였다. 이후 **파이프라인 공통 송신 바이트 예산**으로 구현했다(라운드 2, `COM-BUDGET-001`): 기본 `null`(무제한, 동작 불변), 예산 초과 송신은 `SendRejectedException`으로 격리되고 인터락 회계로 잔량이 음수가 되지 않는다. RUDP는 여전히 LiteNetLib이 와이어 바이트를 노출하지 않으므로 **파이프라인 계상만** 하며, 이 한계는 [[../03-Reference/Observability|Observability]]·`Configuration`에 명시했다. `MaxPendingReliablePackets`는 그대로 유지된다(둘은 다른 계층의 상한).
 
 ## 관련
 

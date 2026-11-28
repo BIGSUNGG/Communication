@@ -45,6 +45,7 @@ public sealed class MessagePipeline : IDisposable
     private long _sendFailedCount;
     private long _droppedCount;
     private long _receivedCount;
+    private long _pendingSendBytes;    // serialized bytes reserved by MaxPendingBytes — always 0 when the budget is unset
     private int _pendingSendMessages;  // queued but not yet written or isolated — basis for the pending_messages gauge
     private long _pendingReceiveBytes; // bytes held in the dispatch queue — the byte counterpart of MaxPendingMessages
 
@@ -98,10 +99,11 @@ public sealed class MessagePipeline : IDisposable
     public long PendingMessages => Volatile.Read(ref _pendingSendMessages);
 
     /// <summary>
-    /// Serialized payload bytes queued for sending. Send-queue byte accounting is not tracked yet, so this
-    /// is always <c>0</c> — the count-based <see cref="PendingMessages"/> is the usable signal.
+    /// Serialized payload bytes queued for sending but not yet written to the transport or isolated.
+    /// Always <c>0</c> unless <see cref="MessageQueueOptions.MaxPendingBytes"/> is set (the size of a queued
+    /// message is only known when the budget forces serialization at enqueue time).
     /// </summary>
-    public long PendingBytes => 0;
+    public long PendingBytes => Interlocked.Read(ref _pendingSendBytes);
 
     /// <summary>Transport label used only for metric tags (<c>tcp</c>/<c>rudp</c>/<c>ipc</c>) — <c>null</c> for a standalone pipeline.</summary>
     public string? Transport { get; set; }
@@ -224,7 +226,18 @@ public sealed class MessagePipeline : IDisposable
         if (message is null) throw new ArgumentNullException(nameof(message));
         if (_stopped != 0) throw new InvalidOperationException("Cannot send: the pipeline has stopped.");
 
-        PendingSend pending = new(message, options, flush);
+        PendingSend pending;
+        if (_options.MaxPendingBytes is { } budget)
+        {
+            if (!TryPrepareBudgetedSend(message, options, flush, budget, out pending))
+            {
+                return; // the message was isolated — the session stays connected
+            }
+        }
+        else
+        {
+            pending = new PendingSend(message, options, flush, null, 0);
+        }
 
         try
         {
@@ -232,15 +245,18 @@ public sealed class MessagePipeline : IDisposable
         }
         catch (OperationCanceledException)
         {
+            ReleaseBudgetedSend(pending);
             throw new InvalidOperationException("Cannot send: the pipeline has stopped.");
         }
         catch (ObjectDisposedException)
         {
+            ReleaseBudgetedSend(pending);
             throw new InvalidOperationException("Cannot send: the pipeline has stopped.");
         }
 
         if (_stopped != 0)
         {
+            ReleaseBudgetedSend(pending);
             try
             {
                 _sendSlots.Release();
@@ -313,8 +329,21 @@ public sealed class MessagePipeline : IDisposable
                 writer.GetSpan(LengthPrefixFramer.HeaderSize);
                 writer.Advance(LengthPrefixFramer.HeaderSize);
 
-                _converter.Serialize(item.Message, writer);
-                int payloadLength = writer.WrittenCount - frameStart - LengthPrefixFramer.HeaderSize;
+                int payloadLength;
+                if (item.Payload is { } prepared)
+                {
+                    // Budget mode — serialized at enqueue time (the byte cost must be known before the
+                    // message can enter the queue), so only a copy is left here.
+                    prepared.AsSpan(0, item.PayloadBytes).CopyTo(writer.GetSpan(item.PayloadBytes));
+                    writer.Advance(item.PayloadBytes);
+                    payloadLength = item.PayloadBytes;
+                }
+                else
+                {
+                    _converter.Serialize(item.Message, writer);
+                    payloadLength = writer.WrittenCount - frameStart - LengthPrefixFramer.HeaderSize;
+                }
+
                 ValidatePayloadLength(payloadLength);
                 BinaryPrimitives.WriteInt32LittleEndian(writer.GetWritableSpan().Slice(frameStart), payloadLength);
             }
@@ -390,14 +419,22 @@ public sealed class MessagePipeline : IDisposable
                     ReadOnlyMemory<byte> payload;
                     try
                     {
-                        _converter.Serialize(item.Message, writer);
+                        if (item.Payload is { } prepared)
+                        {
+                            // Budget mode — serialized at enqueue time.
+                            payload = new ReadOnlyMemory<byte>(prepared, 0, item.PayloadBytes);
+                        }
+                        else
+                        {
+                            _converter.Serialize(item.Message, writer);
 
-                        // Empty payload / over limit — enforce the same contract as the receiver
-                        // (reject before deserialization) at send time, so this item is isolated
-                        // locally instead of the peer dropping the connection (same validation
-                        // as the byte path).
-                        ValidatePayloadLength(writer.WrittenCount);
-                        payload = writer.WrittenMemory;
+                            // Empty payload / over limit — enforce the same contract as the receiver
+                            // (reject before deserialization) at send time, so this item is isolated
+                            // locally instead of the peer dropping the connection (same validation
+                            // as the byte path).
+                            ValidatePayloadLength(writer.WrittenCount);
+                            payload = writer.WrittenMemory;
+                        }
                     }
                     catch (Exception e)
                     {
@@ -828,11 +865,78 @@ public sealed class MessagePipeline : IDisposable
     }
 
     /// <summary>
+    /// Budget mode: serializes before enqueueing (the byte cost must be known before the message can enter
+    /// the queue), reserves <see cref="MessageQueueOptions.MaxPendingBytes"/>, and isolates the message when
+    /// the reservation would exceed it.
+    /// </summary>
+    /// <returns><c>false</c> when the message was isolated instead of queued.</returns>
+    private bool TryPrepareBudgetedSend(object message, SendOptions? options, TaskCompletionSource<bool>? flush, long budget, out PendingSend pending)
+    {
+        pending = default;
+        byte[] payload;
+        int length;
+        try
+        {
+            using PooledBufferWriter writer = new();
+            _converter.Serialize(message, writer);
+            length = writer.WrittenCount;
+            ValidatePayloadLength(length);
+            payload = ArrayPool<byte>.Shared.Rent(length);
+            writer.WrittenSpan.CopyTo(payload);
+        }
+        catch (Exception e)
+        {
+            // Same isolation contract as the send loop: one unserializable message never kills the session.
+            flush?.TrySetException(e);
+            ReportIsolatedSend(e);
+            return false;
+        }
+
+        long reserved = Interlocked.Add(ref _pendingSendBytes, length);
+        if (reserved > budget)
+        {
+            Interlocked.Add(ref _pendingSendBytes, -length);
+            ArrayPool<byte>.Shared.Return(payload);
+            SendRejectedException rejection = new(
+                $"Refusing to queue {length} bytes: {reserved} pending bytes would exceed the send budget of {budget}.");
+            flush?.TrySetException(rejection);
+            ReportIsolatedSend(rejection);
+            CommunicationMetrics.RecordDropped("budget", Transport, SessionId);
+            return false;
+        }
+
+        CommunicationMetrics.RecordQueueBytes(length, CommunicationMetrics.SendDirection, Transport, SessionId);
+        pending = new PendingSend(message, options, flush, payload, length);
+        return true;
+    }
+
+    /// <summary>Returns the reserved budget of a send that never entered the queue.</summary>
+    private void ReleaseBudgetedSend(PendingSend item)
+    {
+        if (item.Payload is not { } payload)
+        {
+            return;
+        }
+
+        Interlocked.Add(ref _pendingSendBytes, -item.PayloadBytes);
+        CommunicationMetrics.RecordQueueBytes(-item.PayloadBytes, CommunicationMetrics.SendDirection, Transport, SessionId);
+        ArrayPool<byte>.Shared.Return(payload);
+    }
+
+    /// <summary>
     /// Retires one send item's queue accounting — sent, isolated, or drained. Called exactly once per
-    /// dequeued item (each item leaves the queue through one of those paths).
+    /// dequeued item (each item leaves the queue through one of those paths), and returns the budget
+    /// payload rental with it.
     /// </summary>
     private void FinishSendItem(PendingSend item)
     {
+        if (item.Payload is { } payload)
+        {
+            Interlocked.Add(ref _pendingSendBytes, -item.PayloadBytes);
+            CommunicationMetrics.RecordQueueBytes(-item.PayloadBytes, CommunicationMetrics.SendDirection, Transport, SessionId);
+            ArrayPool<byte>.Shared.Return(payload);
+        }
+
         Interlocked.Decrement(ref _pendingSendMessages);
         CommunicationMetrics.RecordQueueMessages(-1, CommunicationMetrics.SendDirection, Transport, SessionId);
     }
@@ -879,16 +983,24 @@ public sealed class MessagePipeline : IDisposable
 
     private readonly struct PendingSend
     {
-        public PendingSend(object message, SendOptions? options, TaskCompletionSource<bool>? flush)
+        public PendingSend(object message, SendOptions? options, TaskCompletionSource<bool>? flush, byte[]? payload, int payloadBytes)
         {
             Message = message;
             Options = options;
             Flush = flush;
+            Payload = payload;
+            PayloadBytes = payloadBytes;
         }
 
         public object Message { get; }
         public SendOptions? Options { get; }
         public TaskCompletionSource<bool>? Flush { get; }
+
+        /// <summary>Serialized payload rented from the array pool — set only in budget mode (<see cref="MessageQueueOptions.MaxPendingBytes"/>).</summary>
+        public byte[]? Payload { get; }
+
+        /// <summary>Payload length in <see cref="Payload"/> (the rented array may be longer).</summary>
+        public int PayloadBytes { get; }
     }
 
     /// <summary>

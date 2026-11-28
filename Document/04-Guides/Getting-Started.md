@@ -3,7 +3,7 @@ project: DS_Communication
 type: guide
 status: draft
 tags: [guide, usage, examples]
-updated: 2026-09-09
+updated: 2026-11-29
 ---
 
 # Getting Started — 사용 예시
@@ -72,42 +72,68 @@ listener.Accepted += channel =>
 listener.Start(options);
 ```
 
-## 4. 앱 재접속 (라이브러리 기능 아님)
+## 4. 재접속 — `ReconnectingConnector<T>` (2026-11-29)
 
-클라이언트·서버 모두 **끊기면 새 Session**. 서버는 토큰으로 같은 유저에 새 Session을 붙인다.
+**재시도 수열(백오프·지터·상한)은 라이브러리 소관**이다(`Communication.Shared.Reconnect`). 끊기면 새 Session을 만드는 것은 그대로지만, “얼마나 기다려 재시도할지”를 앱이 직접 쓰지 않는다. 세션 재수립·상태 재전송은 여전히 앱 몫이다.
 
 ```csharp
+using Communication.Shared.Reconnect;
+using Communication.Shared.Sessions;
+
 async Task RunClientAsync(CancellationToken ct)
 {
-    while (!ct.IsCancellationRequested)
+    await using var reconnection = new ReconnectingConnector<TcpSession>(
+        new ReconnectPolicy { InitialDelay = TimeSpan.FromMilliseconds(250), MaxDelay = TimeSpan.FromSeconds(30) });
+
+    reconnection.StateChanged += state =>
+        Console.WriteLine($"{state.Phase} attempt={state.Attempt} reason={state.Reason} next={state.NextDelay}");
+
+    // 델리게이트는 “연결 + 세션 생성”을 한 번에 하고, 실패는 예외로 알린다.
+    TcpSession? session = await reconnection.ConnectAsync(async token =>
     {
         var connector = new TcpConnector();
-        if (!await connector.ConnectAsync(host, port, options, ct))
-        {
-            await Task.Delay(TimeSpan.FromSeconds(2), ct);
-            continue;
-        }
+        if (!await connector.ConnectAsync(host, port, options, token))
+            throw new IOException("connect failed");
 
-        var session = new TcpSession(connector.Channel!, converter, s => new ChatHandler(s));
-        var tcs = new TaskCompletionSource<DisconnectReason>();
+        return new TcpSession(connector.Channel!, converter, s => new ChatHandler(s));
+    }, ct);
 
-        session.Disconnected += (_, e) => tcs.TrySetResult(e.Reason);
+    if (session is null) return; // 취소·MaxAttempts 소진
 
-        await session.SendAsync(new ChatMessage { Text = "hello" });
-        // ... 채팅 루프 ...
+    var disconnect = new TaskCompletionSource<DisconnectReason>(TaskCreationOptions.RunContinuationsAsynchronously);
+    session.Disconnected += (_, e) => disconnect.TrySetResult(e.Reason);
+    await session.SendAsync(new ChatMessage { Text = "hello" });
+    // ... 채팅 루프 ...
 
-        var reason = await tcs.Task;
-        session.Dispose();
-
-        if (reason == DisconnectReason.Local)
-            break; // 사용자 종료 — 재접속 안 함
-
-        await Task.Delay(TimeSpan.FromSeconds(2), ct); // backoff
-    }
+    if (await disconnect.Task == DisconnectReason.Local) return; // 사용자 종료 — 재접속 안 함
+    // 끊겼으면 재connection.ConnectAsync(델리게이트, ct)를 다시 호출해 재시도 루프를 시작한다.
 }
 ```
 
+- `ConnectAsync`는 **한 번의 재시도 수열**을 돌린다 — 성공(`Reconnected`) 또는 `MaxAttempts` 소진·취소(`Stopped`)로 끝난다. 끊긴 뒤 다시 부르면 `Attempt`가 0에서 새로 시작한다.
+- 실패마다 `ReconnectPolicy.NextDelay(attempt)`만큼 취소 가능한 대기 — 지연은 상한(`MaxDelay`)으로 클램프한 뒤 지터를 적용하고 **다시 클램프**한다(상한 초과 없음).
+- `T`는 `IAsyncDisposable`이어야 한다. 세션 타입이 `IDisposable`이면 얇은 어댑터로 감싼다 — `Sandbox/Chat.RUDP`의 `ClientConnection` 참고.
+- `DisposeAsync`는 30초 대기 중이라도 즉시 반환하고 예외를 흘리지 않는다.
+
 서버 측: Accept → Session B 생성 → 첫 메시지에 `reconnectToken` → 앱 `PlayerRegistry`에서 유저에 Session B 장착, Session A 정리.
+
+## 4-1. 관측성 — Meter 구독
+
+라이브러리는 `Meter("Communication")` 하나로 세션·큐·핸드셰이크 지표를 노출한다(EventSource 아님). 구독하지 않으면 계측 비용은 0에 가깝다.
+
+```csharp
+using System.Diagnostics.Metrics;
+
+var listener = new MeterListener
+{
+    InstrumentPublished = (instrument, l) => { if (instrument.Meter.Name == "Communication") l.EnableMeasurementEvents(instrument); },
+};
+listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+    Console.WriteLine($"{instrument.Name} += {value} ({string.Join(",", tags.ToArray().Select(t => $"{t.Key}={t.Value}"))})"));
+listener.Start();
+```
+
+계측 이름·태그·의미 전체는 [[../03-Reference/Observability|Observability]]. 계측을 구독하지 않아도 `ISession.SentCount`·`PendingBytes` 같은 **읽기 전용 집계**를 직접 읽을 수 있다.
 
 ## 5. RUDP
 

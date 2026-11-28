@@ -15,6 +15,7 @@ public sealed class MessageQueueOptions
     private int _initialReceiveBufferSize = 16 * 1024;
     private TimeSpan? _idleTimeout;
     private long _maxPendingReceiveBytes = 32L * 1024 * 1024;
+    private long? _maxPendingBytes;
 
     /// <summary>
     /// Backpressure cap for the send queue. When the cap is reached, sends await asynchronously
@@ -164,8 +165,10 @@ public sealed class MessageQueueOptions
     /// disconnect. Default 32MB.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is not positive.</exception>
-    /// Byte-stream channels (TCP/IPC) are exempt: their receive loop awaits dispatch inline, so at most
-    /// one message is pending and the peer is slowed by not reading.
+    /// <para>
+    /// <b>Receive-side exemption:</b> byte-stream channels (TCP/IPC) never build a receive backlog — their receive loop awaits dispatch inline, so at most one message is pending and the peer is slowed by not reading.
+    /// </para>
+    /// <seealso cref="MaxPendingBytes"/>
     public long MaxPendingReceiveBytes
     {
         get => _maxPendingReceiveBytes;
@@ -173,6 +176,42 @@ public sealed class MessageQueueOptions
         {
             if (value <= 0) throw new ArgumentOutOfRangeException(nameof(value));
             _maxPendingReceiveBytes = value;
+        }
+    }
+
+    /// <summary>
+    /// Serialized-byte ceiling for outbound messages waiting in the send queue. <see cref="MaxPendingMessages"/>
+    /// bounds the count only, so 10,000 queued large messages could hold tens of gigabytes per session;
+    /// this bound keeps the send side proportional to bytes. A send that would exceed it is isolated
+    /// (<c>SendRejectedException</c> reported through <see cref="MessagePipeline.SendFailed"/>, counted in
+    /// <see cref="MessagePipeline.SendFailedCount"/> and in the <c>communication.messages.dropped</c> metric
+    /// with <c>reason=budget</c>) — the session stays connected and backpressure never waits on the budget.
+    /// <c>null</c> (default) means unlimited, which is the pre-existing behavior.
+    /// </summary>
+    /// <remarks>
+    /// <b>What the budget counts:</b> the serialized payload length of every message that has entered the
+    /// queue and has not yet been written to the transport (or isolated/dropped). Reserved before enqueueing,
+    /// released when the message leaves the queue, so <see cref="MessagePipeline.PendingBytes"/> is the exact
+    /// residual under concurrency.
+    /// <para>
+    /// <b>Cost when set:</b> the message is serialized on the caller's thread (the unset path serializes on the
+    /// send loop) so its size is known before it can enter the queue — this makes <c>SendAsync</c> the point
+    /// where serialization cost and converter exceptions surface. The trade-off buys a hard byte ceiling;
+    /// leave it unset unless you need one.
+    /// </para>
+    /// <para>
+    /// <b>RUDP limit:</b> LiteNetLib does not expose its transport-side byte occupancy, so this budget counts the
+    /// pipeline queue only — the peer's reliable queue stays bounded by <c>RudpTransportOptions.MaxPendingReliablePackets</c>.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not positive.</exception>
+    public long? MaxPendingBytes
+    {
+        get => _maxPendingBytes;
+        set
+        {
+            if (value is { } budget && budget <= 0) throw new ArgumentOutOfRangeException(nameof(value));
+            _maxPendingBytes = value;
         }
     }
 }

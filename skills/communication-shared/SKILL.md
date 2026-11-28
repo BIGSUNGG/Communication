@@ -97,7 +97,7 @@ pipeline.Start();   // exactly once — opens send/receive loops; a never-starte
 // pipeline.Dispose() on teardown
 ```
 
-`SendFailed` fires once per isolated outbound message (`args.Error` carries the reason); `SentCount` counts messages handed to the transport, `SendFailedCount` those isolated, and `DroppedCount` received messages rejected before dispatch (over-limit, flow control, deserialize failure). These members live on **`MessagePipeline`**, not on `ISession` — a session-based app sees an isolated send only through the faulted `SendAndFlushAsync` Task, so subscribe to `SendFailed` when you construct the pipeline yourself (custom transport) and count in app code otherwise.
+`SendFailed` fires once per isolated outbound message (`args.Error` carries the reason); `SentCount` counts messages handed to the transport, `SendFailedCount` those isolated, `DroppedCount` received messages rejected before dispatch (over-limit, flow control, deserialize failure). Since 2026-11-29 the same six aggregates (`SentCount`/`ReceivedCount`/`SendFailedCount`/`DroppedCount`/`PendingMessages`/`PendingBytes`) are readable through **`ISession`** as default interface members (0 when the implementation does not override them) — an app using sessions no longer needs a pipeline reference to read them. Set `pipeline.Transport` (`"tcp"`/`"rudp"`/`"ipc"`) and `pipeline.SessionId` to label the metrics; the built-in sessions do this for you.
 
 ### Send path
 
@@ -124,6 +124,7 @@ Pass to `TcpSession`/`RudpSession`/`MessagePipeline` as the last argument.
 | `FrameTimeout` | 30 s | a partially received frame must complete within this deadline **of its first byte**; otherwise `Timeout` disconnect (slowloris defense). Fully idle connections (zero bytes) are never timed out — heartbeat remains app work. `null`/`TimeSpan.Zero` disables |
 | `MaxFrameLength` | 4 MB | per-frame cap. Send side: an oversized item faults only its own flush. Receive side: the frame is rejected → `Error` disconnect. Values above `LengthPrefixFramer.MaxFrameLength` (64 MB absolute) are refused at set time. Raise only when your converter genuinely needs larger messages |
 | `IdleTimeout` | `null` (off) | absolute-silence deadline for byte-stream connections: **no bytes at all** for this long → `Timeout` disconnect. Complements `FrameTimeout`, which only measures a frame already in progress; it is the library-side answer to connections that connect and never send. Opt-in (2026-11-10) because a legitimately idle session must not be dropped — enable it **together with an app heartbeat**, otherwise a quiet-but-healthy client is disconnected. `null`/`TimeSpan.Zero` disables |
+| `MaxPendingBytes` | `null` (unlimited) | **send-queue byte budget** over serialized frame bodies (2026-11-29). Reserved *before* the message enters the queue; an over-budget send is **isolated, not waited for**: `SendAndFlushAsync` throws `SendRejectedException`, fire-and-forget `SendAsync` drops that message, the session stays connected (`SendFailedCount`++, `communication.messages.dropped{reason=budget}`). Interlocked accounting — completion/rejection/dispose/subscribe-failure all release their reservation, so the residual never goes negative. Budget mode serializes on the caller's thread (the byte cost must be known up front); default mode still serializes on the send loop. `0`/negative is refused |
 | `InitialReceiveBufferSize` | 16,384 | starting per-connection receive buffer (bytes). Grows only with accumulated bytes up to `MaxFrameLength`, shrinks back after a large frame, and the pooled array is returned on dispose. Raise it for connections dominated by large frames; lower it to save memory per connection (the previous effective default was ~64 KB) |
 
 Invalid values (`0`/negative `MaxFrameLength`, etc.) throw `ArgumentOutOfRangeException` at set time.
@@ -294,9 +295,51 @@ Heartbeat = an ordinary app message on an app timer; on ping-timeout call `sessi
 - `SendOptions` in the shared layer is an empty marker; only the RUDP stack attaches meaning to subclasses (`RudpSendOptions`).
 - Base-type fallback handler routing assumes few registrations (linear scan per miss).
 - No compression, no encryption, no multiplexing — TLS/DTLS is transport-level (see sibling skills).
-- `SendFailed`/counters live on `MessagePipeline`; `ISession` does not expose them (2026-11-10).
+- `SendFailed`/counters live on `MessagePipeline` **and** are exposed read-only on `ISession` (DIM aggregates, 2026-11-29); an isolated send is still invisible to a caller that ignores the returned Task, so `await` or use `SendAndFlushAsync` when failure matters.
 - Teardown never waits for in-flight handlers: after `Dispose()`/`Disconnected` a handler that is already running finishes on the dispatch worker's own thread. Keep message handlers short and re-entrant — do not assume "no handler after Disconnected".
 - Two receive bounds apply to **message-oriented channels (RUDP)**: `MaxPendingMessages` (count) and `MaxPendingReceiveBytes` (default 32MB, bytes held in the dispatch queue — exceeding it disconnects with `FlowControl`). On RUDP the peer's reliable send queue is additionally bounded by `RudpTransportOptions.MaxPendingReliablePackets`.
+
+## Reconnect — `ReconnectingConnector<T>` / `ReconnectPolicy` (2026-11-29)
+
+The retry loop lives in the library, not in your app (transport-layer ownership decision). Re-establishing session state / resending app data is still your (DRPC's) protocol.
+
+```csharp
+using Communication.Shared.Reconnect;
+
+await using var reconnection = new ReconnectingConnector<MyConnection>(
+    new ReconnectPolicy { InitialDelay = TimeSpan.FromMilliseconds(250), MaxAttempts = 10 });
+
+reconnection.StateChanged += state =>
+    Console.WriteLine($"{state.Phase} attempt={state.Attempt} reason={state.Reason} next={state.NextDelay}");
+
+MyConnection? connection = await reconnection.ConnectAsync(async ct =>
+{
+    if (!await connector.ConnectAsync(host, port, cancellationToken: ct)) throw new IOException("connect failed");
+    return new MyConnection(connector.Channel!);   // failure = throw (or return null)
+}, cancellationToken);
+```
+
+- `ReconnectPolicy` defaults: `InitialDelay` 250 ms, `MaxDelay` 30 s (hard ceiling — jitter is applied **and then clamped again**), `Multiplier` 2.0, `JitterFactor` 0.2, `MaxAttempts` `null` (unlimited). `NextDelay(attempt, random)` is pure/testable; invalid policies throw `ArgumentOutOfRangeException`.
+- Contract: cancellable wait per failure, `Attempt` resets to 0 on success, `StateChanged` = `Reconnecting` / `Reconnected` / `AttemptFailed` (carries `DisconnectReason`) / `Stopped`, concurrent `ConnectAsync` calls share one loop (single flight), `DisposeAsync` exits a wait immediately and never throws. Returns `null` on cancellation or `MaxAttempts` exhaustion.
+- `T` must be `IAsyncDisposable`; wrap an `IDisposable` session in a thin adapter (see `Sandbox/Chat.RUDP`'s `ClientConnection`).
+- The connector does **not** watch for disconnects — call `ConnectAsync` again after `Disconnected` to start a fresh retry sequence.
+
+## Observability — `Meter("Communication")` (2026-11-29)
+
+One static `Meter("Communication")` + `ActivitySource("Communication")` (chosen over `EventSource`). Every record path checks `Instrument.Enabled` before building tags, so an app with no listener pays ≈0. Existing `Trace` calls remain.
+
+```csharp
+var listener = new MeterListener();
+listener.InstrumentPublished = (instrument, l) => { if (instrument.Meter.Name == "Communication") l.EnableMeasurementEvents(instrument); };
+listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) => { /* aggregate */ });
+listener.Start();
+```
+
+- Counters: `communication.messages.sent` / `.received` / `.send_failed` / `.dropped`(reason) / `.payload.bytes_sent` / `.payload.bytes_received` / `.connect.attempts` / `.connect.rejected`(reason) / `.handshakes.failed`(reason).
+- UpDownCounters: `communication.sessions.active`, `communication.queue.pending_messages`(direction), `communication.queue.pending_bytes`(direction, budget mode only). Histograms: `communication.handshake.duration`, `communication.send.duration` (ms).
+- Tags: `transport` (`tcp`/`rudp`/`ipc`), `session_id` (active sessions only — high cardinality, aggregate by `transport`/`reason`), `reason`, `direction`.
+- `dropped` reasons: `frame_too_large`, `flow_control`, `deserialize`, `budget`. `connect.rejected` reasons: `max_connections`, `max_connections_per_ip`, `key_mismatch`, `not_server`, `handshake_limit`, `tls_handshake`, `dtls_handshake`, `insecure_plaintext`.
+- `payload.bytes_*` counts payload bytes only (no 4-byte frame prefix); on RUDP it is the pipeline's payload figure — LiteNetLib exposes no wire bytes (no retransmission/header overhead). Full table: `Document/03-Reference/Observability.md` in the DS_Communication repo.
 
 ## Related skills
 
