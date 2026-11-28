@@ -364,6 +364,22 @@ public class TcpTlsTests
     }
 
     /// <summary>
+    /// The TLS 1.2 floor the old default pinned still holds: <see cref="TcpTlsOptions.DefaultMinimumTlsVersion"/>
+    /// is TLS 1.2 and the option's default keeps admitting TLS 1.2.
+    /// </summary>
+    /// <remarks>
+    /// COM-SEC-001 retargeted this regression instead of deleting it: the option default became the allowed
+    /// set <c>Tls12|Tls13</c>, so what did not move — the TLS 1.2 floor constant and 1.2 admission — is what
+    /// stays pinned here. The name is kept so the existing regression stays in place.
+    /// </remarks>
+    [Fact]
+    public void MinimumTlsVersion_Default_IsTls12()
+    {
+        Assert.Equal(SslProtocols.Tls12, TcpTlsOptions.DefaultMinimumTlsVersion);
+        Assert.True(new TcpTlsOptions().MinimumTlsVersion.HasFlag(SslProtocols.Tls12));
+    }
+
+    /// <summary>
     /// The configured version reaches the handshake: a client that allows only TLS 1.2 completes it
     /// against a server configured the same way, and the protocol the platform reports for the
     /// connection is TLS 1.2 — the option is applied rather than replaced by <c>SslProtocols.None</c> (R28).
