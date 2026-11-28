@@ -49,6 +49,8 @@ public sealed class TcpListener : IDisposable
     /// <summary>Test seam — throws right before a TLS channel's hand-off, so the slot-reclaim path on a hand-off failure can be covered (COM-ARCH-001).</summary>
     internal Action? InjectHandOffFault { get; set; }
 
+    /// <summary>Test seam — throws after a TLS channel is created but before it is handed off, so the created-channel failure branch is covered too (COM-ARCH-001).</summary>
+    internal Action? InjectPostCreateFault { get; set; }
 
     /// <remarks>
     /// With <paramref name="options"/> <c>null</c>, a fresh <see cref="TcpTransportOptions"/> is used — so the
@@ -428,6 +430,7 @@ public sealed class TcpListener : IDisposable
         {
             InjectHandOffFault?.Invoke(); // test seam — a hand-off failure must still reclaim the slot (COM-ARCH-001)
             channel = CreateTrackedChannel(ssl, client.Client);
+            InjectPostCreateFault?.Invoke(); // test seam — fails after the channel exists, before the hand-off (COM-ARCH-001)
             HandOff(channel); // takes ownership: disposes the channel on every failure path
             channel = null;
         }

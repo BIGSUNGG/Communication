@@ -214,6 +214,40 @@ public class TcpTlsTests
         second.Channel!.Dispose();
     }
 
+    /// <summary>
+    /// COM-ARCH-001 follow-up: the other failure branch — the channel is already created but the hand-off
+    /// never happens — must reclaim the slot through the channel's own dispose hook (not the stream/client
+    /// path), so the cap does not leak and the next connection is accepted.
+    /// </summary>
+    [Fact]
+    public async Task TlsPostCreateFailure_ReclaimsSlot_SoTheNextConnectionIsAccepted()
+    {
+        using X509Certificate2 certificate = CreateTestCertificate();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        int acceptedCount = 0;
+        listener.Accepted += _ => Interlocked.Increment(ref acceptedCount);
+        listener.Start(new TcpTransportOptions
+        {
+            MaxConnections = 1, // tight cap — a leaked slot would refuse the second connection
+            Tls = new TcpTlsOptions { ServerCertificate = certificate },
+        });
+        int port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+
+        listener.InjectPostCreateFault = () => throw new InvalidOperationException("simulated failure after the channel was created");
+        var first = new TcpConnector();
+        await first.ConnectAsync("127.0.0.1", port, ClientOptions()); // either outcome is fine: the server-side fault is what this drives
+        first.Channel?.Dispose();
+
+        await WaitUntilAsync(() => listener.ActiveConnectionCount == 0, TimeSpan.FromSeconds(5)); // the created channel's hook released the slot
+        Assert.Equal(0, acceptedCount); // the faulted connection never reached the app
+
+        listener.InjectPostCreateFault = null;
+        var second = new TcpConnector();
+        Assert.True(await second.ConnectAsync("127.0.0.1", port, ClientOptions()));
+        await WaitUntilAsync(() => acceptedCount == 1);
+        second.Channel!.Dispose();
+    }
+
     [Fact]
     public async Task Tls_DefaultValidation_RejectsSelfSignedCertificate()
     {
