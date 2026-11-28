@@ -96,7 +96,7 @@ public static class CommunicationMetrics
         "communication.queue.pending_bytes", "By", "Serialized bytes queued and not yet sent, or received and not yet dispatched — tagged by direction.");
 
     private static readonly Histogram<double> HandshakeDuration = Source.CreateHistogram<double>(
-        "communication.handshake.duration", "ms", "TLS/DTLS handshake duration (successful handshakes).");
+        "communication.handshake.duration", "ms", "TLS/DTLS handshake duration (successful and failed handshakes).");
 
     private static readonly Histogram<double> SendDuration = Source.CreateHistogram<double>(
         "communication.send.duration", "ms", "Time one send occupied the transport (one coalesced batch or one message).");

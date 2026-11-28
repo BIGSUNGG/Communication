@@ -377,7 +377,7 @@ public sealed class TcpListener : IDisposable
         catch (Exception e)
         {
             Trace.TraceError($"TLS handshake failed — closing the connection and continuing to accept: {e}");
-            CommunicationMetrics.RecordConnectRejected("tls_handshake", CommunicationMetrics.TransportTcp);
+            CommunicationMetrics.RecordConnectRejected(e is TimeoutException ? "timeout" : "tls_handshake", CommunicationMetrics.TransportTcp);
             try
             {
                 ssl?.Dispose(); // the handshake wrapper leaves the inner stream open (COM-SEC-001 retry seam), so…

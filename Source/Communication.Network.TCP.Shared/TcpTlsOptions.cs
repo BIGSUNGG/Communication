@@ -174,7 +174,9 @@ internal static class TlsHandshake
     /// <summary>
     /// Runs the handshake on a newly opened <see cref="SslStream"/>, retrying once at TLS 1.2 when
     /// the default set's TLS 1.3 flag is rejected by the platform. Called by both sides so the
-    /// client and the server get the same behavior.
+    /// client and the server get the same behavior. Records the attempt
+    /// (<c>communication.handshake.duration</c>, <c>communication.handshakes.failed</c>) — a thin
+    /// shell around <see cref="AuthenticateCoreAsync"/> so the retry logic stays untouched.
     /// </summary>
     /// <param name="socket">The connected socket. A fresh stream is opened over it for each attempt —
     /// the failed attempt's stream stays open, so the retry reuses the same connection.</param>
@@ -183,11 +185,6 @@ internal static class TlsHandshake
     /// <param name="startHandshake">Starts the side's platform authentication on the stream.</param>
     /// <param name="timeoutMs">Handshake timeout.</param>
     /// <returns>The authenticated stream — the caller owns it.</returns>
-    /// <summary>
-    /// Runs the handshake and records it (<c>communication.handshake.duration</c>,
-    /// <c>communication.handshakes.failed</c>) — a thin shell around <see cref="AuthenticateCoreAsync"/> so the
-    /// retry logic stays untouched.
-    /// </summary>
     internal static async Task<SslStream> AuthenticateAsync(
         Socket socket,
         RemoteCertificateValidationCallback? validation,
