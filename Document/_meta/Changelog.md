@@ -10,6 +10,10 @@ updated: 2026-11-28
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-28 — TLS 채널 전달 실패 시 슬롯 회수 (COM-ARCH-001)
+
+`TcpListener.HandshakeTlsAsync`의 마지막 줄 `HandOff(CreateTrackedChannel(ssl, client.Client))`가 try 밖에 있어, 핸드셰이크 성공 직후 채널 생성/전달이 실패하면(예: 소켓이 먼저 닫혀 `TcpClient.Client`가 던지는 경우) `MaxConnections` 슬롯이 영구히 누수되고 예외는 fire-and-forget 태스크에 미관측으로 남았다. 이제 전달을 try로 감싸 실패를 Trace로 남기고, 채널이 만들어졌으면 그 Dispose 훅(슬롯 1회 회수)을, 만들어지지 않았으면 `SslStream`을 정리한 뒤 슬롯을 직접 되돌린다(이중 회수 없음). 회귀: `TcpTlsTests.TlsHandOffFailure_ReclaimsSlot_SoTheNextConnectionIsAccepted` — `MaxConnections=1` + `InjectHandOffFault` 시임으로 전달 실패를 주입하고 `ActiveConnectionCount`가 0으로 돌아온 뒤 다음 연결이 수락되는지 확인한다. 가드를 제거하면 이 테스트가 타임아웃으로 실패한다. `Document/03-Reference/Configuration.md`의 MaxConnections 절에 전달 실패도 슬롯을 반환한다는 계약을 명시했다.
+
 ## 2026-11-28 — DTLS 핸드셰이크가 OS 스레드 1개만 쓰도록 축소 (COM-PERF-003)
 
 `RudpNetHost.StartTlsHandshake`가 `Task.Factory.StartNew(..., LongRunning)`으로 핸드셰이크를 전용 스레드에 넘기고, 그 안의 `RudpDtlsHandshake.RunAsync`가 다시 LongRunning 스레드를 띄워 **핸드셰이크 1건당 OS 스레드 2개**가 생성됐다(바깥 스레드는 첫 `await`에서 곧바로 반환). 이제 `RunTlsHandshakeAsync`를 직접 호출한다 — 그 첫 문장이 BouncyCastle 블로킹 핸드셰이크를 `RudpDtlsHandshake`의 전용 스레드로 넘기므로 스레드 1개다. `MaxConcurrentHandshakes` 상한·타임아웃·실패 시 정리 경로는 그대로다. 회귀: `RudpTlsTests.Handshake_StartsOnDispatchThread_NotOnAnExtraDedicatedThread` — 연결별 트랜스포트에 dispatch 스레드 id와 핸드셰이크 시작 스레드 id를 기록해 "같은 스레드"임을 요구한다(정적 필드 없음 → 병렬·서버/클라이언트 인터리브에 안전). 바깥 `StartNew`를 되돌리면 이 테스트가 실패한다.

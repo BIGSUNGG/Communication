@@ -173,6 +173,41 @@ public class TcpTlsTests
         accepted!.Dispose();
     }
 
+    /// <summary>
+    /// A failure between a completed TLS handshake and the channel hand-off must not strand the
+    /// <c>MaxConnections</c> slot. The hand-off used to sit outside any try, so the exception escaped
+    /// the fire-and-forget handshake task unobserved and the reserved slot never came back — a
+    /// permanent leak that eventually refuses every new connection (COM-ARCH-001).
+    /// </summary>
+    [Fact]
+    public async Task TlsHandOffFailure_ReclaimsSlot_SoTheNextConnectionIsAccepted()
+    {
+        using X509Certificate2 certificate = CreateTestCertificate();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        int acceptedCount = 0;
+        listener.Accepted += _ => Interlocked.Increment(ref acceptedCount);
+        listener.Start(new TcpTransportOptions
+        {
+            MaxConnections = 1, // tight cap — a leaked slot would refuse the second connection
+            Tls = new TcpTlsOptions { ServerCertificate = certificate },
+        });
+        int port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+
+        listener.InjectHandOffFault = () => throw new InvalidOperationException("simulated hand-off failure");
+        var first = new TcpConnector();
+        await first.ConnectAsync("127.0.0.1", port, ClientOptions()); // either outcome is fine: the server-side fault is what this drives
+        first.Channel?.Dispose();
+
+        await WaitUntilAsync(() => listener.ActiveConnectionCount == 0, TimeSpan.FromSeconds(5)); // the slot came back
+        Assert.Equal(0, acceptedCount); // the faulted connection never reached the app
+
+        listener.InjectHandOffFault = null;
+        var second = new TcpConnector();
+        Assert.True(await second.ConnectAsync("127.0.0.1", port, ClientOptions())); // the single slot is usable again
+        await WaitUntilAsync(() => acceptedCount == 1);
+        second.Channel!.Dispose();
+    }
+
     [Fact]
     public async Task Tls_DefaultValidation_RejectsSelfSignedCertificate()
     {

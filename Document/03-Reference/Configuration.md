@@ -37,7 +37,7 @@ updated: 2026-11-28
 | ------ | ------ | ------------ |
 | `MaxConnections` | 동시 수락 연결 수 상한(연결 고갈 공격 방어). 상한 도달 시 새 수락 연결은 **즉시 닫고 수락 계속** — 거부 연결은 `Accepted` 통지를 받지 않는다. 채널(세션) Dispose 시 슬롯 회수. `0`·음수 거부. **기본값 변경(2026-11-10)**: `null`(무제한) → `1000` — 상한 없는 서버가 기본이던 상태를 없앴다 | `1000` |
 
-`TcpTransportOptions.MaxConnections`에 설정 — `TcpListener`가 수락 루프에서 강제하고 `ActiveConnectionCount`로 현황을 노출한다. 무제한이 필요하면 명시적으로 `null`을 대입한다.
+`TcpTransportOptions.MaxConnections`에 설정 — `TcpListener`가 수락 루프에서 강제하고 `ActiveConnectionCount`로 현황을 노출한다. 무제한이 필요하면 명시적으로 `null`을 대입한다. 핸드셰이크 성공 후 채널 전달(hand-off)이 실패한 연결도 슬롯을 반환하므로, 전달 실패가 상한을 영구히 잠그지 않는다(COM-ARCH-001).
 
 ## ConnectTimeout (TCP)
 

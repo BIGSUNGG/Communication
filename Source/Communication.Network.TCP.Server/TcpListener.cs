@@ -46,6 +46,9 @@ public sealed class TcpListener : IDisposable
     /// <summary>Channels accepted but not yet disposed. The basis for enforcing the <c>MaxConnections</c> cap.</summary>
     public int ActiveConnectionCount => Volatile.Read(ref _connectionCount);
 
+    /// <summary>Test seam — throws right before a TLS channel's hand-off, so the slot-reclaim path on a hand-off failure can be covered (COM-ARCH-001).</summary>
+    internal Action? InjectHandOffFault { get; set; }
+
     /// <remarks>
     /// With <paramref name="options"/> <c>null</c>, a fresh <see cref="TcpTransportOptions"/> is used — so the
     /// safe defaults (<see cref="TcpTransportOptions.MaxConnections"/> = 1000, keep-alive on) apply to the
@@ -413,7 +416,45 @@ public sealed class TcpListener : IDisposable
             return;
         }
 
-        HandOff(CreateTrackedChannel(ssl, client.Client));
+        StreamByteChannel? channel = null;
+        try
+        {
+            InjectHandOffFault?.Invoke(); // test seam — a hand-off failure must still reclaim the slot (COM-ARCH-001)
+            channel = CreateTrackedChannel(ssl, client.Client);
+            HandOff(channel); // takes ownership: disposes the channel on every failure path
+            channel = null;
+        }
+        catch (Exception e)
+        {
+            // Moving the channel into the Accepted fan-out used to sit outside any try: an exception here
+            // escaped this fire-and-forget task unobserved and stranded the slot the accept loop reserved —
+            // a permanent MaxConnections leak (COM-ARCH-001).
+            Trace.TraceError($"Failed to hand off the TLS connection — closing it and continuing to accept: {e}");
+            if (channel is not null)
+            {
+                try
+                {
+                    channel.Dispose(); // its dispose hook reclaims the slot exactly once
+                }
+                catch
+                {
+                    // A close failure must not escape the fire-and-forget task.
+                }
+
+                return;
+            }
+
+            try
+            {
+                ssl.Dispose(); // no channel was created — closing the stream also closes the inner NetworkStream and socket
+            }
+            catch
+            {
+                // A close failure must not escape the fire-and-forget task.
+            }
+
+            Interlocked.Decrement(ref _connectionCount); // nothing else reclaims the reserved slot
+        }
     }
 
     /// <summary>
