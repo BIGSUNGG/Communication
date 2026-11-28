@@ -36,7 +36,7 @@ public class RudpTlsTests
 
         // Re-import as PFX so the key-owning path (BC PKCS8 export) works regardless of
         // platform key stores (same pattern as TcpTlsTests).
-        return new X509Certificate2(
+        return X509CertificateLoader.LoadPkcs12(
             ephemeral.Export(X509ContentType.Pfx),
             (string?)null,
             X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable);
@@ -52,7 +52,7 @@ public class RudpTlsTests
 
         using X509Certificate2 ephemeral = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddMinutes(30));
 
-        return new X509Certificate2(
+        return X509CertificateLoader.LoadPkcs12(
             ephemeral.Export(X509ContentType.Pfx),
             (string?)null,
             X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable);
@@ -348,7 +348,7 @@ public class RudpTlsTests
         // Only ReliableOrdered can be chunked — an over-cap payload with an unreliable method
         // fails immediately instead of silently dropping.
         ArgumentException? error = await Assert.ThrowsAsync<ArgumentException>(
-            () => connector.Channel.SendAsync(Payload(66_000), RudpSendOptions.Unreliable).AsTask());
+            () => connector.Channel!.SendAsync(Payload(66_000), RudpSendOptions.Unreliable).AsTask());
         Assert.Contains("cannot be chunked", error.Message);
     }
 

@@ -37,7 +37,7 @@ public class TcpTlsTests
         // Windows Schannel cannot do server authentication with an ephemeral private key
         // ("platform does not support ephemeral keys") — re-import as PFX to persist the key
         // into the user key store (meaningless but harmless on Linux).
-        X509Certificate2 certificate = new(
+        X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12(
             ephemeral.Export(X509ContentType.Pfx),
             (string?)null,
             X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable);

@@ -165,7 +165,7 @@ static async Task<int> RunTlsSelfTestAsync()
     };
 
     int received = 0;
-    connector.Channel.MessageReceived += _ => Interlocked.Increment(ref received);
+    connector.Channel!.MessageReceived += _ => Interlocked.Increment(ref received);
 
     // 방식별로 도착을 확인하고 다음을 보낸다 — 순서 유실 경쟁 회피(plain selftest와 동일 패턴).
     for (int i = 0; i < methods.Length; i++)
@@ -270,7 +270,7 @@ static async Task<int> RunBenchmarkAsync(bool tls, int size, int count)
     new Random(3).NextBytes(message);
 
     long echoed = 0;
-    connector.Channel.MessageReceived += _ => Interlocked.Increment(ref echoed);
+    connector.Channel!.MessageReceived += _ => Interlocked.Increment(ref echoed);
 
     Console.WriteLine($"bench[{(tls ? "tls" : "plain")}] {count:N0} × {size:N0}B 에코 왕복 시작…");
     Stopwatch watch = Stopwatch.StartNew();
@@ -301,7 +301,7 @@ static X509Certificate2 CreateDemoCertificate()
     using RSA rsa = RSA.Create(2048);
     CertificateRequest request = new("CN=ds-chat-demo", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     using X509Certificate2 ephemeral = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(30));
-    return new X509Certificate2(
+    return X509CertificateLoader.LoadPkcs12(
         ephemeral.Export(X509ContentType.Pfx),
         (string?)null,
         X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable);
