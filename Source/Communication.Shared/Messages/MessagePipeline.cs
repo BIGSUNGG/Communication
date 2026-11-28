@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
@@ -930,11 +930,6 @@ public sealed class MessagePipeline : IDisposable
         ArrayPool<byte>.Shared.Return(payload);
     }
 
-    /// <summary>
-    /// Retires one send item's queue accounting — sent, isolated, or drained. Called exactly once per
-    /// dequeued item (each item leaves the queue through one of those paths), and returns the budget
-    /// payload rental with it.
-    /// </summary>
     /// <summary>
     /// Returns a send item's queue accounting and slot exactly once. Called from a <c>finally</c> for
     /// every item that has left the send queue — the single retirement point shared by success,
