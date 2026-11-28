@@ -3,12 +3,16 @@ project: DS_Communication
 type: overview
 status: draft
 tags: [meta, changelog]
-updated: 2026-11-11
+updated: 2026-11-28
 ---
 
 # Changelog
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
+
+## 2026-11-28 — TLS 기본 허용 집합에 TLS 1.3 포함 (COM-SEC-001)
+
+`TcpTlsOptions.MinimumTlsVersion`은 이름·문서와 달리 **하한이 아니라 `SslStream`에 그대로 넘기는 허용 집합**이다(핸드셰이크 인자 `enabledSslProtocols`). 기본값이 맨 `Tls12`였으므로 기본 설정에서는 TLS 1.3이 **조용히 협상 불가**였고, 1.3 전용 피어는 기본 설정 서버에 붙지 못했다. 기본을 TLS 1.2 + TLS 1.3으로 올렸고, 이름은 파괴적 변경을 피하려 유지했다 — XML 주석·문서가 "허용 집합(이름은 역사적)"임을 명시하고, `Tls12` 단독은 1.2 고정(1.3 거부), `Tls13` 단독은 1.3 고정으로 서술한다. 구현 주의: `SslProtocols.Tls13`은 .NET Standard 2.1 참조 어셈블리에 없어 숫자 플래그(`0x3000`)로 넣고, **런타임의 열거형이 그 멤버를 정의할 때만** 기본 집합에 넣는다(구 런타임이 모르는 플래그를 받아 TLS 자체가 깨지는 것을 막는다). `DefaultMinimumTlsVersion` 상수는 `Tls12`(절대 내려가지 않는 하한)로 유지해 const 사용처를 깨지 않는다. 회귀: `TcpTlsTests.MinimumTlsVersion_Default_AllowsTls12AndTls13`(허용 집합 계약 — 1.2·1.3 포함, 그 아래 없음) + `MinimumTlsVersion_Default_AdmitsTls13Client`(1.3 전용 클라이언트가 **기본 설정** 서버와 TLS 1.3 협상; 1.3 미지원 플랫폼은 1.3/1.3 프로브로 감지해 협상 단언만 생략). 기본 집합에서 1.3을 빼는 음성 대조에서 두 테스트가 실패함을 확인(복원·커밋). 문서: [[../03-Reference/Configuration|Configuration]]·[[../04-Guides/Security|Security]]·[[../03-Reference/Public-API|Public-API]]·[[../01-Overview/Commercial-Risk-Scan|Commercial-Risk-Scan]](R12 테스트 목록)·README·`skills/communication-tcp`.
 
 ## 2026-11-11 — RUDP 폴링 유휴 감속(적응형 백오프) (R9)
 

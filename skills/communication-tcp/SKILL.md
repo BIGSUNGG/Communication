@@ -191,7 +191,7 @@ Set `TcpTransportOptions.Tls` on both ends. The handshake completes **before any
 | `TargetHost` | `null` → uses `ConnectAsync`'s `host` | client-side SNI/name validation target; empty string refused |
 | `RemoteCertificateValidation` | `null` = OS validation (chain + name match; self-signed rejected) | client-side custom validation callback. **An always-true callback is forbidden (MITM)** — accept self-signed only via fingerprint matching |
 | `HandshakeTimeout` | 15000 | slowloris defense; `0`/negative refused. Client: timeout confirms connect failure (`false`). Server: connection dropped, accepting continues |
-| `MinimumTlsVersion` | `SslProtocols.Tls12` | **new (2026-11-10)** — protocol floor handed to the handshake. Previously `SslProtocols.None` (OS default, which may still allow older protocols) was passed through; raise it to `Tls13` only if every peer supports it |
+| `MinimumTlsVersion` | `Tls12 \| Tls13` | **allowed protocol set, not a floor** (historical name, kept for compatibility) — the value is handed to `SslStream` as-is. The default admits TLS 1.2 and 1.3 (1.3 is omitted on a runtime whose `SslProtocols` enum lacks the member), so TLS 1.3 is not silently disabled; `Tls12` alone pins 1.2 and refuses 1.3, `Tls13` alone pins 1.3. Changed 2026-11-28 (the old default was a bare `Tls12`, which refused 1.3) |
 | `CheckCertificateRevocation` | `false` | **new (2026-11-10)** — revocation (CRL/OCSP) checking, previously hardcoded off. Leave it off when you pin (`RemoteCertificateValidation`): fetching revocation lists affects handshake latency and can fail without network reachability |
 
 ### Failure semantics
@@ -294,7 +294,7 @@ var session = new TcpSession(channel, converter, s => new ChatHandler(s), new Me
 
 - **Accept-loop monitoring**: `listener.ActiveConnectionCount` reflects the `MaxConnections` basis — log it to watch for connection-exhaustion attempts; excess accepts are closed before you ever see them.
 - **Threading**: the receive loop reads the channel on one path; handlers run on the pipeline's dispatch queue (or inline when `InlineDispatch = true`). `Accepted` handlers run on the accept loop — keep them fast, create the session and return.
-- **Production checklist (TCP-specific)**: TLS on for anything non-local (floor `MinimumTlsVersion = Tls12` by default); validate certificates (never always-true); `MaxConnections` is now `1000` — raise or lower it deliberately; `ConnectTimeout` to bound black-holed connects; `IdleTimeout` + app heartbeat if silent connections must be reaped; sanitize exception text in logs (peer-controlled content appears in `Exception.Message`).
+- **Production checklist (TCP-specific)**: TLS on for anything non-local (`MinimumTlsVersion` defaults to TLS 1.2 + 1.3); validate certificates (never always-true); `MaxConnections` is now `1000` — raise or lower it deliberately; `ConnectTimeout` to bound black-holed connects; `IdleTimeout` + app heartbeat if silent connections must be reaped; sanitize exception text in logs (peer-controlled content appears in `Exception.Message`).
 - **Reconnect**: full canonical loop in `communication-shared` § Advanced — swap `CreateConnector`/`CreateSession` for the TCP types above.
 
 ## Related skills

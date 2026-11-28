@@ -21,8 +21,20 @@ public sealed class TcpTlsOptions
     /// <summary>Default handshake timeout (ms).</summary>
     public const int DefaultHandshakeTimeoutMs = 15_000;
 
-    /// <summary>Default minimum TLS protocol version — TLS 1.0/1.1 (and older) are refused.</summary>
+    /// <summary>
+    /// Default minimum TLS protocol version — TLS 1.2: TLS 1.0/1.1 (and older) are refused, and the
+    /// default protocol set never goes below this floor.
+    /// </summary>
     public const SslProtocols DefaultMinimumTlsVersion = SslProtocols.Tls12;
+
+    // netstandard2.1 has no SslProtocols.Tls13 member, and a runtime whose enum lacks it may reject
+    // the flag — so TLS 1.3 joins the default set only where the running runtime defines it.
+    private const int Tls13Flag = 0x3000;
+
+    private static readonly SslProtocols DefaultProtocolSet =
+        Enum.IsDefined(typeof(SslProtocols), Tls13Flag)
+            ? DefaultMinimumTlsVersion | (SslProtocols)Tls13Flag
+            : DefaultMinimumTlsVersion;
 
     /// <summary>
     /// Server certificate. **Used only by the listener** — when set, every accepted connection
@@ -43,15 +55,16 @@ public sealed class TcpTlsOptions
     public bool CheckCertificateRevocation { get; set; }
 
     /// <summary>
-    /// TLS protocol version requested for the handshake. Default
-    /// <see cref="DefaultMinimumTlsVersion"/> (TLS 1.2) — TLS 1.0/1.1 and SSL 3.0 are refused, so
-    /// a downgrade attack cannot negotiate them. The value is passed to the platform as the
-    /// handshake's allowed protocol set (<see cref="SslProtocols"/> is a set, not a lower bound):
-    /// use <c>SslProtocols.Tls12 | SslProtocols.Tls13</c> to also allow TLS 1.3. A value the
-    /// runtime does not support surfaces as a handshake failure — the library never silently
-    /// downgrades.
+    /// TLS protocol set requested for the handshake. Default: TLS 1.2 + TLS 1.3 (TLS 1.3 is omitted
+    /// on a runtime that does not know it, e.g. the .NET Standard 2.1 enum) — TLS 1.0/1.1 and SSL 3.0
+    /// are refused, so a downgrade attack cannot negotiate them. The value is passed to the platform
+    /// as the handshake's *allowed set*, not as a lower bound (<see cref="SslProtocols"/> is a set):
+    /// the name is historical and kept for compatibility. <c>SslProtocols.Tls12</c> alone pins TLS 1.2
+    /// and refuses 1.3, <c>SslProtocols.Tls13</c> alone pins TLS 1.3 — pin a single version only when
+    /// every peer supports it. A value the runtime does not support surfaces as a handshake failure —
+    /// the library never silently downgrades.
     /// </summary>
-    public SslProtocols MinimumTlsVersion { get; set; } = DefaultMinimumTlsVersion;
+    public SslProtocols MinimumTlsVersion { get; set; } = DefaultProtocolSet;
 
     /// <summary>
     /// The host name the client validates against (SNI / name-match validation). With

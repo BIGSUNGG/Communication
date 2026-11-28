@@ -3,7 +3,7 @@ project: DS_Communication
 type: reference
 status: draft
 tags: [reference, configuration]
-updated: 2026-11-10
+updated: 2026-11-28
 ---
 
 # Configuration
@@ -55,7 +55,7 @@ updated: 2026-11-10
 | `TargetHost` | 클라이언트가 검증할 대상 호스트명(SNI·이름 일치). `null`이면 `ConnectAsync`의 `host` 인자 사용. 빈 문자열 거부 | `null` |
 | `RemoteCertificateValidation` | 클라이언트의 서버 인증서 검증 콜백. `null`이면 OS 기본 검증(신뢰 체인·이름 일치) — 자체 서명은 거부됨. **무조건 통과 콜백은 금지(중간자 공격)** | `null` |
 | `HandshakeTimeout` | TLS 핸드셰이크 상한(ms) — 핸드셰이크만 열어두는 슬로로리스 방어. 서버: 연결 닫기·슬롯 회수, 클라이언트: 연결 실패(`false`) 확정. `0`·음수 거부 | `15000` |
-| `MinimumTlsVersion` | **신규(2026-11-10)** — 핸드셰이크 프로토콜 하한(`SslProtocols`). 이전에는 `SslProtocols.None`(OS 기본 = 구 프로토콜 허용 가능)을 그대로 넘겼다. 하한을 올려 TLS 1.3 전용으로 좁히는 용도로만 쓴다 | `SslProtocols.Tls12` |
+| `MinimumTlsVersion` | **신규(2026-11-10), 기본값 수정(2026-11-28)** — 핸드셰이크에 넘기는 **허용 프로토콜 집합**(`SslProtocols`). 이름은 하위호환으로 유지된 역사적 이름이고 **하한이 아니다**: `Tls12`만 지정하면 TLS 1.3이 거부된다. 기본은 TLS 1.2 + TLS 1.3이며, 런타임의 `SslProtocols` 열거형이 `Tls13`을 정의하지 않으면(.NET Standard 2.1 참조 어셈블리) TLS 1.2만 남긴다. 그 아래(TLS 1.0/1.1·SSL 3.0)는 어느 경우에도 거부된다. 단일 버전 고정은 모든 피어가 그 버전을 지원할 때만 | `Tls12 \| Tls13`(1.3 미지원 런타임은 `Tls12`) |
 | `CheckCertificateRevocation` | **신규(2026-11-10)** — 인증서 폐기(CRL/OCSP) 검사 여부. 이전에는 코드에 `false`로 하드코딩돼 있었다. `true`는 폐기 목록 조회 지연·실패를 감수해야 하므로 기본은 꺼짐 — 핀닝(`RemoteCertificateValidation`)을 쓰면 폐기 검사와 무관하다 | `false` |
 
 `TcpTransportOptions.Tls`에 설정 — `TcpConnector`(클라이언트)·`TcpListener`(서버, `ServerCertificate` 필요)가 적용. 핸드셰이크는 프레임 통신 전에 완료되므로 세션·파이프라인은 변경 없이 그대로 동작한다. TLS 1.3 노트: 클라이언트가 인증서 검증 실패로 끊어도 서버 측 핸드셰이크가 완료돼 `Accepted`가 발생할 수 있다(Schannel은 검증 결과를 핸드셰이크 완료 후 보고) — 수용 핸들러는 언제나처럼 세션·채널을 소유·정리해야 한다.

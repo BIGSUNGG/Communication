@@ -3,7 +3,7 @@ project: DS_Communication
 type: reference
 status: draft
 tags: [reference, api]
-updated: 2026-11-11
+updated: 2026-11-28
 ---
 
 # Public API
@@ -65,6 +65,7 @@ class TcpTlsOptions
 - `Enabled = false` 또는 옵션 생략: keep-alive 변경 없음(또는 OS 기본).
 - Unity/netstandard2.1에서 일부 필드는 OS가 무시할 수 있음 — 문서/Configuration에 플랫폼 노트.
 - `Tls`는 하위호환 추가(기본 `null` = 평문 그대로). 서버는 `ServerCertificate`, 클라이언트는 옵션 자체로 TLS를 켠다 — 세부 계약·TLS 1.3 노트는 [[../03-Reference/Configuration|Configuration]] `TcpTlsOptions` 항.
+- `TcpTlsOptions.MinimumTlsVersion`은 **허용 집합**(하한 아님)이고 기본은 TLS 1.2 + TLS 1.3이다(2026-11-28 기본값 수정 — 이전 기본 `Tls12`는 1.3을 조용히 꺼뜨렸다). 이름은 하위호환으로 유지됐고, `DefaultMinimumTlsVersion` 상수는 내려가지 않는 하한 `Tls12`로 남는다.
 
 ## ISession
 

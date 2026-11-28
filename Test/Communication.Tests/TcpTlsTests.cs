@@ -299,14 +299,18 @@ public class TcpTlsTests
         => Assert.Throws<ArgumentOutOfRangeException>(() => new TcpTlsOptions { HandshakeTimeout = value });
 
     /// <summary>
-    /// Defaults are the safe side: TLS 1.2 is the floor (no TLS 1.0/1.1, no silent downgrade) and
+    /// Defaults are the safe side: the default protocol set is TLS 1.2 + TLS 1.3 (1.3 allowed, so the
+    /// newest protocol is not silently disabled — COM-SEC-001), nothing below 1.2 is enabled, and
     /// revocation checking stays off — documented, with pinning as the recommended control (R12·R28).
     /// </summary>
     [Fact]
-    public void MinimumTlsVersion_Default_IsTls12()
+    public void MinimumTlsVersion_Default_AllowsTls12AndTls13()
     {
-        Assert.Equal(SslProtocols.Tls12, new TcpTlsOptions().MinimumTlsVersion);
-        Assert.Equal(SslProtocols.Tls12, TcpTlsOptions.DefaultMinimumTlsVersion);
+        SslProtocols defaults = new TcpTlsOptions().MinimumTlsVersion;
+        Assert.True(defaults.HasFlag(SslProtocols.Tls12));
+        Assert.True(defaults.HasFlag(SslProtocols.Tls13)); // the allowed-set default admits 1.3
+        Assert.Equal(SslProtocols.Tls12 | SslProtocols.Tls13, defaults); // and nothing older slips in
+        Assert.Equal(SslProtocols.Tls12, TcpTlsOptions.DefaultMinimumTlsVersion); // the floor never moves
         Assert.False(new TcpTlsOptions().CheckCertificateRevocation);
     }
 
@@ -335,6 +339,56 @@ public class TcpTlsTests
 
         Assert.Equal(SslProtocols.Tls12, clientSsl.SslProtocol); // negotiated protocol — TLS 1.2 both ends, nothing older
         acceptedChannel?.Dispose();
+    }
+
+    /// <summary>
+    /// COM-SEC-001: with default options the server admits a TLS 1.3-only client and negotiates TLS 1.3.
+    /// The old default was a bare <c>Tls12</c>, which the platform reads as the *allowed set* — TLS 1.3
+    /// was silently disabled. A platform whose SslStream cannot negotiate 1.3 at all (e.g. Schannel
+    /// with TLS 1.3 switched off) is detected with a 1.3-only/1.3-only probe and skips only the
+    /// negotiated-protocol assertion; the allowed-set contract above still pins the default.
+    /// </summary>
+    [Fact]
+    public async Task MinimumTlsVersion_Default_AdmitsTls13Client()
+    {
+        using X509Certificate2 certificate = CreateTestCertificate();
+
+        using (var probe = new TcpListener(IPAddress.Loopback, 0))
+        {
+            probe.Start(new TcpTransportOptions
+            {
+                Tls = new TcpTlsOptions { ServerCertificate = certificate, MinimumTlsVersion = SslProtocols.Tls13 },
+            });
+            if (!(await TryTlsHandshakeAsync(((IPEndPoint)probe.LocalEndpoint!).Port, SslProtocols.Tls13)).Connected)
+            {
+                return; // this platform has no TLS 1.3 to negotiate
+            }
+        }
+
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start(ServerOptions(certificate)); // the defaults under test
+        (bool connected, SslProtocols negotiated) = await TryTlsHandshakeAsync(
+            ((IPEndPoint)listener.LocalEndpoint!).Port, SslProtocols.Tls13);
+
+        Assert.True(connected, "a TLS 1.3-only client must complete the handshake against the default options");
+        Assert.Equal(SslProtocols.Tls13, negotiated);
+    }
+
+    /// <summary>Raw (non-library) TLS handshake — the negotiated protocol, or <c>Connected=false</c> on any failure.</summary>
+    private static async Task<(bool Connected, SslProtocols Negotiated)> TryTlsHandshakeAsync(int port, SslProtocols clientProtocols)
+    {
+        try
+        {
+            using RawTcpClient raw = new();
+            await raw.ConnectAsync(IPAddress.Loopback, port);
+            using SslStream ssl = new(raw.GetStream(), leaveInnerStreamOpen: false, (_, _, _, _) => true);
+            await ssl.AuthenticateAsClientAsync("127.0.0.1", null, clientProtocols, false).WaitAsync(TimeSpan.FromSeconds(10));
+            return (true, ssl.SslProtocol);
+        }
+        catch (Exception)
+        {
+            return (false, SslProtocols.None);
+        }
     }
 
     [Fact]

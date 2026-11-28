@@ -3,7 +3,7 @@ project: DS_Communication
 type: overview
 status: stable
 tags: [review, risk, production, security, performance]
-updated: 2026-11-10
+updated: 2026-11-28
 ---
 
 # Commercial Risk Scan — 상용 유니티 서버 엔진 투입 시 문제점 스캔 (2026-09-13)
@@ -86,7 +86,7 @@ updated: 2026-11-10
 | R7 | `OptionsValidationTests`(기본값·검증), `CustomMaxFrameLength_OverLimitFrame_IsRejected` |
 | R9 | `RudpPollBackoffTests` 4건(무접속 15ms·이벤트 1ms·100사이클 경계 5ms 상한·복귀), `RudpLoopbackTests.FourConcurrentClients_OnSingleListener_AllRoundTrip`(이벤트 부하에서 1ms 유지) |
 | R10 | `FramingTests.LargeFrame_ShrinksBufferAfterConsumption`, `Dispose_ReturnsRentedBuffer` |
-| R12 | `TcpTlsTests.MinimumTlsVersion_Default_IsTls12`, `MinimumTlsVersion_AppliedToHandshake_Tls12OnlyConnect` |
+| R12 | `TcpTlsTests.MinimumTlsVersion_Default_AllowsTls12AndTls13`, `MinimumTlsVersion_Default_AdmitsTls13Client`, `MinimumTlsVersion_AppliedToHandshake_Tls12OnlyConnect` |
 | R14 | `SessionTests.Disconnected_ConcurrentSubscribe_DuringDisconnect_IsNeverLost` |
 | R15 | `RudpLoopbackTests.Server_ReclaimsSlot_WhenPeerVanishesBeforeChannel` |
 | R16 | `RudpTlsTests.FaultedTransport_ReportsDisconnected_AndStopsReceiving` |
