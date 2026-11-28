@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Communication.Shared.Channels;
+using Communication.Shared.Observability;
 
 namespace Communication.Network.RUDP;
 
@@ -29,6 +30,8 @@ public sealed class RudpConnector
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (host is null) throw new ArgumentNullException(nameof(host));
+
+        CommunicationMetrics.RecordConnectAttempt(CommunicationMetrics.TransportRudp);
 
         // If a previous attempt's channel were left in place, a failed retry would still
         // expose a stale (already disposed) channel — cleared at attempt start to honor the

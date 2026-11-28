@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Communication.Shared.Channels;
+using Communication.Shared.Observability;
 using LiteNetLib;
 using LiteNetLib.Layers;
 using LiteNetLib.Utils;
@@ -467,6 +468,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     {
         if (!_isServer)
         {
+            CommunicationMetrics.RecordConnectRejected("not_server", CommunicationMetrics.TransportRudp);
             request.Reject(); // clients don't take incoming connections — protects the ephemeral port
             return;
         }
@@ -480,9 +482,13 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
 
         // Reserve a slot before accepting — prevents several requests in the same polling batch from racing past the cap together.
         int active = Interlocked.Increment(ref _connectionCount);
-        if ((_maxConnections is { } max && active > max)
-            || (_maxConnectionsPerIp is { } perIpMax && perIpActive > perIpMax))
+        bool overConnections = _maxConnections is { } max && active > max;
+        bool overPerIp = _maxConnectionsPerIp is { } perIpMax && perIpActive > perIpMax;
+        if (overConnections || overPerIp)
         {
+            CommunicationMetrics.RecordConnectRejected(
+                overConnections ? "max_connections" : "max_connections_per_ip",
+                CommunicationMetrics.TransportRudp);
             ReleaseAddress(remoteAddress);
             ReturnReservedSlot();
             request.Reject();
@@ -502,6 +508,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         if (peer is null)
         {
             _pendingRequestAddress = null;
+            CommunicationMetrics.RecordConnectRejected("key_mismatch", CommunicationMetrics.TransportRudp);
             ReleaseAddress(remoteAddress); // key mismatch — not accepted, so the booking is returned
             ReturnReservedSlot(); // key mismatch — not accepted, so the slot is returned
             return;
@@ -601,6 +608,12 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
 
         if (!admitted)
         {
+            CommunicationMetrics.RecordHandshakeFailed("handshake_limit", CommunicationMetrics.TransportRudp);
+            if (_isServer)
+            {
+                CommunicationMetrics.RecordConnectRejected("handshake_limit", CommunicationMetrics.TransportRudp);
+            }
+
             TraceRejectionThrottled();
             channel.Dispose(); // disconnects the peer and reclaims the slot
             if (!_isServer)
@@ -640,6 +653,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     /// </summary>
     private async Task RunTlsHandshakeAsync(RudpMessageChannel channel, RudpDtlsTransport transport)
     {
+        long startTimestamp = Stopwatch.GetTimestamp();
         try
         {
             Org.BouncyCastle.Tls.DtlsTransport dtls;
@@ -650,6 +664,14 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
             catch (Exception e)
             {
                 Trace.TraceError($"RUDP TLS handshake failed — tearing down the connection: {e}");
+                CommunicationMetrics.RecordHandshakeFailed("dtls_handshake", CommunicationMetrics.TransportRudp);
+                CommunicationMetrics.RecordHandshakeDuration(
+                    CommunicationMetrics.ElapsedMilliseconds(startTimestamp), CommunicationMetrics.TransportRudp);
+                if (_isServer)
+                {
+                    CommunicationMetrics.RecordConnectRejected("dtls_handshake", CommunicationMetrics.TransportRudp);
+                }
+
                 transport.Close();
                 transport.Dispose(); // disposes the wait semaphore too (the pump hasn't started — no other waiters)
                 if (!_isServer)
@@ -663,6 +685,8 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
 
             // Success — even if the channel was already reclaimed (e.g. by Stop), the latch
             // reclaim at the session-creation window reports the disconnect.
+            CommunicationMetrics.RecordHandshakeDuration(
+                CommunicationMetrics.ElapsedMilliseconds(startTimestamp), CommunicationMetrics.TransportRudp);
             DeliverAccepted(new RudpTlsChannel(channel, transport, dtls, _tls!.MaxReassembledMessageLength));
         }
         finally

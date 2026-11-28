@@ -2,6 +2,7 @@ using System;
 using System.Runtime.CompilerServices;
 using Communication.Shared.Channels;
 using Communication.Shared.Messages;
+using Communication.Shared.Observability;
 using Communication.Shared.Sessions;
 
 namespace Communication.Network.TCP;
@@ -29,7 +30,11 @@ public class TcpSession : Session
 
         try
         {
-            AttachPipeline(new MessagePipeline(channel, converter, handlerFactory(this), queueOptions));
+            AttachPipeline(new MessagePipeline(channel, converter, handlerFactory(this), queueOptions)
+            {
+                Transport = CommunicationMetrics.TransportTcp,
+                SessionId = SessionIdText,
+            });
         }
         catch
         {

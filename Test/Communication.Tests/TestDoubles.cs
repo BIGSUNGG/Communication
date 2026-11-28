@@ -296,10 +296,10 @@ internal sealed class RecordingHandler : IMessageHandler
 /// <summary>Minimal session for tests.</summary>
 internal sealed class TestSession : Session
 {
-    public TestSession(IByteChannel channel, IMessageConverter converter, IMessageHandler handler, MessageQueueOptions? options = null)
+    public TestSession(IByteChannel channel, IMessageConverter converter, IMessageHandler handler, MessageQueueOptions? options = null, string? transport = null)
         : base(channel)
     {
-        AttachPipeline(new MessagePipeline(channel, converter, handler, options));
+        AttachPipeline(new MessagePipeline(channel, converter, handler, options) { Transport = transport });
     }
 }
 

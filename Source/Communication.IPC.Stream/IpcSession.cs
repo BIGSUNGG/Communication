@@ -1,6 +1,7 @@
 using System;
 using Communication.Shared.Channels;
 using Communication.Shared.Messages;
+using Communication.Shared.Observability;
 using Communication.Shared.Sessions;
 
 namespace Communication.IPC.Stream;
@@ -28,7 +29,11 @@ public class IpcSession : Session
 
         try
         {
-            AttachPipeline(new MessagePipeline(channel, converter, handlerFactory(this), queueOptions));
+            AttachPipeline(new MessagePipeline(channel, converter, handlerFactory(this), queueOptions)
+            {
+                Transport = CommunicationMetrics.TransportIpc,
+                SessionId = SessionIdText,
+            });
         }
         catch
         {

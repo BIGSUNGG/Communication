@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Communication.Shared.Channels;
 using Communication.Shared.Connection;
 using Communication.Shared.Framing;
+using Communication.Shared.Observability;
 using Communication.Shared.Threading;
 
 namespace Communication.Shared.Messages;
@@ -43,6 +44,8 @@ public sealed class MessagePipeline : IDisposable
     private long _sentCount;
     private long _sendFailedCount;
     private long _droppedCount;
+    private long _receivedCount;
+    private int _pendingSendMessages;  // queued but not yet written or isolated — basis for the pending_messages gauge
     private long _pendingReceiveBytes; // bytes held in the dispatch queue — the byte counterpart of MaxPendingMessages
 
     /// <summary>Pipeline over a byte-stream channel (length-prefix framing + coalesced sends).</summary>
@@ -87,6 +90,24 @@ public sealed class MessagePipeline : IDisposable
 
     /// <summary>Received messages rejected before dispatch (over limit, flow control, deserialize failure).</summary>
     public long DroppedCount => Interlocked.Read(ref _droppedCount);
+
+    /// <summary>Messages deserialized and dispatched to the handler (both receive paths).</summary>
+    public long ReceivedCount => Interlocked.Read(ref _receivedCount);
+
+    /// <summary>Messages queued for sending but not yet written to the transport or isolated.</summary>
+    public long PendingMessages => Volatile.Read(ref _pendingSendMessages);
+
+    /// <summary>
+    /// Serialized payload bytes queued for sending. Send-queue byte accounting is not tracked yet, so this
+    /// is always <c>0</c> — the count-based <see cref="PendingMessages"/> is the usable signal.
+    /// </summary>
+    public long PendingBytes => 0;
+
+    /// <summary>Transport label used only for metric tags (<c>tcp</c>/<c>rudp</c>/<c>ipc</c>) — <c>null</c> for a standalone pipeline.</summary>
+    public string? Transport { get; set; }
+
+    /// <summary>Session label used only for metric tags — set by a session, <c>null</c> for a standalone pipeline.</summary>
+    public string? SessionId { get; set; }
 
     /// <summary>Connection state as observed by the transport layer.</summary>
     public bool IsChannelConnected => _byteChannel?.IsConnected ?? _messageChannel!.IsConnected;
@@ -188,6 +209,7 @@ public sealed class MessagePipeline : IDisposable
         while (_sendQueue.TryDequeue(out PendingSend leftover))
         {
             leftover.Flush?.TrySetException(new InvalidOperationException("The pipeline has stopped; the message was not sent."));
+            FinishSendItem(leftover);
         }
 
         // Loops catch ObjectDisposedException and exit quietly.
@@ -201,6 +223,8 @@ public sealed class MessagePipeline : IDisposable
     {
         if (message is null) throw new ArgumentNullException(nameof(message));
         if (_stopped != 0) throw new InvalidOperationException("Cannot send: the pipeline has stopped.");
+
+        PendingSend pending = new(message, options, flush);
 
         try
         {
@@ -229,7 +253,9 @@ public sealed class MessagePipeline : IDisposable
             throw new InvalidOperationException("Cannot send: the pipeline has stopped.");
         }
 
-        _sendQueue.Enqueue(new PendingSend(message, options, flush));
+        _sendQueue.Enqueue(pending);
+        Interlocked.Increment(ref _pendingSendMessages);
+        CommunicationMetrics.RecordQueueMessages(1, CommunicationMetrics.SendDirection, Transport, SessionId);
         _sendGate.Signal();
 
         // Dispose race: if the pipeline stopped just before this enqueue, the Dispose drain
@@ -286,8 +312,8 @@ public sealed class MessagePipeline : IDisposable
             {
                 writer.GetSpan(LengthPrefixFramer.HeaderSize);
                 writer.Advance(LengthPrefixFramer.HeaderSize);
-                _converter.Serialize(item.Message, writer);
 
+                _converter.Serialize(item.Message, writer);
                 int payloadLength = writer.WrittenCount - frameStart - LengthPrefixFramer.HeaderSize;
                 ValidatePayloadLength(payloadLength);
                 BinaryPrimitives.WriteInt32LittleEndian(writer.GetWritableSpan().Slice(frameStart), payloadLength);
@@ -313,6 +339,8 @@ public sealed class MessagePipeline : IDisposable
             return; // everything was isolated — no bytes to send
         }
 
+        bool timing = CommunicationMetrics.SendTimingEnabled;
+        long startedTimestamp = timing ? Stopwatch.GetTimestamp() : 0;
         try
         {
             await _byteChannel!.WriteAsync(writer.WrittenMemory, _cts.Token).ConfigureAwait(false);
@@ -322,9 +350,15 @@ public sealed class MessagePipeline : IDisposable
             foreach (PendingSend pending in _batch)
             {
                 pending.Flush?.TrySetException(e);
+                FinishSendItem(pending); // left the queue, never reached the wire
             }
 
             throw;
+        }
+
+        if (timing)
+        {
+            CommunicationMetrics.RecordSendDuration(CommunicationMetrics.ElapsedMilliseconds(startedTimestamp), Transport, SessionId);
         }
 
         // Complete flushes before releasing slots — caller completion is guaranteed even if
@@ -332,9 +366,11 @@ public sealed class MessagePipeline : IDisposable
         foreach (PendingSend pending in _batch)
         {
             pending.Flush?.TrySetResult(true);
+            FinishSendItem(pending);
         }
 
         Interlocked.Add(ref _sentCount, _batch.Count);
+        CommunicationMetrics.RecordSent(_batch.Count, writer.WrittenCount - (_batch.Count * LengthPrefixFramer.HeaderSize), Transport, SessionId);
         _sendSlots.Release(_batch.Count); // one release per batch
     }
 
@@ -351,6 +387,7 @@ public sealed class MessagePipeline : IDisposable
                 {
                     writer.Clear();
 
+                    ReadOnlyMemory<byte> payload;
                     try
                     {
                         _converter.Serialize(item.Message, writer);
@@ -360,6 +397,7 @@ public sealed class MessagePipeline : IDisposable
                         // locally instead of the peer dropping the connection (same validation
                         // as the byte path).
                         ValidatePayloadLength(writer.WrittenCount);
+                        payload = writer.WrittenMemory;
                     }
                     catch (Exception e)
                     {
@@ -368,11 +406,20 @@ public sealed class MessagePipeline : IDisposable
                         continue;
                     }
 
+                    bool timing = CommunicationMetrics.SendTimingEnabled;
+                    long startedTimestamp = timing ? Stopwatch.GetTimestamp() : 0;
                     try
                     {
-                        await _messageChannel!.SendAsync(writer.WrittenMemory, item.Options, _cts.Token).ConfigureAwait(false);
+                        await _messageChannel!.SendAsync(payload, item.Options, _cts.Token).ConfigureAwait(false);
+                        if (timing)
+                        {
+                            CommunicationMetrics.RecordSendDuration(CommunicationMetrics.ElapsedMilliseconds(startedTimestamp), Transport, SessionId);
+                        }
+
                         item.Flush?.TrySetResult(true); // flush first — caller completion survives a lost slot release in a Dispose race
                         Interlocked.Increment(ref _sentCount);
+                        CommunicationMetrics.RecordSent(1, payload.Length, Transport, SessionId);
+                        FinishSendItem(item);
                         _sendSlots.Release();
                     }
                     catch (SendRejectedException e)
@@ -421,6 +468,8 @@ public sealed class MessagePipeline : IDisposable
                 }
 
                 object message = _converter.Deserialize(frame.Span);
+                Interlocked.Increment(ref _receivedCount);
+                CommunicationMetrics.RecordReceived(frame.Length, Transport, SessionId);
                 await DispatchReceivedAsync(message).ConfigureAwait(false);
             }
         }
@@ -454,7 +503,7 @@ public sealed class MessagePipeline : IDisposable
         // receive-amplification defense to hold on RUDP.
         if (payload.Length > _options.MaxFrameLength)
         {
-            Interlocked.Increment(ref _droppedCount);
+            RecordDroppedMessage("frame_too_large");
             RequestDisconnect(DisconnectReason.Error,
                 new InvalidDataException(
                     $"Message length {payload.Length} exceeds the limit of {_options.MaxFrameLength}."));
@@ -504,6 +553,7 @@ public sealed class MessagePipeline : IDisposable
         if (waiting > _options.MaxPendingMessages)
         {
             Interlocked.Decrement(ref _pendingReceives);
+            RecordDroppedMessage("flow_control");
             RequestDisconnect(DisconnectReason.FlowControl,
                 new InvalidOperationException(
                     $"{waiting} unprocessed received messages exceed the limit of {_options.MaxPendingMessages}; disconnecting (flow control)."));
@@ -529,6 +579,7 @@ public sealed class MessagePipeline : IDisposable
 
         _receiveQueue.Enqueue(message);
         _dispatchGate.Signal();
+        CommunicationMetrics.RecordQueueMessages(1, CommunicationMetrics.ReceiveDirection, Transport, SessionId);
     }
 
     /// <summary>
@@ -543,7 +594,7 @@ public sealed class MessagePipeline : IDisposable
         {
             Interlocked.Add(ref _pendingReceiveBytes, -length);
             ArrayPool<byte>.Shared.Return(buffer);
-            Interlocked.Increment(ref _droppedCount);
+            RecordDroppedMessage("flow_control");
             RequestDisconnect(DisconnectReason.FlowControl,
                 new InvalidOperationException(
                     $"{queuedBytes} unprocessed received bytes exceed the limit of {_options.MaxPendingReceiveBytes}; disconnecting (flow control)."));
@@ -556,7 +607,7 @@ public sealed class MessagePipeline : IDisposable
             Interlocked.Decrement(ref _pendingReceives);
             Interlocked.Add(ref _pendingReceiveBytes, -length);
             ArrayPool<byte>.Shared.Return(buffer);
-            Interlocked.Increment(ref _droppedCount);
+            RecordDroppedMessage("flow_control");
             RequestDisconnect(DisconnectReason.FlowControl,
                 new InvalidOperationException(
                     $"{waiting} unprocessed received messages exceed the limit of {_options.MaxPendingMessages}; disconnecting (flow control)."));
@@ -581,7 +632,7 @@ public sealed class MessagePipeline : IDisposable
             {
                 Interlocked.Add(ref _pendingReceiveBytes, -length);
                 ArrayPool<byte>.Shared.Return(buffer);
-                Interlocked.Increment(ref _droppedCount);
+                RecordDroppedMessage("flow_control");
                 RequestDisconnect(DisconnectReason.FlowControl,
                     new InvalidOperationException(
                         "The receive dispatch queue is full; disconnecting (flow control)."));
@@ -590,6 +641,8 @@ public sealed class MessagePipeline : IDisposable
 
             _receiveQueue.Enqueue(new RawReceive(buffer, length));
             _dispatchGate.Signal();
+            CommunicationMetrics.RecordQueueMessages(1, CommunicationMetrics.ReceiveDirection, Transport, SessionId);
+            CommunicationMetrics.RecordQueueBytes(length, CommunicationMetrics.ReceiveDirection, Transport, SessionId);
             return default;
         }
         finally
@@ -615,11 +668,13 @@ public sealed class MessagePipeline : IDisposable
         try
         {
             message = _converter.Deserialize(raw.Buffer.AsSpan(0, raw.Length));
+            Interlocked.Increment(ref _receivedCount);
+            CommunicationMetrics.RecordReceived(raw.Length, Transport, SessionId);
             return true;
         }
         catch (Exception e)
         {
-            Interlocked.Increment(ref _droppedCount);
+            RecordDroppedMessage("deserialize");
             Trace.TraceError($"Deserialization failed — message dropped: {e}");
             if (reportFailure)
             {
@@ -631,6 +686,7 @@ public sealed class MessagePipeline : IDisposable
         finally
         {
             Interlocked.Add(ref _pendingReceiveBytes, -raw.Length);
+            CommunicationMetrics.RecordQueueBytes(-raw.Length, CommunicationMetrics.ReceiveDirection, Transport, SessionId);
             ArrayPool<byte>.Shared.Return(raw.Buffer);
         }
     }
@@ -647,6 +703,7 @@ public sealed class MessagePipeline : IDisposable
                 while (_receiveQueue.TryDequeue(out object? item))
                 {
                     count++;
+                    CommunicationMetrics.RecordQueueMessages(-1, CommunicationMetrics.ReceiveDirection, Transport, SessionId);
                     if (TryDeserializeReceived(item, reportFailure: true, out object? message) && message is not null)
                     {
                         DispatchInline(message);
@@ -675,6 +732,7 @@ public sealed class MessagePipeline : IDisposable
             while (_receiveQueue.TryDequeue(out object? item))
             {
                 leftover++;
+                CommunicationMetrics.RecordQueueMessages(-1, CommunicationMetrics.ReceiveDirection, Transport, SessionId);
                 // Same conversion as the dispatch loop, but teardown failures are not re-reported.
                 if (TryDeserializeReceived(item, reportFailure: false, out object? message) && message is not null)
                 {
@@ -750,15 +808,40 @@ public sealed class MessagePipeline : IDisposable
         }
     }
 
-    /// <summary>Isolates a single send item: faults its flush, returns its slot, and logs a diagnostic. The send loop continues.</summary>
+    /// <summary>Isolates a single send item: faults its flush, returns its slot and queue accounting, and logs a diagnostic. The send loop continues.</summary>
     private void IsolateFailedSend(PendingSend item, Exception e)
     {
         item.Flush?.TrySetException(e);
         ReleaseSlotQuietly();
+        FinishSendItem(item);
+        ReportIsolatedSend(e);
+    }
+
+    /// <summary>Counts and reports one isolated send — the session stays connected; only that message is lost.</summary>
+    private void ReportIsolatedSend(Exception e)
+    {
         Interlocked.Increment(ref _sendFailedCount);
+        CommunicationMetrics.RecordSendFailed(Transport, SessionId);
         string reason = e is SendRejectedException ? "Send refused by the transport (message isolated, session kept)" : "Serialization failed (item isolated)";
         Trace.TraceError($"{reason}: {e}");
         RaiseSendFailed(e);
+    }
+
+    /// <summary>
+    /// Retires one send item's queue accounting — sent, isolated, or drained. Called exactly once per
+    /// dequeued item (each item leaves the queue through one of those paths).
+    /// </summary>
+    private void FinishSendItem(PendingSend item)
+    {
+        Interlocked.Decrement(ref _pendingSendMessages);
+        CommunicationMetrics.RecordQueueMessages(-1, CommunicationMetrics.SendDirection, Transport, SessionId);
+    }
+
+    /// <summary>Counts one message that never reached the handler, tagged by reason.</summary>
+    private void RecordDroppedMessage(string reason)
+    {
+        Interlocked.Increment(ref _droppedCount);
+        CommunicationMetrics.RecordDropped(reason, Transport, SessionId);
     }
 
     /// <summary>Notifies <see cref="SendFailed"/> subscribers — a throwing subscriber cannot break the send loop.</summary>
@@ -790,6 +873,7 @@ public sealed class MessagePipeline : IDisposable
         while (_sendQueue.TryDequeue(out PendingSend leftover))
         {
             leftover.Flush?.TrySetException(error);
+            FinishSendItem(leftover);
         }
     }
 

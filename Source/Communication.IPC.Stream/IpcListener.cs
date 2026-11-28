@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Communication.Shared.Channels;
+using Communication.Shared.Observability;
 
 namespace Communication.IPC.Stream;
 
@@ -262,6 +263,7 @@ public sealed class IpcListener : IDisposable
             if (options.MaxConnections is { } max && active > max)
             {
                 Interlocked.Decrement(ref _connectionCount);
+                CommunicationMetrics.RecordConnectRejected("max_connections", CommunicationMetrics.TransportIpc);
                 DisposeInstance(server);
                 server = null;
                 continue;

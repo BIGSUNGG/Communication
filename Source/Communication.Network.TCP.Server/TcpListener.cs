@@ -8,6 +8,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Communication.Shared.Channels;
+using Communication.Shared.Observability;
 
 namespace Communication.Network.TCP;
 
@@ -303,6 +304,7 @@ public sealed class TcpListener : IDisposable
             if (options.MaxConnections is { } max && active > max)
             {
                 Interlocked.Decrement(ref _connectionCount);
+                CommunicationMetrics.RecordConnectRejected("max_connections", CommunicationMetrics.TransportTcp);
                 try
                 {
                     client.Dispose();
@@ -375,6 +377,7 @@ public sealed class TcpListener : IDisposable
         catch (Exception e)
         {
             Trace.TraceError($"TLS handshake failed — closing the connection and continuing to accept: {e}");
+            CommunicationMetrics.RecordConnectRejected("tls_handshake", CommunicationMetrics.TransportTcp);
             try
             {
                 ssl?.Dispose(); // the handshake wrapper leaves the inner stream open (COM-SEC-001 retry seam), so…

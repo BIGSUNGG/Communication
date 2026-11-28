@@ -3,6 +3,7 @@ using System.IO.Pipes;
 using System.Threading;
 using System.Threading.Tasks;
 using Communication.Shared.Channels;
+using Communication.Shared.Observability;
 
 namespace Communication.IPC.Stream;
 
@@ -36,6 +37,8 @@ public sealed class IpcConnector
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (pipeName is null) throw new ArgumentNullException(nameof(pipeName));
+
+        CommunicationMetrics.RecordConnectAttempt(CommunicationMetrics.TransportIpc);
 
         IpcTransportOptions effective = options ?? new IpcTransportOptions();
 

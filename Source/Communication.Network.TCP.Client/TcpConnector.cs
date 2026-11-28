@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Communication.Shared.Channels;
+using Communication.Shared.Observability;
 
 namespace Communication.Network.TCP;
 
@@ -40,6 +41,8 @@ public sealed class TcpConnector
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (host is null) throw new ArgumentNullException(nameof(host));
+
+        CommunicationMetrics.RecordConnectAttempt(CommunicationMetrics.TransportTcp);
 
         TcpTransportOptions effective = options ?? new TcpTransportOptions();
 

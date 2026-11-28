@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Net;
 using Communication.Shared.Channels;
+using Communication.Shared.Observability;
 
 namespace Communication.Network.RUDP;
 
@@ -71,6 +72,7 @@ public sealed class RudpListener : IDisposable
             && options?.AllowInsecurePlaintextDefaults != true
             && connectionKey == RudpTransportOptions.DefaultConnectionKey)
         {
+            CommunicationMetrics.RecordConnectRejected("insecure_plaintext", CommunicationMetrics.TransportRudp);
             throw new InvalidOperationException(
                 "Refusing to start a plaintext RUDP listener with the public default connection key: the key is a published constant, so any client passes key validation and the transport would treat an attacker as a peer. Use one of: " +
                 "(1) enable TLS by setting RudpTransportOptions.Tls (RudpTlsOptions.ServerCertificate) — recommended on public networks; " +

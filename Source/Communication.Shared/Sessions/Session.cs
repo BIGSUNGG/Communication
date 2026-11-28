@@ -1,10 +1,12 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Communication.Shared.Channels;
 using Communication.Shared.Connection;
 using Communication.Shared.Messages;
+using Communication.Shared.Observability;
 
 namespace Communication.Shared.Sessions;
 
@@ -20,6 +22,7 @@ public abstract class Session : ISession
     private EventHandler<DisconnectedEventArgs>? _disconnectedSubscribers;
     private DisconnectedEventArgs? _finalDisconnectArgs;
     private MessagePipeline? _pipeline;
+    private static long s_sessionSequence;
 
     // 0 = connected, 1 = disconnected (notification done or in progress).
     // Guarded by _disconnectGate — never read or written outside the lock, so the flag, the replay
@@ -30,7 +33,33 @@ public abstract class Session : ISession
     protected Session(IDisposable channel)
     {
         _channel = channel ?? throw new ArgumentNullException(nameof(channel));
+        SessionId = Interlocked.Increment(ref s_sessionSequence);
+        SessionIdText = SessionId.ToString(CultureInfo.InvariantCulture);
     }
+
+    /// <summary>Process-wide monotonic session id — for logs and metric tags (never reused within a process).</summary>
+    public long SessionId { get; }
+
+    /// <summary>Invariant-culture text of <see cref="SessionId"/>, cached because metric tags must not allocate per observation.</summary>
+    protected string SessionIdText { get; }
+
+    /// <summary>Messages this session handed to the transport (both send paths).</summary>
+    public long SentCount => _pipeline?.SentCount ?? 0;
+
+    /// <summary>Messages deserialized and dispatched to the handler.</summary>
+    public long ReceivedCount => _pipeline?.ReceivedCount ?? 0;
+
+    /// <summary>Messages isolated instead of sent — the session stays connected.</summary>
+    public long SendFailedCount => _pipeline?.SendFailedCount ?? 0;
+
+    /// <summary>Received messages rejected before dispatch.</summary>
+    public long DroppedCount => _pipeline?.DroppedCount ?? 0;
+
+    /// <summary>Messages queued for sending but not yet written or isolated.</summary>
+    public long PendingMessages => _pipeline?.PendingMessages ?? 0;
+
+    /// <summary>Serialized payload bytes queued for sending — <c>0</c> unless the send budget is set.</summary>
+    public long PendingBytes => _pipeline?.PendingBytes ?? 0;
 
     /// <summary>
     /// Disconnect notification — exactly once per session. **Replayed immediately to late
@@ -100,6 +129,7 @@ public abstract class Session : ISession
 
         _pipeline = pipeline;
         pipeline.Disconnected += OnPipelineDisconnected;
+        CommunicationMetrics.SessionOpened(pipeline.Transport);
         pipeline.Start();
     }
 
@@ -158,6 +188,7 @@ public abstract class Session : ISession
         // notification.
         DisconnectedEventArgs args = new(reason, exception);
         EventHandler<DisconnectedEventArgs>? subscribers;
+        MessagePipeline? pipeline = _pipeline;
         lock (_disconnectGate)
         {
             if (_disconnected != 0)
@@ -177,6 +208,11 @@ public abstract class Session : ISession
         catch
         {
             // Teardown failure must not block the notification.
+        }
+
+        if (pipeline is not null)
+        {
+            CommunicationMetrics.SessionClosed(pipeline.Transport);
         }
 
         try

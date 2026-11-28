@@ -13,4 +13,9 @@
     <InternalsVisibleTo Include="Communication.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Meter/ActivitySource (System.Diagnostics.Metrics) — outside the netstandard2.1 reference set. -->
+    <PackageReference Include="System.Diagnostics.DiagnosticSource" Version="8.0.1" />
+  </ItemGroup>
+
 </Project>

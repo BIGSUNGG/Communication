@@ -6,6 +6,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
+using Communication.Shared.Observability;
 
 namespace Communication.Network.TCP;
 
@@ -182,7 +183,37 @@ internal static class TlsHandshake
     /// <param name="startHandshake">Starts the side's platform authentication on the stream.</param>
     /// <param name="timeoutMs">Handshake timeout.</param>
     /// <returns>The authenticated stream — the caller owns it.</returns>
+    /// <summary>
+    /// Runs the handshake and records it (<c>communication.handshake.duration</c>,
+    /// <c>communication.handshakes.failed</c>) — a thin shell around <see cref="AuthenticateCoreAsync"/> so the
+    /// retry logic stays untouched.
+    /// </summary>
     internal static async Task<SslStream> AuthenticateAsync(
+        Socket socket,
+        RemoteCertificateValidationCallback? validation,
+        SslProtocols configuredProtocols,
+        Func<SslStream, SslProtocols, Task> startHandshake,
+        int timeoutMs)
+    {
+        long startTimestamp = Stopwatch.GetTimestamp();
+        try
+        {
+            SslStream ssl = await AuthenticateCoreAsync(socket, validation, configuredProtocols, startHandshake, timeoutMs).ConfigureAwait(false);
+            CommunicationMetrics.RecordHandshakeDuration(
+                CommunicationMetrics.ElapsedMilliseconds(startTimestamp), CommunicationMetrics.TransportTcp);
+            return ssl;
+        }
+        catch (Exception e)
+        {
+            CommunicationMetrics.RecordHandshakeFailed(
+                e is TimeoutException ? "timeout" : "tls_handshake", CommunicationMetrics.TransportTcp);
+            CommunicationMetrics.RecordHandshakeDuration(
+                CommunicationMetrics.ElapsedMilliseconds(startTimestamp), CommunicationMetrics.TransportTcp);
+            throw;
+        }
+    }
+
+    private static async Task<SslStream> AuthenticateCoreAsync(
         Socket socket,
         RemoteCertificateValidationCallback? validation,
         SslProtocols configuredProtocols,
