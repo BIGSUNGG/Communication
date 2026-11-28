@@ -7,6 +7,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Communication.Network.RUDP;
 using Communication.Shared.Messages;
+using Communication.Shared.Reconnect;
 using Communication.Shared.Sessions;
 using Sandbox.Chat;
 
@@ -346,13 +347,42 @@ static async Task<int> RunServerAsync(int port)
 static async Task<int> RunClientAsync(int port, string name)
 {
     RudpConnector connector = new();
-    if (!await connector.ConnectAsync("127.0.0.1", port))
+
+    // 재연결 예시: 서버가 아직 떠 있지 않으면 백오프로 재시도한다. 세션이 끊긴 뒤의 상태 복구는
+    // 애플리케이션 몫이므로(라이브러리 범위 밖) 여기서는 아래 루프가 기존처럼 종료된다.
+    await using ReconnectingConnector<ClientConnection> reconnection = new(
+        new ReconnectPolicy { InitialDelay = TimeSpan.FromMilliseconds(250), MaxDelay = TimeSpan.FromSeconds(5), MaxAttempts = 5 });
+    reconnection.StateChanged += state =>
+    {
+        switch (state.Phase)
+        {
+            case ReconnectPhase.AttemptFailed:
+                Console.WriteLine($"connect failed ({state.Reason}) — retrying in {state.NextDelay.TotalMilliseconds:0} ms (attempt {state.Attempt})");
+                break;
+            case ReconnectPhase.Stopped:
+                Console.WriteLine("connect gave up");
+                break;
+        }
+    };
+
+    ClientConnection? connection = await reconnection.ConnectAsync(async cancellationToken =>
+    {
+        if (!await connector.ConnectAsync("127.0.0.1", port, cancellationToken: cancellationToken))
+        {
+            // 델리게이트가 예외를 던지면 다음 백오프 대기로 넘어간다.
+            throw new InvalidOperationException($"connect to 127.0.0.1:{port} failed");
+        }
+
+        return new ClientConnection(new RudpSession(connector.Channel!, new JsonChatConverter(), s => new ChatHandler(s, isServer: false)));
+    });
+
+    if (connection is null)
     {
         Console.WriteLine($"connect failed (127.0.0.1:{port})");
         return 1;
     }
 
-    RudpSession session = new(connector.Channel!, new JsonChatConverter(), s => new ChatHandler(s, isServer: false));
+    RudpSession session = connection.Session;
     session.Disconnected += (_, e) => Console.WriteLine($"disconnected: {e.Reason}");
     Console.WriteLine($"connected as {name}. type messages ('!' prefix = Unreliable), 'exit' to quit.");
 
@@ -372,6 +402,23 @@ static async Task<int> RunClientAsync(int port, string name)
 
     session.Disconnect();
     return 0;
+}
+
+/// <summary>
+/// 세션(<see cref="IDisposable"/>)을 <c>ReconnectingConnector&lt;T&gt;</c>의 <see cref="IAsyncDisposable"/> 슬롯에
+/// 물리는 최소 어댑터 — 세션 계층이 동기 Dispose만 제공하기 때입니다.
+/// </summary>
+public sealed class ClientConnection : IAsyncDisposable
+{
+    public ClientConnection(RudpSession session) => Session = session;
+
+    public RudpSession Session { get; }
+
+    public ValueTask DisposeAsync()
+    {
+        Session.Dispose();
+        return default;
+    }
 }
 
 /// <summary>샘플용 메시지. 직렬화 포맷은 앱 책임(라이브러리 범위 밖).</summary>

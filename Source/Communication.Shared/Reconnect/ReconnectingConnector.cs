@@ -1,0 +1,244 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Communication.Shared.Connection;
+
+namespace Communication.Shared.Reconnect;
+
+/// <summary>
+/// Runs the reconnect loop for one connection: calls a caller-supplied connect delegate, waits
+/// <see cref="ReconnectPolicy.NextDelay"/> after each failure, and hands back the connected object
+/// on success. Reconnect policy belongs to the transport (COM) — application state, session
+/// re-establishment and message replay stay in the app (DS_RPC/UniNet).
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Single flight</b> — while a loop is running, further <see cref="ConnectAsync"/> calls return
+/// that same task instead of starting a second loop, so a retry cannot double the attempts.
+/// </para>
+/// <para>
+/// <b>Cancellation returns</b> — a canceled token (or a <see cref="DisposeAsync"/> while waiting)
+/// ends the loop and completes the task with <c>null</c>; it does not throw, so teardown code never
+/// has to swallow a cancellation. Failures are reported through <see cref="StateChanged"/> instead
+/// of through the returned task.
+/// </para>
+/// <para>
+/// Only connection-level retry is here. If the <typeparamref name="T"/> produced on success later
+/// disconnects, call <see cref="ConnectAsync"/> again (after disposing the old object) — the loop
+/// resets <see cref="Attempt"/> to 0 on every success.
+/// </para>
+/// </remarks>
+public sealed class ReconnectingConnector<T> : IAsyncDisposable
+    where T : IAsyncDisposable
+{
+    private readonly ReconnectPolicy _policy;
+    private readonly object _gate = new();
+    private readonly CancellationTokenSource _disposeCts = new();
+    private Task<T?>? _loop;
+    private T? _connection;
+    private int _attempt;
+    private int _disposed;
+
+    /// <param name="policy">Backoff policy; <c>null</c> uses <see cref="ReconnectPolicy.Default"/>.</param>
+    public ReconnectingConnector(ReconnectPolicy? policy = null)
+    {
+        _policy = policy ?? ReconnectPolicy.Default;
+    }
+
+    /// <summary>
+    /// Raised for every attempt outcome. Subscriber exceptions are isolated — a broken observer
+    /// cannot stop the loop. Raised on the loop's thread (a thread-pool thread).
+    /// </summary>
+    public event Action<ReconnectState>? StateChanged;
+
+    /// <summary>Whether the last successful attempt's connection is still owned by this connector.</summary>
+    public bool IsConnected { get; private set; }
+
+    /// <summary>Consecutive failed attempts so far; reset to 0 by a success.</summary>
+    public int Attempt => Volatile.Read(ref _attempt);
+
+    /// <summary>
+    /// Attempts the connection until it succeeds, the attempt cap is reached, the token is canceled,
+    /// or this connector is disposed.
+    /// </summary>
+    /// <param name="connect">One attempt. Return <c>null</c> (or throw) to report failure.</param>
+    /// <param name="cancellationToken">Cancels the loop, including an in-progress wait.</param>
+    /// <returns>The connected object, or <c>null</c> when the loop stopped without success.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="connect"/> is <c>null</c>.</exception>
+    public Task<T?> ConnectAsync(Func<CancellationToken, Task<T>> connect, CancellationToken cancellationToken = default)
+    {
+        if (connect is null) throw new ArgumentNullException(nameof(connect));
+
+        lock (_gate)
+        {
+            if (_loop is { IsCompleted: false } running)
+            {
+                return running; // single flight — a concurrent caller joins the loop in progress
+            }
+
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return Task.FromResult<T?>(default);
+            }
+
+            IsConnected = false;
+
+            // Started on the pool so no loop code runs under _gate: an event subscriber that calls
+            // ConnectAsync again would otherwise re-enter the lock and start a second loop.
+            _loop = Task.Run(() => RunAsync(connect, cancellationToken));
+            return _loop;
+        }
+    }
+
+    /// <summary>
+    /// Stops the loop (an in-progress wait ends immediately), disposes the current connection, and
+    /// never throws — disposal of a connection that is already gone is expected, not an error.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            _disposeCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed — the loop is gone too.
+        }
+
+        Task<T?>? loop;
+        lock (_gate)
+        {
+            loop = _loop;
+        }
+
+        if (loop is not null)
+        {
+            try
+            {
+                await loop.ConfigureAwait(false); // the loop reports failures via StateChanged, never via this task
+            }
+            catch
+            {
+                // A loop that faulted must not make disposal throw.
+            }
+        }
+
+        T? connection = _connection;
+        _connection = default;
+        IsConnected = false;
+
+        if (connection is not null)
+        {
+            try
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // Same rule as the loop: teardown is not allowed to throw.
+            }
+        }
+
+        _disposeCts.Dispose();
+    }
+
+    private async Task<T?> RunAsync(Func<CancellationToken, Task<T>> connect, CancellationToken cancellationToken)
+    {
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+        CancellationToken token = linked.Token;
+        int failedAttempts = 0;
+
+        while (true)
+        {
+            if (token.IsCancellationRequested)
+            {
+                Raise(new ReconnectState(ReconnectPhase.Stopped, failedAttempts, DisconnectReason.Local));
+                return default;
+            }
+
+            T? connection = default;
+            Exception? error = null;
+            try
+            {
+                connection = await connect(token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException e) when (token.IsCancellationRequested)
+            {
+                Raise(new ReconnectState(ReconnectPhase.Stopped, failedAttempts, DisconnectReason.Local, e));
+                return default;
+            }
+            catch (Exception e)
+            {
+                error = e;
+            }
+
+            if (connection is not null)
+            {
+                _connection = connection;
+                IsConnected = true;
+                Interlocked.Exchange(ref _attempt, 0);
+                Raise(new ReconnectState(ReconnectPhase.Reconnected, 0, DisconnectReason.Local));
+                return connection;
+            }
+
+            failedAttempts++;
+            Interlocked.Exchange(ref _attempt, failedAttempts);
+            DisconnectReason reason = MapReason(error);
+            Raise(new ReconnectState(ReconnectPhase.AttemptFailed, failedAttempts, reason, error));
+
+            if (_policy.MaxAttempts is { } maxAttempts && failedAttempts >= maxAttempts)
+            {
+                Raise(new ReconnectState(ReconnectPhase.Stopped, failedAttempts, reason, error));
+                return default;
+            }
+
+            TimeSpan delay = _policy.NextDelay(failedAttempts - 1);
+            Raise(new ReconnectState(ReconnectPhase.Reconnecting, failedAttempts, reason, null, delay));
+
+            try
+            {
+                await Task.Delay(delay, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                Raise(new ReconnectState(ReconnectPhase.Stopped, failedAttempts, DisconnectReason.Local, error));
+                return default;
+            }
+        }
+    }
+
+    private static DisconnectReason MapReason(Exception? error) =>
+        error switch
+        {
+            null => DisconnectReason.Error, // the delegate reported failure by returning null
+            TimeoutException => DisconnectReason.Timeout,
+            OperationCanceledException => DisconnectReason.Local,
+            _ => DisconnectReason.Error,
+        };
+
+    private void Raise(ReconnectState state)
+    {
+        Action<ReconnectState>? handler = StateChanged;
+        if (handler is null)
+        {
+            return;
+        }
+
+        foreach (Delegate subscriber in handler.GetInvocationList())
+        {
+            try
+            {
+                ((Action<ReconnectState>)subscriber)(state);
+            }
+            catch
+            {
+                // An observer must not be able to break the reconnect loop.
+            }
+        }
+    }
+}
