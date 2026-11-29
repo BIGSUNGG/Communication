@@ -14,13 +14,18 @@ namespace Communication.Shared.Reconnect;
 /// <remarks>
 /// <para>
 /// <b>Single flight</b> — while a loop is running, further <see cref="ConnectAsync"/> calls return
-/// that same task instead of starting a second loop, so a retry cannot double the attempts.
+/// that same task instead of starting a second loop, so a retry cannot double the attempts. The
+/// loop belongs to the caller that started it: a joining call cannot cancel it, because there is
+/// no per-caller wait to end — call <see cref="DisposeAsync"/> to break the wait.
 /// </para>
 /// <para>
 /// <b>Cancellation returns</b> — a canceled token (or a <see cref="DisposeAsync"/> while waiting)
 /// ends the loop and completes the task with <c>null</c>; it does not throw, so teardown code never
-/// has to swallow a cancellation. Failures are reported through <see cref="StateChanged"/> instead
-/// of through the returned task.
+/// has to swallow a cancellation. Cancellation wins a race with a completing attempt: if it is
+/// observed before the loop takes ownership, the connection the attempt produced is disposed and
+/// the call still returns <c>null</c>. A cancel that arrives after the connection was handed over
+/// does not undo that success. Failures are reported through <see cref="StateChanged"/> instead of
+/// through the returned task.
 /// </para>
 /// <para>
 /// Only connection-level retry is here. If the <typeparamref name="T"/> produced on success later
@@ -62,7 +67,10 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
     /// or this connector is disposed.
     /// </summary>
     /// <param name="connect">One attempt. Return <c>null</c> (or throw) to report failure.</param>
-    /// <param name="cancellationToken">Cancels the loop, including an in-progress wait.</param>
+    /// <param name="cancellationToken">
+    /// Cancels the loop this call starts, including an in-progress wait. A call that joins an
+    /// already-running loop returns that loop's task, which its own token cannot stop.
+    /// </param>
     /// <returns>The connected object, or <c>null</c> when the loop stopped without success.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="connect"/> is <c>null</c>.</exception>
     public Task<T?> ConnectAsync(Func<CancellationToken, Task<T>> connect, CancellationToken cancellationToken = default)
@@ -179,6 +187,15 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
 
             if (connection is not null)
             {
+                // Cancellation wins if it is seen before the loop takes ownership: the caller that
+                // canceled must not receive a live connection it is not going to use.
+                if (token.IsCancellationRequested)
+                {
+                    await DisposeQuietlyAsync(connection).ConfigureAwait(false);
+                    Raise(new ReconnectState(ReconnectPhase.Stopped, failedAttempts, DisconnectReason.Local));
+                    return default;
+                }
+
                 _connection = connection;
                 IsConnected = true;
                 Interlocked.Exchange(ref _attempt, 0);
@@ -197,7 +214,19 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
                 return default;
             }
 
-            TimeSpan delay = _policy.NextDelay(failedAttempts - 1);
+            TimeSpan delay;
+            try
+            {
+                delay = _policy.NextDelay(failedAttempts - 1);
+            }
+            catch (ArgumentOutOfRangeException e)
+            {
+                // An invalid policy is a configuration failure, not a loop crash: report it the same
+                // way as every other failure (StateChanged) instead of faulting the returned task.
+                Raise(new ReconnectState(ReconnectPhase.Stopped, failedAttempts, DisconnectReason.Error, e));
+                return default;
+            }
+
             Raise(new ReconnectState(ReconnectPhase.Reconnecting, failedAttempts, reason, null, delay));
 
             try
@@ -209,6 +238,18 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
                 Raise(new ReconnectState(ReconnectPhase.Stopped, failedAttempts, DisconnectReason.Local, error));
                 return default;
             }
+        }
+    }
+
+    private static async ValueTask DisposeQuietlyAsync(T connection)
+    {
+        try
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            // Same rule as DisposeAsync: teardown of an abandoned connection is not an error.
         }
     }
 

@@ -10,6 +10,24 @@ updated: 2026-11-29
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-29 — 재연결 커넥터: 합류 취소 계약 명시·정책 오류의 루프 크래시 제거 (COM-ARCH-006·007)
+
+라운드 4 감사 S3 2건을 같은 파일 `ReconnectingConnector.cs`에서 정리했다.
+
+**COM-ARCH-006(합류 호출의 토큰 무시) — 코드 변경 없음, 문서로 계약 확정.** `ConnectAsync` XML과 `Public-API.md:312`가 이미 "진행 중 루프가 있으면 **같은 Task**를 돌려준다"를 공개 계약으로 선언한다. 호출자별 취소를 보장하려면 호출자마다 다른 Task(래퍼)가 필요하므로(`Task.WaitAsync` 부재 — netstandard2.1) 그 계약을 깨야 한다. 그래서 문서가 이미 정한 동작을 유지하고, 문서가 침묵하는 부분(합류 호출의 토큰 효력)만 명시했다: 루프는 시작한 호출자의 것이며 합류 호출의 토큰은 그 루프를 멈추지 않는다 — 대기를 끝내려면 `DisposeAsync`. 코드·공개 API 변화 0. 남은 위험: 무한 재시도(`MaxAttempts = null`) 루프에 합류한 호출자는 자기 토큰으로 빠져나올 수 없고 `DisposeAsync`가 유일한 탈출구다(문서화됨).
+
+**COM-ARCH-007(잘못된 정책이 Task를 fault시킴) — 루프 안에서 `Stopped`로 보고.** 실패 경로의 `_policy.NextDelay(failedAttempts - 1)` 호출이 try 밖이라 `MaxDelay < InitialDelay` 같은 잘못된 정책이 `ArgumentOutOfRangeException`을 던져 루프 Task를 fault시켰고 `Stopped` 통지도 없었다. 문서가 "실패는 Task가 아니라 `StateChanged`로 보고한다"를 이미 계약으로 정하므로(문서가 정한 동작 우선), 생성자 검증(새 동기 예외 표면 추가) 대신 `NextDelay` 호출만 감싸 `Stopped`(`DisconnectReason.Error`, 그 예외)를 통지하고 `null`로 완료한다. 공개 시그니처·생성자 예외 표면 변화 0.
+
+회귀: `ConnectAsync_InvalidPolicy_ReportsStoppedInsteadOfFaultingTheTask`(잘못된 정책 → 결과 `null`, 마지막 상태 `Stopped`/`Error`/`ArgumentOutOfRangeException`, Task fault 없음). 006은 코드가 없어 되돌림 프로브 대상이 없다(테스트로 고정할 동작 변화가 없다). `Document/03-Reference/Public-API.md` § 재연결, `README.md` § Reconnect policy, `skills/communication-shared/SKILL.md` 계약 행에 두 계약을 함께 적었다.
+
+## 2026-11-29 — 재연결 취소가 성공과의 경합에서 이긴다 (COM-ARCH-005)
+
+라운드 4 감사 S2: `ReconnectingConnector<T>`의 XML 계약은 "취소된 토큰은 루프를 끝내고 Task를 `null`로 완료한다"였는데, 성공 분기(`ReconnectingConnector.cs:180-186`)에는 토큰 재확인이 없었다. 루프 상단(`:158-162`)과 취소 예외 경로(`:170-174`)만 토큰을 보므로, `connect` 델리게이트가 진행 중일 때 취소가 들어오고 그 시도가 **성공**하면 취소한 호출자가 `null`이 아니라 **살아 있는 연결**을 받고 `IsConnected`도 `true`로 남았다(감사 프로브 P1 재현). 호출자는 연결 실패로 판단해 다른 경로를 시도하는데 소켓은 커넥터가 소유하는 상태가 되고, 앱이 반환값을 버리고 자체 재시도하면 같은 대상에 연결이 2개 생길 수 있었다.
+
+정책 결정: **취소가 이긴다** — 루프가 연결을 인계받기 전에 취소가 관측되면 송신(인계)하지 않고 호출자에게 취소를 반환한다. 이미 인계·`Reconnected` 통지가 끝난 뒤의 취소는 성공으로 확정한다(기존 동작). 구현은 성공 분기 진입 직후의 토큰 확인 한 곳이다: 취소가 관측되면 그 시도가 만든 연결을 `DisposeQuietlyAsync`로 즉시 Dispose(루프가 아직 소유권을 갖기 전이라 안전·이중 Dispose 없음)하고 `Stopped`(`DisconnectReason.Local`)를 통지한 뒤 `null`을 반환한다. 실패 계수·`Attempt`는 건드리지 않고(취소는 실패가 아니다), `_connection`·`IsConnected`도 커밋하지 않는다. 공개 API·시그니처·와이어 변화 0, 새 예외 표면 0(teardown 예외는 `DisposeAsync`와 같은 규칙으로 삼킨다).
+
+회귀: `ReconnectingConnectorTests.ConnectAsync_CancelWhileAttemptIsInFlight_CancellationWinsAndDisposesTheConnection`(게이트로 델리게이트를 붙잡고 취소 → 성공 반환: 결과 `null`·`IsConnected=false`·연결 `Disposed=true`·마지막 상태 `Stopped`/`Local`)와 `…_CancelAfterTheConnectionIsHandedOver_DoesNotUndoTheSuccess`(`Reconnected` 통지 시점에 취소해도 결과는 연결·미Dispose — 늦은 취소가 성공을 뒤집지 않음). 수정 전 코드로 되돌리면 첫 테스트가 결정적으로 실패한다(되돌림 프로브). `Document/03-Reference/Public-API.md` § 재연결, `README.md` § Reconnect policy, `skills/communication-shared/SKILL.md`의 계약 행을 같은 취지로 맞췄다.
+
 ## 2026-11-29 — flush 완료 ↔ SentCount 계상 순서 (COM-ARCH-003)
 
 CI·main(`v2.9.1`) 실패: `MessageQueueBudgetTests.RejectedSendDoesNotPoisonLaterSends`가 `Expected: 2, Actual: 1`로 간헐 실패(run 46223972582, 로컬 재현 안 됨). 원인은 `MessagePipeline`의 **두 송신 경로 모두 flush 완료를 계상보다 먼저** 한 것 — 바이트 경로는 배치의 `TrySetResult(true)`·`FinishSendItem` 루프를 `Interlocked.Add(ref _sentCount, …)`·`RecordSent` 앞에서 돌리고, 메시지 경로는 `item.Flush?.TrySetResult(true)`를 `Interlocked.Increment`·`RecordSent` 앞에서 불렀다. `TaskCompletionSource`가 `RunContinuationsAsynchronously`라 호출자 continuation은 큐로 가지만, CI 부하에서 그 continuation이 송신 루프의 계상보다 **먼저** 실행될 수 있었고 그러면 `await SendAndFlushAsync(...)`가 반환된 직후의 `SentCount`가 아직 그 메시지를 포함하지 않는다 — 공개 계약(“flush = 전송 완료”)과 관측 순서가 어긋났다. 이제 계상(`SentCount` + `RecordSent`)이 flush 통지보다 **먼저**이고, Dispose 경합 안전을 위한 `FinishSendItem`·`_sendSlots.Release` 순서는 flush 뒤에 그대로 남겼다(해제는 계상과 무관하므로 관측 순서에 영향 없음). 두 경로의 flush 완료를 `CompleteFlush(PendingSend)` 한 지점으로 모아 순서를 코드 한 곳에 고정했고, 공개 API·와이어 형식 변화는 없다(테스트용 `internal Action? BeforeFlushCompletes` seam만 추가 — `Communication.Shared`는 이미 `InternalsVisibleTo Communication.Tests`를 갖는다). 회귀: `MessagePipelineTests.SendAndFlush_ByteChannel_AccountsBeforeCompletingFlush`·`…_MessageChannel_AccountsBeforeCompletingFlush`가 seam에서 flush 완료 **시점**의 `SentCount`를 확인한다(스레드 경합 없음 — 우선순위·코어 부하로 창을 훔쳐보던 방식은 되돌림 프로브에서 10–30%만 잡혀 폐기). 두 테스트는 계상 순서를 되돌리면 **결정적으로** `Expected: 1, Actual: 0`으로 실패한다(되돌림 프로브 확인, 두 경로 모두). `RejectedSendDoesNotPoisonLaterSends`는 무수정 통과. 게이트: build 0/0, 전체 286/286, `--filter MessageQueueBudget` 20회 연속 0 실패. `Document/03-Reference/Public-API.md`의 § 런타임 의미와 `Document/02-Architecture/Pipeline.md`의 송신 순서에 계상을 명시하고, `skills/communication-shared/SKILL.md`의 `SendAndFlushAsync` 행을 같은 취지로 맞췄다(README는 flush 순서를 주장하지 않아 그대로).

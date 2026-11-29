@@ -190,6 +190,63 @@ public class ReconnectingConnectorTests
     }
 
     [Fact]
+    public async Task ConnectAsync_CancelWhileAttemptIsInFlight_CancellationWinsAndDisposesTheConnection()
+    {
+        await using var connector = new ReconnectingConnector<TrackedConnection>(FastPolicy());
+        var states = new ConcurrentQueue<ReconnectState>();
+        connector.StateChanged += states.Enqueue;
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connection = new TrackedConnection();
+        using var cts = new CancellationTokenSource();
+
+        Task<TrackedConnection?> connect = connector.ConnectAsync(
+            async _ =>
+            {
+                entered.TrySetResult(true);
+                await gate.Task.ConfigureAwait(false);
+                return connection;
+            },
+            cts.Token);
+
+        await WaitForAsync(entered.Task);
+        cts.Cancel();
+        gate.SetResult(true); // the attempt succeeds after the cancel was observed
+
+        TrackedConnection? result = await connect;
+
+        Assert.Null(result);
+        Assert.False(connector.IsConnected);
+        Assert.True(connection.Disposed); // the connection the caller will not use is not leaked
+        ReconnectState[] observed = states.ToArray();
+        Assert.Equal(ReconnectPhase.Stopped, observed[^1].Phase);
+        Assert.Equal(DisconnectReason.Local, observed[^1].Reason);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_CancelAfterTheConnectionIsHandedOver_DoesNotUndoTheSuccess()
+    {
+        await using var connector = new ReconnectingConnector<TrackedConnection>(FastPolicy());
+        var connection = new TrackedConnection();
+        using var cts = new CancellationTokenSource();
+        // Cancel at the moment of the success notification: the loop has already committed, so the
+        // late cancel must not flip the result to null or dispose the live connection.
+        connector.StateChanged += state =>
+        {
+            if (state.Phase == ReconnectPhase.Reconnected)
+            {
+                cts.Cancel();
+            }
+        };
+
+        TrackedConnection? result = await connector.ConnectAsync(_ => Task.FromResult(connection), cts.Token);
+
+        Assert.Same(connection, result);
+        Assert.True(connector.IsConnected);
+        Assert.False(connection.Disposed);
+    }
+
+    [Fact]
     public async Task ConnectAsync_CancelWhileWaiting_ReturnsPromptlyWithNull()
     {
         var policy = new ReconnectPolicy
@@ -218,6 +275,28 @@ public class ReconnectingConnectorTests
 
         Assert.True(completed == connect, "cancellation must end the wait immediately");
         Assert.Null(await connect);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_InvalidPolicy_ReportsStoppedInsteadOfFaultingTheTask()
+    {
+        // MaxDelay below InitialDelay is rejected by NextDelay, i.e. mid-loop rather than in the constructor.
+        var policy = new ReconnectPolicy
+        {
+            InitialDelay = TimeSpan.FromMilliseconds(10),
+            MaxDelay = TimeSpan.FromMilliseconds(1),
+        };
+        await using var connector = new ReconnectingConnector<TrackedConnection>(policy);
+        var states = new ConcurrentQueue<ReconnectState>();
+        connector.StateChanged += states.Enqueue;
+
+        TrackedConnection? result = await connector.ConnectAsync(_ => Task.FromResult<TrackedConnection>(null!));
+
+        Assert.Null(result);
+        ReconnectState[] observed = states.ToArray();
+        Assert.Equal(ReconnectPhase.Stopped, observed[^1].Phase);
+        Assert.Equal(DisconnectReason.Error, observed[^1].Reason);
+        Assert.IsType<ArgumentOutOfRangeException>(observed[^1].Exception);
     }
 
     [Fact]
