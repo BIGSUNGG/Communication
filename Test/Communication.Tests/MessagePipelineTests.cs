@@ -733,6 +733,7 @@ public class MessagePipelineTests
 
         await WaitUntilAsync(() => reason != null);
         Assert.Equal(DisconnectReason.Error, reason);
+        Assert.Equal(1, pipeline.DroppedCount); // the rejected over-limit frame is a counted drop, not just a disconnect
     }
 
     [Fact]

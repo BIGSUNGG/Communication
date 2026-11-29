@@ -231,6 +231,39 @@ public class CommunicationMetricsTests
     }
 
     [Fact]
+    public async Task ByteChannel_OverLimitFrame_RecordsFrameTooLargeReason()
+    {
+        string transport = NewLabel();
+        using var collector = new MetricCollector();
+        var channel = new FakeByteChannel();
+        var options = new MessageQueueOptions { MaxFrameLength = 64 };
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), new RecordingHandler(), options) { Transport = transport };
+        pipeline.Start();
+
+        byte[] header = new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(header, 65);
+        channel.Feed(header);
+
+        await WaitForAsync(() => collector.Any("communication.messages.dropped", transport, "reason", "frame_too_large"));
+        Assert.Equal(1, pipeline.DroppedCount);
+    }
+
+    [Fact]
+    public async Task ByteChannel_ConverterFailure_RecordsDeserializeReason()
+    {
+        string transport = NewLabel();
+        using var collector = new MetricCollector();
+        var channel = new FakeByteChannel();
+        using var pipeline = new MessagePipeline(channel, new SelectiveThrowingDeserializer("boom"), new RecordingHandler()) { Transport = transport };
+        pipeline.Start();
+
+        FeedFrame(channel, "boom");
+
+        await WaitForAsync(() => collector.Any("communication.messages.dropped", transport, "reason", "deserialize"));
+        Assert.Equal(1, pipeline.DroppedCount);
+    }
+
+    [Fact]
     public async Task SessionLifecycle_TracksTheActiveSessionsGauge()
     {
         string transport = NewLabel();
