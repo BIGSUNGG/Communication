@@ -16,6 +16,9 @@ public sealed class MessageQueueOptions
     private TimeSpan? _idleTimeout;
     private long _maxPendingReceiveBytes = 32L * 1024 * 1024;
     private long? _maxPendingBytes;
+    private int _priorityLevels = 1;
+    private int _priorityAntiStarvationBurst = 16;
+    private IReadOnlyDictionary<string, long>? _categoryByteBudgets;
 
     /// <summary>
     /// Backpressure cap for the send queue. When the cap is reached, sends await asynchronously
@@ -213,6 +216,104 @@ public sealed class MessageQueueOptions
         {
             if (value is { } budget && budget <= 0) throw new ArgumentOutOfRangeException(nameof(value));
             _maxPendingBytes = value;
+        }
+    }
+
+    /// <summary>Upper bound accepted by <see cref="PriorityLevels"/>.</summary>
+    public const int MaxPriorityLevels = 16;
+
+    /// <summary>
+    /// Number of send-queue priority levels, <c>0</c> (lowest) to <c>PriorityLevels - 1</c> (highest).
+    /// Default <c>1</c>: a single FIFO queue — the pre-existing behavior, unchanged. With more levels the
+    /// pipeline serves the highest non-empty level first, keeps FIFO inside each level, and applies
+    /// <see cref="PriorityAntiStarvationBurst"/> so low-priority traffic cannot starve.
+    /// <para>
+    /// <see cref="Communication.Shared.Channels.SendOptions.Priority"/> is validated against this value; a
+    /// send that names a level the queue does not have is refused with
+    /// <see cref="ArgumentOutOfRangeException"/> instead of being silently clamped.
+    /// </para>
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is outside <c>1..16</c>.</exception>
+    public int PriorityLevels
+    {
+        get => _priorityLevels;
+        set
+        {
+            if (value < 1 || value > MaxPriorityLevels) throw new ArgumentOutOfRangeException(nameof(value));
+            _priorityLevels = value;
+        }
+    }
+
+    /// <summary>
+    /// Anti-starvation age limit: after this many consecutive dequeues from a level above the lowest
+    /// non-empty level, one message from that lowest level is served next (then the streak resets).
+    /// <c>0</c> disables aging — strict priority, where a saturated high level can starve lower ones.
+    /// Default <c>16</c>. Ignored when <see cref="PriorityLevels"/> is <c>1</c>.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+    public int PriorityAntiStarvationBurst
+    {
+        get => _priorityAntiStarvationBurst;
+        set
+        {
+            if (value < 0) throw new ArgumentOutOfRangeException(nameof(value));
+            _priorityAntiStarvationBurst = value;
+        }
+    }
+
+    /// <summary>
+    /// Per-category ceiling on the serialized bytes waiting in the send queue, keyed by
+    /// <see cref="Communication.Shared.Channels.SendOptions.Category"/> (ordinal match).
+    /// <c>null</c> (default) disables category budgets — behavior unchanged, and no per-category
+    /// accounting is kept.
+    /// </summary>
+    /// <remarks>
+    /// A send whose category would exceed its ceiling is isolated exactly like an over-budget
+    /// <see cref="MaxPendingBytes"/> send: <c>SendAndFlushAsync</c> throws <c>SendRejectedException</c>,
+    /// fire-and-forget <c>SendAsync</c> drops only that message, the session stays connected, and the
+    /// refusal is counted in <see cref="MessagePipeline.SendFailedCount"/> and in
+    /// <c>communication.messages.dropped</c> with <c>reason=category_budget</c>. Reservation is released
+    /// exactly once on every path that leaves the queue, like <see cref="MaxPendingBytes"/>.
+    /// <para>
+    /// <b>Cost:</b> like <see cref="MaxPendingBytes"/>, setting any category budget switches the pipeline
+    /// into budget mode — the message is serialized on the caller's thread so its size is known before it
+    /// can enter the queue. Unconfigured categories keep no accounting and are never refused.
+    /// </para>
+    /// <para>
+    /// <b>Not a total cap:</b> categories are independent ceilings; use <see cref="MaxPendingBytes"/> for a
+    /// whole-queue ceiling. Both can be set together and whichever limit is hit first refuses the send.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentException">A category name is null or empty.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A category ceiling is not positive.</exception>
+    public IReadOnlyDictionary<string, long>? CategoryByteBudgets
+    {
+        get => _categoryByteBudgets;
+        init
+        {
+            if (value is null)
+            {
+                _categoryByteBudgets = null;
+                return;
+            }
+
+            Dictionary<string, long> copy = new(value.Count, StringComparer.Ordinal);
+            foreach (KeyValuePair<string, long> pair in value)
+            {
+                if (string.IsNullOrEmpty(pair.Key))
+                {
+                    throw new ArgumentException("Category names must be non-empty.", nameof(value));
+                }
+
+                if (pair.Value <= 0)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value), pair.Value, $"The budget of category '{pair.Key}' must be positive.");
+                }
+
+                copy.Add(pair.Key, pair.Value);
+            }
+
+            _categoryByteBudgets = copy.Count == 0 ? null : copy;
         }
     }
 }

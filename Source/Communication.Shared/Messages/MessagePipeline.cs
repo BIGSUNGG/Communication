@@ -29,7 +29,10 @@ public sealed class MessagePipeline : IDisposable
     private readonly MessageQueueOptions _options;
     private readonly SemaphoreSlim _sendSlots;
     private readonly SemaphoreSlim _receiveSlots;
-    private readonly ConcurrentQueue<PendingSend> _sendQueue = new();
+    private readonly SendQueue _sendQueue;
+    private readonly int _priorityLevels;
+    private readonly Dictionary<string, CategoryBudget>? _categoryBudgets;
+    private readonly bool _budgetMode; // the message size must be known before enqueueing
     private readonly ConcurrentQueue<object> _receiveQueue = new();
     private readonly SignalGate _sendGate = new();
     private readonly SignalGate _dispatchGate = new();
@@ -58,6 +61,10 @@ public sealed class MessagePipeline : IDisposable
         _options = options ?? new MessageQueueOptions();
         _sendSlots = new SemaphoreSlim(_options.MaxPendingMessages, _options.MaxPendingMessages);
         _receiveSlots = new SemaphoreSlim(_options.MaxPendingMessages, _options.MaxPendingMessages);
+        _sendQueue = new SendQueue(_options.PriorityLevels, _options.PriorityAntiStarvationBurst);
+        _priorityLevels = _options.PriorityLevels;
+        _categoryBudgets = BuildCategoryBudgets(_options.CategoryByteBudgets);
+        _budgetMode = _options.MaxPendingBytes is not null || _categoryBudgets is not null;
         _frameReader = new LengthPrefixFrameReader(channel, _options.FrameTimeout, _options.MaxFrameLength, _options.InitialReceiveBufferSize, _options.IdleTimeout);
     }
 
@@ -70,6 +77,10 @@ public sealed class MessagePipeline : IDisposable
         _options = options ?? new MessageQueueOptions();
         _sendSlots = new SemaphoreSlim(_options.MaxPendingMessages, _options.MaxPendingMessages);
         _receiveSlots = new SemaphoreSlim(_options.MaxPendingMessages, _options.MaxPendingMessages);
+        _sendQueue = new SendQueue(_options.PriorityLevels, _options.PriorityAntiStarvationBurst);
+        _priorityLevels = _options.PriorityLevels;
+        _categoryBudgets = BuildCategoryBudgets(_options.CategoryByteBudgets);
+        _budgetMode = _options.MaxPendingBytes is not null || _categoryBudgets is not null;
     }
 
     /// <summary>Raised at most once when the receive loop or a channel error detects a disconnect. No reconnection is attempted.</summary>
@@ -232,17 +243,28 @@ public sealed class MessagePipeline : IDisposable
         if (message is null) throw new ArgumentNullException(nameof(message));
         if (_stopped != 0) throw new InvalidOperationException("Cannot send: the pipeline has stopped.");
 
-        PendingSend pending;
-        if (_options.MaxPendingBytes is { } budget)
+        // Validated against the queue's level count instead of clamped: a caller that asks for a level the
+        // pipeline does not have is misconfigured, not something to silently reorder.
+        int priority = options?.Priority ?? 0;
+        if ((uint)priority >= (uint)_priorityLevels)
         {
-            if (!TryPrepareBudgetedSend(message, options, flush, budget, out pending))
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                priority,
+                $"Send priority {priority} is outside 0..{_priorityLevels - 1} — raise MessageQueueOptions.PriorityLevels to use it.");
+        }
+
+        PendingSend pending;
+        if (_budgetMode)
+        {
+            if (!TryPrepareBudgetedSend(message, options, flush, out pending))
             {
                 return; // the message was isolated — the session stays connected
             }
         }
         else
         {
-            pending = new PendingSend(message, options, flush, null, 0);
+            pending = new PendingSend(message, options, flush, null, 0, null);
         }
 
         try
@@ -251,18 +273,18 @@ public sealed class MessagePipeline : IDisposable
         }
         catch (OperationCanceledException)
         {
-            ReleaseBudgetedSend(pending);
+            ReleaseBudget(pending);
             throw new InvalidOperationException("Cannot send: the pipeline has stopped.");
         }
         catch (ObjectDisposedException)
         {
-            ReleaseBudgetedSend(pending);
+            ReleaseBudget(pending);
             throw new InvalidOperationException("Cannot send: the pipeline has stopped.");
         }
 
         if (_stopped != 0)
         {
-            ReleaseBudgetedSend(pending);
+            ReleaseBudget(pending);
             try
             {
                 _sendSlots.Release();
@@ -275,7 +297,7 @@ public sealed class MessagePipeline : IDisposable
             throw new InvalidOperationException("Cannot send: the pipeline has stopped.");
         }
 
-        _sendQueue.Enqueue(pending);
+        _sendQueue.Enqueue(pending, priority);
         Interlocked.Increment(ref _pendingSendMessages);
         CommunicationMetrics.RecordQueueMessages(1, CommunicationMetrics.SendDirection, Transport, SessionId);
         _sendGate.Signal();
@@ -915,11 +937,11 @@ public sealed class MessagePipeline : IDisposable
 
     /// <summary>
     /// Budget mode: serializes before enqueueing (the byte cost must be known before the message can enter
-    /// the queue), reserves <see cref="MessageQueueOptions.MaxPendingBytes"/>, and isolates the message when
-    /// the reservation would exceed it.
+    /// the queue), reserves <see cref="MessageQueueOptions.MaxPendingBytes"/> and the message's category
+    /// budget, and isolates the message when a reservation would exceed either ceiling.
     /// </summary>
     /// <returns><c>false</c> when the message was isolated instead of queued.</returns>
-    private bool TryPrepareBudgetedSend(object message, SendOptions? options, TaskCompletionSource<bool>? flush, long budget, out PendingSend pending)
+    private bool TryPrepareBudgetedSend(object message, SendOptions? options, TaskCompletionSource<bool>? flush, out PendingSend pending)
     {
         pending = default;
         byte[] payload;
@@ -941,8 +963,9 @@ public sealed class MessagePipeline : IDisposable
             return false;
         }
 
-        long reserved = Interlocked.Add(ref _pendingSendBytes, length);
-        if (reserved > budget)
+        long? totalBudget = _options.MaxPendingBytes;
+        long reserved = totalBudget is null ? 0 : Interlocked.Add(ref _pendingSendBytes, length);
+        if (totalBudget is { } budget && reserved > budget)
         {
             Interlocked.Add(ref _pendingSendBytes, -length);
             ArrayPool<byte>.Shared.Return(payload);
@@ -954,21 +977,58 @@ public sealed class MessagePipeline : IDisposable
             return false;
         }
 
-        CommunicationMetrics.RecordQueueBytes(length, CommunicationMetrics.SendDirection, Transport, SessionId);
-        pending = new PendingSend(message, options, flush, payload, length);
+        CategoryBudget? category = null;
+        if (_categoryBudgets is not null && options?.Category is { Length: > 0 } name && _categoryBudgets.TryGetValue(name, out CategoryBudget? configured))
+        {
+            long categoryReserved = Interlocked.Add(ref configured.Pending, length);
+            if (categoryReserved > configured.Limit)
+            {
+                Interlocked.Add(ref configured.Pending, -length);
+                if (totalBudget is not null)
+                {
+                    Interlocked.Add(ref _pendingSendBytes, -length);
+                }
+
+                ArrayPool<byte>.Shared.Return(payload);
+                SendRejectedException rejection = new(
+                    $"Refusing to queue {length} bytes: {categoryReserved} pending bytes in category '{name}' would exceed its budget of {configured.Limit}.");
+                flush?.TrySetException(rejection);
+                ReportIsolatedSend(rejection);
+                CommunicationMetrics.RecordDropped("category_budget", Transport, SessionId);
+                return false;
+            }
+
+            category = configured;
+        }
+
+        if (totalBudget is not null)
+        {
+            CommunicationMetrics.RecordQueueBytes(length, CommunicationMetrics.SendDirection, Transport, SessionId);
+        }
+
+        pending = new PendingSend(message, options, flush, payload, length, category);
         return true;
     }
 
-    /// <summary>Returns the reserved budget of a send that never entered the queue.</summary>
-    private void ReleaseBudgetedSend(PendingSend item)
+    /// <summary>Returns the reservations of a send that never entered the queue.</summary>
+    private void ReleaseBudget(PendingSend item)
     {
         if (item.Payload is not { } payload)
         {
             return;
         }
 
-        Interlocked.Add(ref _pendingSendBytes, -item.PayloadBytes);
-        CommunicationMetrics.RecordQueueBytes(-item.PayloadBytes, CommunicationMetrics.SendDirection, Transport, SessionId);
+        if (_options.MaxPendingBytes is not null)
+        {
+            Interlocked.Add(ref _pendingSendBytes, -item.PayloadBytes);
+            CommunicationMetrics.RecordQueueBytes(-item.PayloadBytes, CommunicationMetrics.SendDirection, Transport, SessionId);
+        }
+
+        if (item.Category is { } category)
+        {
+            Interlocked.Add(ref category.Pending, -item.PayloadBytes);
+        }
+
         ArrayPool<byte>.Shared.Return(payload);
     }
 
@@ -985,12 +1045,7 @@ public sealed class MessagePipeline : IDisposable
 
     private void FinishSendItem(PendingSend item)
     {
-        if (item.Payload is { } payload)
-        {
-            Interlocked.Add(ref _pendingSendBytes, -item.PayloadBytes);
-            CommunicationMetrics.RecordQueueBytes(-item.PayloadBytes, CommunicationMetrics.SendDirection, Transport, SessionId);
-            ArrayPool<byte>.Shared.Return(payload);
-        }
+        ReleaseBudget(item);
 
         Interlocked.Decrement(ref _pendingSendMessages);
         CommunicationMetrics.RecordQueueMessages(-1, CommunicationMetrics.SendDirection, Transport, SessionId);
@@ -1038,24 +1093,140 @@ public sealed class MessagePipeline : IDisposable
 
     private readonly struct PendingSend
     {
-        public PendingSend(object message, SendOptions? options, TaskCompletionSource<bool>? flush, byte[]? payload, int payloadBytes)
+        public PendingSend(object message, SendOptions? options, TaskCompletionSource<bool>? flush, byte[]? payload, int payloadBytes, CategoryBudget? category)
         {
             Message = message;
             Options = options;
             Flush = flush;
             Payload = payload;
             PayloadBytes = payloadBytes;
+            Category = category;
         }
 
         public object Message { get; }
         public SendOptions? Options { get; }
         public TaskCompletionSource<bool>? Flush { get; }
 
-        /// <summary>Serialized payload rented from the array pool — set only in budget mode (<see cref="MessageQueueOptions.MaxPendingBytes"/>).</summary>
+        /// <summary>Serialized payload rented from the array pool — set only in budget mode.</summary>
         public byte[]? Payload { get; }
 
         /// <summary>Payload length in <see cref="Payload"/> (the rented array may be longer).</summary>
         public int PayloadBytes { get; }
+
+        /// <summary>Category reservation held by this item — <c>null</c> when no category budget matched.</summary>
+        public CategoryBudget? Category { get; }
+    }
+
+    /// <summary>One category's configured ceiling and the bytes it currently holds.</summary>
+    private sealed class CategoryBudget
+    {
+        public CategoryBudget(long limit) => Limit = limit;
+
+        public long Limit { get; }
+
+        public long Pending;
+    }
+
+    /// <summary>
+    /// Send queue with optional priority levels. <c>levels == 1</c> is a single FIFO queue — exactly the
+    /// pre-existing behavior, no extra allocation and no ordering change. With more levels the highest
+    /// non-empty level is served first, same-level messages stay FIFO, and after <c>burst</c> consecutive
+    /// serves above the lowest non-empty level that lowest level is served once (anti-starvation).
+    /// </summary>
+    private sealed class SendQueue
+    {
+        private readonly ConcurrentQueue<PendingSend>[] _levels;
+        private readonly int _burst;
+        private int _higherStreak; // consecutive serves from a level above the lowest non-empty one
+
+        public SendQueue(int levels, int burst)
+        {
+            _levels = new ConcurrentQueue<PendingSend>[levels];
+            for (int i = 0; i < levels; i++)
+            {
+                _levels[i] = new ConcurrentQueue<PendingSend>();
+            }
+
+            _burst = burst;
+        }
+
+        public bool IsEmpty
+        {
+            get
+            {
+                for (int i = 0; i < _levels.Length; i++)
+                {
+                    if (!_levels[i].IsEmpty)
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        }
+
+        public void Enqueue(PendingSend item, int priority) => _levels[priority].Enqueue(item);
+
+        public bool TryDequeue(out PendingSend item)
+        {
+            if (_levels.Length == 1)
+            {
+                return _levels[0].TryDequeue(out item);
+            }
+
+            while (true)
+            {
+                int lowest = -1;
+                int highest = -1;
+                for (int i = 0; i < _levels.Length; i++)
+                {
+                    if (_levels[i].IsEmpty)
+                    {
+                        continue;
+                    }
+
+                    if (lowest < 0)
+                    {
+                        lowest = i;
+                    }
+
+                    highest = i;
+                }
+
+                if (highest < 0)
+                {
+                    item = default;
+                    return false;
+                }
+
+                int chosen = highest > lowest && _burst > 0 && _higherStreak >= _burst ? lowest : highest;
+                if (_levels[chosen].TryDequeue(out item))
+                {
+                    _higherStreak = chosen == lowest ? 0 : _higherStreak + 1;
+                    return true;
+                }
+
+                // Lost a race with a concurrent drain — re-scan. Terminates because a fully empty queue
+                // returns above; producers only ever add work.
+            }
+        }
+    }
+
+    private static Dictionary<string, CategoryBudget>? BuildCategoryBudgets(IReadOnlyDictionary<string, long>? configured)
+    {
+        if (configured is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        Dictionary<string, CategoryBudget> budgets = new(configured.Count, StringComparer.Ordinal);
+        foreach (KeyValuePair<string, long> pair in configured)
+        {
+            budgets.Add(pair.Key, new CategoryBudget(pair.Value));
+        }
+
+        return budgets;
     }
 
     /// <summary>

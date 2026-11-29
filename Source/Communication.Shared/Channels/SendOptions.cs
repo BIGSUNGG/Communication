@@ -1,9 +1,24 @@
 namespace Communication.Shared.Channels;
 
 /// <summary>
-/// Marker base type for send options. Field-free, so a plain send allocates nothing.
-/// Per-stack options extend this type (e.g. <c>RudpSendOptions</c>).
+/// Base type for per-send options: queue priority and category for the shared pipeline, plus the
+/// marker base per-stack options extend (e.g. <c>RudpSendOptions</c>). Passing <c>null</c> instead of
+/// an instance allocates nothing.
 /// </summary>
 public class SendOptions
 {
+    /// <summary>
+    /// Queue priority, <c>0</c> (lowest) to <c>MessageQueueOptions.PriorityLevels - 1</c> (highest).
+    /// Higher levels leave the queue first and messages of the same level keep FIFO order. The value
+    /// is validated against <c>MessageQueueOptions.PriorityLevels</c> — which defaults to <c>1</c>, so
+    /// priorities only become available after the pipeline opts in.
+    /// </summary>
+    public int Priority { get; set; }
+
+    /// <summary>
+    /// Category tag matched against <c>MessageQueueOptions.CategoryByteBudgets</c>. <c>null</c> (default)
+    /// means uncategorized: no category budget applies and no per-category byte accounting is kept.
+    /// Ignored when the options declare no category budgets.
+    /// </summary>
+    public string? Category { get; set; }
 }
