@@ -17,7 +17,10 @@ public sealed record ReconnectPolicy
     /// <summary>Delay before the first retry. Must be positive.</summary>
     public TimeSpan InitialDelay { get; init; } = TimeSpan.FromMilliseconds(250);
 
-    /// <summary>Upper bound of one delay, after the multiplier and after the jitter. Must be at least <see cref="InitialDelay"/>.</summary>
+    /// <summary>
+    /// Upper bound of one delay, after the multiplier and after the jitter. Must be at least
+    /// <see cref="InitialDelay"/> and no more than <see cref="MaxDelayLimit"/>.
+    /// </summary>
     public TimeSpan MaxDelay { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>Growth factor per attempt. Must be at least 1 (1 = constant delay).</summary>
@@ -39,6 +42,14 @@ public sealed record ReconnectPolicy
     public static ReconnectPolicy Default { get; } = new();
 
     /// <summary>
+    /// Largest delay a timer-based wait accepts (≈49.7 days). <see cref="System.Threading.Tasks.Task.Delay(TimeSpan, System.Threading.CancellationToken)"/>
+    /// and <see cref="System.Threading.Timer"/> take a <see cref="uint"/> millisecond count, so the
+    /// runtime rejects anything above <c>uint.MaxValue - 1</c> ms with <see cref="ArgumentOutOfRangeException"/>.
+    /// <see cref="MaxDelay"/> cannot exceed this value.
+    /// </summary>
+    public static TimeSpan MaxDelayLimit { get; } = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
+    /// <summary>
     /// Delay to wait after <paramref name="attempt"/> consecutive failures: <c>0</c> is the wait
     /// before the first retry (after one failure), <c>1</c> the second, and so on.
     /// </summary>
@@ -50,8 +61,8 @@ public sealed record ReconnectPolicy
     /// <returns>The delay, never above <see cref="MaxDelay"/> and never negative.</returns>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="attempt"/> is negative, or the policy itself is invalid
-    /// (<see cref="InitialDelay"/> ≤ 0, <see cref="MaxDelay"/> smaller than <see cref="InitialDelay"/>,
-    /// <see cref="Multiplier"/> &lt; 1 or not finite, <see cref="JitterFactor"/> outside [0, 1]).
+    /// (<see cref="InitialDelay"/> ≤ 0, <see cref="MaxDelay"/> smaller than <see cref="InitialDelay"/> or above
+    /// <see cref="MaxDelayLimit"/>, <see cref="Multiplier"/> &lt; 1 or not finite, <see cref="JitterFactor"/> outside [0, 1]).
     /// </exception>
     public TimeSpan NextDelay(int attempt, Random? random = null)
     {
@@ -100,6 +111,14 @@ public sealed record ReconnectPolicy
         {
             throw new ArgumentOutOfRangeException(
                 nameof(MaxDelay), MaxDelay, "MaxDelay cannot be smaller than InitialDelay.");
+        }
+
+        // The timer ceiling is the CLR's (uint.MaxValue - 1 ms), not a platform guess — a policy that
+        // exceeds it would only fail later, inside Task.Delay, as an exception from ConnectAsync.
+        if (MaxDelay > MaxDelayLimit)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(MaxDelay), MaxDelay, $"MaxDelay cannot exceed the timer limit {MaxDelayLimit} (uint.MaxValue - 1 ms).");
         }
 
         if (!IsFinite(Multiplier) || Multiplier < 1)

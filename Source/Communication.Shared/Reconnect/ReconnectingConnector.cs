@@ -227,6 +227,13 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
                 return default;
             }
 
+            // Defence in depth: validation above rejects a policy past the timer ceiling, but the wait
+            // must stay valid even if that check moves — the ceiling is the CLR's, not the policy's.
+            if (delay > ReconnectPolicy.MaxDelayLimit)
+            {
+                delay = ReconnectPolicy.MaxDelayLimit;
+            }
+
             Raise(new ReconnectState(ReconnectPhase.Reconnecting, failedAttempts, reason, null, delay));
 
             try
@@ -236,6 +243,13 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
             catch (OperationCanceledException)
             {
                 Raise(new ReconnectState(ReconnectPhase.Stopped, failedAttempts, DisconnectReason.Local, error));
+                return default;
+            }
+            catch (ArgumentOutOfRangeException e)
+            {
+                // A runtime whose timer limit is below the portable ceiling still rejects the wait. Same
+                // rule as an invalid policy: report through StateChanged instead of faulting the task.
+                Raise(new ReconnectState(ReconnectPhase.Stopped, failedAttempts, DisconnectReason.Error, e));
                 return default;
             }
         }

@@ -300,6 +300,32 @@ public class ReconnectingConnectorTests
     }
 
     [Fact]
+    public async Task ConnectAsync_DelayAboveTheTimerLimit_StopsInsteadOfFaultingTheTask()
+    {
+        // 60 days is past the ~49.7-day timer ceiling: without a validation limit, Task.Delay would
+        // throw out of the loop and the caller would never see Stopped.
+        var policy = new ReconnectPolicy
+        {
+            InitialDelay = TimeSpan.FromDays(60),
+            MaxDelay = TimeSpan.FromDays(60),
+            Multiplier = 1.0,
+            JitterFactor = 0,
+        };
+        await using var connector = new ReconnectingConnector<TrackedConnection>(policy);
+        var states = new ConcurrentQueue<ReconnectState>();
+        connector.StateChanged += states.Enqueue;
+
+        TrackedConnection? result = await connector.ConnectAsync(_ => Task.FromResult<TrackedConnection>(null!));
+
+        Assert.Null(result);
+        Assert.False(connector.IsConnected);
+        ReconnectState[] observed = states.ToArray();
+        Assert.Equal(ReconnectPhase.Stopped, observed[^1].Phase);
+        Assert.Equal(DisconnectReason.Error, observed[^1].Reason);
+        Assert.IsType<ArgumentOutOfRangeException>(observed[^1].Exception);
+    }
+
+    [Fact]
     public async Task DisposeAsync_WhileWaiting_EndsTheLoopWithoutThrowing()
     {
         var policy = new ReconnectPolicy

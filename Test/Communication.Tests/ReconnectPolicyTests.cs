@@ -106,6 +106,34 @@ public class ReconnectPolicyTests
     }
 
     [Fact]
+    public void NextDelay_MaxDelayAboveTheTimerLimit_Throws()
+    {
+        ReconnectPolicy policy = NoJitter() with
+        {
+            InitialDelay = TimeSpan.FromDays(1),
+            MaxDelay = ReconnectPolicy.MaxDelayLimit.Add(TimeSpan.FromMilliseconds(1)),
+        };
+
+        ArgumentOutOfRangeException error = Assert.Throws<ArgumentOutOfRangeException>(() => policy.NextDelay(0));
+        Assert.Equal("MaxDelay", error.ParamName);
+    }
+
+    [Fact]
+    public void MaxDelayLimit_IsTheTimerCeiling_AndIsAcceptedItself()
+    {
+        // Task.Delay / Timer take uint milliseconds, so uint.MaxValue - 1 ms is the largest legal wait.
+        Assert.Equal((double)(uint.MaxValue - 1), ReconnectPolicy.MaxDelayLimit.TotalMilliseconds);
+
+        ReconnectPolicy policy = NoJitter() with
+        {
+            InitialDelay = ReconnectPolicy.MaxDelayLimit,
+            MaxDelay = ReconnectPolicy.MaxDelayLimit,
+        };
+
+        Assert.Equal(ReconnectPolicy.MaxDelayLimit, policy.NextDelay(0));
+    }
+
+    [Fact]
     public void NextDelay_NegativeAttempt_Throws()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => NoJitter().NextDelay(-1));

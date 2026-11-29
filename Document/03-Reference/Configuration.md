@@ -142,7 +142,7 @@ updated: 2026-11-29
 | 멤버 | 설명 | 기본 |
 | ------ | ------ | ------ |
 | `ReconnectPolicy.InitialDelay` | 첫 재시도 지연. 0 이하 거부 | `250ms` |
-| `ReconnectPolicy.MaxDelay` | 지연 상한 — **지터 적용 후에도** 이 값을 넘지 않는다. `InitialDelay`보다 작으면 거부 | `30s` |
+| `ReconnectPolicy.MaxDelay` | 지연 상한 — **지터 적용 후에도** 이 값을 넘지 않는다. `InitialDelay`보다 작거나, 타이머 한계 `ReconnectPolicy.MaxDelayLimit`(≈49.7일 = `uint.MaxValue - 1` ms)보다 크면 거부 | `30s` |
 | `ReconnectPolicy.Multiplier` | 지수 계수(1 이상). `NextDelay(attempt)` = `InitialDelay * Multiplier^attempt`를 상한·지터로 클램프 | `2.0` |
 | `ReconnectPolicy.JitterFactor` | 지터 비율(0~1). 지연에 `±JitterFactor` 범위의 균등 난수를 곱한다. 0이면 결정적 | `0.2` |
 | `ReconnectPolicy.MaxAttempts` | 연속 실패 허용 횟수. 초과 시 `Stopped` 이벤트 후 `null` 반환. `null` = 무제한 | `null` |

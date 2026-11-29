@@ -10,6 +10,14 @@ updated: 2026-11-29
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-29 — 재연결 지연 상한을 타이머 한계로 제한 (COM-ARCH-009)
+
+라운드 5 감사 S2: `ReconnectPolicy.Validate()`는 `InitialDelay > 0`·`MaxDelay >= InitialDelay`·`Multiplier`·`JitterFactor`만 검사하고 **지연 상한의 절대값은 보지 않았다**. `NextDelay`가 돌려준 값이 런타임 타이머 한계를 넘으면 `Task.Delay`가 `ArgumentOutOfRangeException`을 던지는데, `RunAsync`의 대기 try는 `OperationCanceledException`만 잡아 그 예외가 루프 Task를 fault시켰다 — 클래스 remarks의 계약("실패는 `StateChanged`로, Task로는 아니다")과 라운드 4 `COM-ARCH-007`이 세운 원칙("잘못된 설정은 `Stopped`로 보고")을 정책 검증을 통과한 값에서 어긴다. 감사 프로브 A1–A3(`InitialDelay = MaxDelay = 60일`, `TimeSpan.MaxValue` 등)에서 `ConnectAsync`가 AOORE를 호출자에게 던지고 `Stopped`가 오지 않음을 재현했다.
+
+정책 결정: **검증에서 막고, 런타임에서도 클램프**. ① `ReconnectPolicy.MaxDelayLimit`을 추가했다 — `uint.MaxValue - 1` ms(≈49.7일)로, `Task.Delay`/`Timer`가 `uint` 밀리초를 받는 CLR 자체 한계다(플랫폼 추측 아님). `Validate()`가 `MaxDelay > MaxDelayLimit`을 `ArgumentOutOfRangeException`으로 거부하므로 `MaxDelay >= InitialDelay`와 함께 `InitialDelay`도 자동으로 유계가 된다. 공개 API에는 **추가만** 있고(정적 읽기 전용 속성) 기존 시그니처·기본값 변화는 0이다. ② `RunAsync`는 `NextDelay` 결과를 `MaxDelayLimit`으로 한 번 더 클램프하고(방어적 이중화 — 검증이 1차 게이트), `Task.Delay`의 `ArgumentOutOfRangeException`도 잡아 `Stopped`(`DisconnectReason.Error`, 그 예외)를 통지하고 `null`로 완료한다 — 타이머 한계가 더 작은 런타임에서도 Task는 fault하지 않는다. `Reconnecting` 이벤트의 `NextDelay`는 클램프 후 값이므로 실제 대기와 일치한다.
+
+회귀: `ReconnectPolicyTests.NextDelay_MaxDelayAboveTheTimerLimit_Throws`(상한 +1ms → `MaxDelay` 파라미터의 AOORE), `ReconnectPolicyTests.MaxDelayLimit_IsTheTimerCeiling_AndIsAcceptedItself`(값이 `uint.MaxValue - 1` ms이고 경계값 자체는 통과), `ReconnectingConnectorTests.ConnectAsync_DelayAboveTheTimerLimit_StopsInsteadOfFaultingTheTask`(60일 정책 → 결과 `null`, 마지막 상태 `Stopped`/`Error`/AOORE, Task fault 없음). 수정 전 코드로 되돌리면 앞 테스트는 "No exception was thrown", 뒤 테스트는 `ConnectAsync`가 `System.ArgumentOutOfRangeException`을 던져 결정적으로 실패한다(되돌림 프로브 확인). 게이트: build 0/0, 전체 `dotnet test` 실패 0, `--filter Reconnect` 20회 연속 0 실패. `Document/03-Reference/Public-API.md` § 재연결, `Document/03-Reference/Configuration.md`의 `MaxDelay` 행, `README.md` § Reconnect policy, `skills/communication-shared/SKILL.md`의 정책 행에 상한을 적었다.
+
 ## 2026-11-29 — 재연결 커넥터: 합류 취소 계약 명시·정책 오류의 루프 크래시 제거 (COM-ARCH-006·007)
 
 라운드 4 감사 S3 2건을 같은 파일 `ReconnectingConnector.cs`에서 정리했다.

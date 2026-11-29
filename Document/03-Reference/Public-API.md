@@ -288,6 +288,8 @@ public sealed record ReconnectPolicy
     double   JitterFactor { get; init; }   // 기본 0.2 (0~1) — 지연의 ±비율
     int?     MaxAttempts { get; init; }    // 기본 null = 무제한
 
+    static TimeSpan MaxDelayLimit { get; } // ≈49.7일 — 타이머가 받는 최대 지연(uint.MaxValue-1 ms)
+
     TimeSpan NextDelay(int attempt, Random? random = null); // 순수 계산 — 같은 입력이면 같은 출력(결정적 난수 주입 가능)
 }
 
@@ -306,6 +308,7 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable where T : IAsync
 계약:
 
 - **attempt 번호**: `NextDelay(0)`이 첫 재시도 지연이다 — `NextDelay(attempt)`는 `InitialDelay * Multiplier^attempt`를 상한·지터로 클램프한 값.
+- **지연 상한은 두 겹**: `MaxDelay`(기본 30s)는 지터 적용 후의 상한이고, 절대 상한 `ReconnectPolicy.MaxDelayLimit`(≈49.7일 = `uint.MaxValue - 1` ms — `Task.Delay`/`Timer`가 받는 최대값)을 넘으면 `NextDelay`가 `ArgumentOutOfRangeException`으로 거부한다. 루프도 그 상한으로 지연을 한 번 더 클램프하고, 그래도 런타임이 거부하면(더 작은 타이머 한계) `Stopped`(`DisconnectReason.Error`)로 보고하고 `null`을 반환한다 — `ConnectAsync`의 Task는 fault하지 않는다.
 - `connect` 델리게이트가 `null`을 반환하거나 예외를 던지면 실패로 보고 `NextDelay`만큼 **취소 가능한** 대기 후 재시도한다(대기 중 취소 → `Stopped`, 예외 없이 `null` 반환).
 - **취소는 성공과의 경합에서 이긴다**: 루프가 연결을 인계받기 전에 취소가 관측되면 그 시도가 만든 연결은 Dispose되고 호출자는 `null`(과 `Stopped`)을 받는다 — 취소한 호출자가 살아 있는 연결을 돌려받지 않는다. 인계·`Reconnected` 통지 뒤에 도착한 취소는 성공을 뒤집지 않는다.
 - 성공 시 `Attempt = 0`, `IsConnected = true`, `Reconnected` 이벤트. 이전 연결은 반환하지 않는다 — 델리게이트가 소유권을 갖는다.
