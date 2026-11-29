@@ -3,7 +3,7 @@ project: DS_Communication
 type: architecture
 status: draft
 tags: [architecture, pipeline]
-updated: 2026-09-09
+updated: 2026-11-30
 ---
 
 # Pipeline

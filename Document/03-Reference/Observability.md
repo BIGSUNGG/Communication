@@ -3,7 +3,7 @@ project: DS_Communication
 type: reference
 status: draft
 tags: [reference, observability, metrics]
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # Observability — Meter · ActivitySource
