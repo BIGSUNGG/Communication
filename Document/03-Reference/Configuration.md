@@ -58,8 +58,15 @@ updated: 2026-11-29
 | `HandshakeTimeout` | TLS 핸드셰이크 상한(ms) — 핸드셰이크만 열어두는 슬로로리스 방어. 서버: 연결 닫기·슬롯 회수, 클라이언트: 연결 실패(`false`) 확정. `0`·음수 거부 | `15000` |
 | `MinimumTlsVersion` | **신규(2026-11-10), 기본값 수정(2026-11-28)** — 핸드셰이크에 넘기는 **허용 프로토콜 집합**(`SslProtocols`). 이름은 하위호환으로 유지된 역사적 이름이고 **하한이 아니다**: `Tls12`만 지정하면 TLS 1.3이 거부된다. 기본은 TLS 1.2 + TLS 1.3이며, 런타임의 `SslProtocols` 열거형이 `Tls13`을 정의하지 않으면(.NET Standard 2.1 참조 어셈블리) TLS 1.2만 남긴다. 그 아래(TLS 1.0/1.1·SSL 3.0)는 어느 경우에도 거부된다. 단일 버전 고정은 모든 피어가 그 버전을 지원할 때만. 런타임이 1.3 플래그를 알아도 OS TLS 공급자(Schannel 등)가 지원하지 않으면 기본 집합의 첫 핸드셰이크가 거부되는데, 이때 같은 연결에서 TLS 1.2 단독으로 **1회** 재시도하고 성공하면 프로세스가 그 사실을 기억해 이후 연결은 TLS 1.2로 시작한다(경고 추적 1줄). 고정한 집합은 강등하지 않는다 | `Tls12 \| Tls13`(1.3 미지원 런타임은 `Tls12`) |
 | `CheckCertificateRevocation` | **신규(2026-11-10)** — 인증서 폐기(CRL/OCSP) 검사 여부. 이전에는 코드에 `false`로 하드코딩돼 있었다. `true`는 폐기 목록 조회 지연·실패를 감수해야 하므로 기본은 꺼짐 — 핀닝(`RemoteCertificateValidation`)을 쓰면 폐기 검사와 무관하다 | `false` |
+| `RequireClientCertificate` | **신규(2026-11-29, 서버 전용)** — 클라이언트 인증서를 요구(상호 TLS). `true`면 인증서 없는 핸드셰이크가 실패하고 연결을 닫는다(fail-closed). 검증은 `ClientCertificateValidation`, 없으면 OS 신뢰 저장소·체인. 기본 `false` = 기존 동작(인증서 요청 안 함) | `false` |
+| `ClientCertificates` | **신규(2026-11-29, 클라이언트 전용)** — 서버에 제시할 클라이언트 인증서(개인 키 포함). 커넥터는 호출마다 옵션을 읽으므로 다음 연결 전에 교체하면 그 연결부터 새 인증서를 쓴다(진행 중 연결은 기존 인증서 유지) | `null` |
+| `ClientCertificateValidation` | **신규(2026-11-29, 서버 전용)** — 클라이언트 인증서 검증 콜백. `null`이면 OS 기본 검증(자체 서명은 사설 CA를 신뢰시키지 않는 한 거부). 거부 시 `reason=client_certificate`로 계상하고 주체(CN) 대신 지문만 로그에 남긴다 | `null` |
+| `CertificateExpiryWarningWindow` | **신규(2026-11-29)** — 만료 임박 감지 창. 설정하면 핸드셰이크 성공 직후(서버: 서버 인증서, 클라이언트: `ClientCertificates` 각각)와 `RotateCertificate` 직후에 `CertificateExpiringSoon`을 호출한다. `0`·음수 거부 | `null`(꺼짐) |
+| `CertificateExpiringSoon` | **신규(2026-11-29)** — 만료 임박 콜백(`TcpCertificateExpiryWarning`: 지문·만료 시각·남은 시간·서버 여부, 주체 미포함). 훅 예외는 Trace 후 무시 — **핸드셰이크를 실패시키지 않는다** | `null` |
 
 `TcpTransportOptions.Tls`에 설정 — `TcpConnector`(클라이언트)·`TcpListener`(서버, `ServerCertificate` 필요)가 적용. 핸드셰이크는 프레임 통신 전에 완료되므로 세션·파이프라인은 변경 없이 그대로 동작한다. TLS 1.3 노트: 클라이언트가 인증서 검증 실패로 끊어도 서버 측 핸드셰이크가 완료돼 `Accepted`가 발생할 수 있다(Schannel은 검증 결과를 핸드셰이크 완료 후 보고) — 수용 핸들러는 언제나처럼 세션·채널을 소유·정리해야 한다.
+
+인증서 회전(2026-11-29, [[../05-Decisions/0015-uds-transport-and-mtls-rotation|ADR 0015]]): 서버는 `TcpListener.RotateCertificate(X509Certificate)`로 실행 중 인증서를 바꾼다 — **신규 연결부터 적용, 기존 연결 유지**. 개인 키 없음·만료·미기동·TLS 미설정이면 `InvalidOperationException`/`ArgumentException`으로 거부(실패할 핸드셰이크를 만들지 않는다). 회전 시 이 옵션 객체의 `ServerCertificate`도 함께 갱신된다. 클라이언트는 `ClientCertificates`를 교체해 회전한다.
 
 ## SocketKeepAliveOptions (TCP / TCP_IOCP)
 
@@ -134,6 +141,17 @@ updated: 2026-11-29
 | `MaxInstances` | 파이프명당 동시 서버 인스턴스 수(`maxNumberOfServerInstances`). 양수면 동시성 상한 — 인스턴스가 비워질 때까지 수락을 기다린다(대기 1회 로깅). Unix는 이 값과 무관하게 이름당 활성 1개 | `-1`(`UnboundedInstances`, 무제한) |
 
 `MaxInstances` 기본이 1이 아니라 무제한인 이유: netstandard2.1에는 `PipeOptions.FirstPipeInstance`가 없어 이름 선점(anti-squat)을 원자적으로 할 수 없고, 기본 1로 두면 다중 클라이언트 IPC 서버가 직렬화된다. 이름 선점 공백은 앱 핸드셰이크(공유 비밀·피어 계정 확인)로 매우는 것을 전제한다 — [[../04-Guides/Security|Security]].
+
+## UDS (Unix domain socket, 2026-11-29)
+
+`UdsListener.Start(options)` · `UdsConnector.ConnectAsync(..., options)`에 **같은 `IpcTransportOptions`**를 넘긴다(위 표의 `ConnectTimeout`·`MaxConnections`가 그대로 적용). Unix 전용 — Windows에는 경로 기반 UDS가 없으므로 Windows에서는 Named Pipe를 쓴다(타입 사용 시 `PlatformNotSupportedException`).
+
+| `UdsListenerOptions` | 설명 | 기본 |
+| ------ | ------ | ------ |
+| `SocketFilePermissions` | `Bind` 직후 소켓 파일에 적용할 `chmod` 모드. 실패하면 리스너를 기동하지 않는다(fail-closed). `0..0x1FF` 밖은 거부. Windows에서는 무시(파일 퍼미스 없음) | `0x180`(0600) |
+| `RequiredPeerUserId` | 피어 UID 확인(Linux `SO_PEERCRED` / macOS `getpeereid`). 불일치 연결은 `Accepted` 전에 닫고 `reason=peer_credentials`로 계상. **Windows에서 설정하면 `Start`가 `PlatformNotSupportedException`** — 커널이 UID를 주지 않는다(Named Pipe의 same-user ACL을 쓰라) | `null`(미검사) |
+
+경로 규칙: NUL·제어문자·빈 문자열 거부, 인코딩 길이 상한(Linux 107·Windows 103·macOS 103바이트). **기존 파일은 자동 삭제하지 않는다** — 이미 존재하면 `Start`가 `InvalidOperationException`으로 실패(다른 서버 소켓을 지워 하이재킹하는 사고 방지). 정상 `Stop`만 자기가 만든 소켓 파일을 지운다. 세션·파이프라인·계측은 Named Pipe와 동일(`transport=ipc`).
 
 ## 재접속 (2026-11-29)
 

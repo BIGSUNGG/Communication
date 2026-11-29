@@ -66,6 +66,8 @@ updated: 2026-11-11
 | F4-8 | RUDP 패킷 무결성 | `RudpTransportOptions.Crc32cEnabled`(2.2.0+, 기본 `false`, **양단 같은 설정 필요**) — 체크섬 위반 패킷(손상·위조)을 **프로토콜 처리 전 폐기**(위조 접속 요청은 슬롯 예약 없음). 검출 전용 — 기밀성·인증 없음 (**신규**) |
 | F4-9 | 기본 키 시작 경고 | `RudpListener.Start`가 공개 상수 기본 `ConnectionKey`로 시작되면 Trace 경고(키 값 미노출) — 공개망 교체 유도 (2.3.0+) (**신규**) |
 | F4-10 | RUDP TLS (DTLS 1.2) | `RudpTransportOptions.Tls`(`RudpTlsOptions`, 2.5.0+, 기본 `null`=평문, **양단 같은 설정 필요**) — 연결 확립 후 신뢰 채널 위 핸드셰이크 선험 완료(상한 15초, 실패·초과 폐지+슬롯 회수). 서버는 `ServerCertificate`(개인 키 포함) 설정 시, 클라는 옵션 자체 설정 시 TLS. 클라 검증은 핀닝 권장/`TargetHost` 옵트인 필요(2.7.0+ `AllowNameOnlyCertificateMatch`, 만료검사 강제·미설정 기본 거부). 메시지 경계는 내부 봉투+청킹로 보존(16,381B 초과 `ReliableOrdered`만, 64MB 상한). BC 타입 공개면 비노출 ([[../05-Decisions/0009-rudp-tls-dtls | ADR 0009]]) (**신규**) |
+| F4-11 | UDS IPC 전송 | **신규(2026-11-29, 3.0.0)** — `UdsConnector`·`UdsListener`·`UdsSocketByteChannel`·`UdsListenerOptions`·`UdsPeerCredentials`(`Communication.IPC.Stream`, Unix 전용). Named Pipe와 같은 `IByteChannel`→세션·파이프라인 계약·같은 `IpcTransportOptions`·`transport=ipc` 계측. fail-closed: 소켓 `chmod` 0600 기본(실패 시 기동 중단), 기존 경로 자동 삭제 금지(`Start` 예외), NUL·제어문자·길이 상한 거부, `RequiredPeerUserId`로 피어 UID 확인(`SO_PEERCRED`/`getpeereid`, Windows는 `PlatformNotSupportedException`). Windows UDS 미지원(경로 기반 소켓 없음 — Named Pipe 사용) ([[../05-Decisions/0015-uds-transport-and-mtls-rotation | ADR 0015]]) |
+| F4-12 | TCP 상호 TLS·인증서 회전 | **신규(2026-11-29, 3.0.0, 전부 옵트인)** — `TcpTlsOptions.RequireClientCertificate`(서버, 기본 `false`=기존 동작)·`ClientCertificates`(클라 제시)·`ClientCertificateValidation`(서버 검증 콜백, 없으면 OS 정책), `TcpListener.RotateCertificate(X509Certificate)`(정책: **신규 연결부터 적용, 기존 연결 유지** — `SslStream`은 핸드셰이크 인증서 유지), `CertificateExpiryWarningWindow`+`CertificateExpiringSoon`(만료 임박 훅, 기본 꺼짐, 지문만 — 주체 미노출, 훅 예외는 핸드셰이크 미실패). 거부는 `reason=client_certificate`/`server_certificate`로 계상. RUDP DTLS는 범위 밖([[0009-rudp-tls-dtls|ADR 0009]]) ([[../05-Decisions/0015-uds-transport-and-mtls-rotation | ADR 0015]]) |
 
 ## F5. 플랫폼·패키지
 
@@ -95,19 +97,20 @@ updated: 2026-11-11
 | 생성자 노출 `pollIntervalMs` | 옵션 아님 — 전용 폴링 스레드(이벤트 시 1ms·장기 무이벤트 5ms 상한·무접속 15ms) | [[../03-Reference/Configuration]] |
 | 레거시 `ReliableType`(byte enum) | `RudpDeliveryMethod` — LiteNetLib `DeliveryMethod`와 같은 이름·값, 공개면은 자체 enum | [[../05-Decisions/0007-rudp-three-way-split-and-polling]] |
 
-## 구현 상태 (2026-10-01)
+## 구현 상태 (2026-11-29)
 
 | 영역 | 상태 |
 | ---- | ---- |
 | F1-1·F1-2·F1-6 TCP 연결·수락·취소 | 구현 — `TcpConnector`·`TcpListener`, loopback 테스트 통과 |
 | F1-4·F1-5 RUDP 연결·수락 | 구현 — `RudpConnector`·`RudpListener`(연결 키·`MaxConnections` 슬롯 예약), loopback 테스트 통과 |
-| F1 IPC.Stream 연결·수락 | 구현 — `IpcConnector`·`IpcListener`(Named Pipe, Windows 다중/Unix 단일 인스턴스), loopback 테스트 11건 통과 — [[../05-Decisions/0013-ipc-stream-named-pipe | ADR 0013]] |
+| F1 IPC.Stream 연결·수락 | 구현 — `IpcConnector`·`IpcListener`(Named Pipe, Windows 다중/Unix 단일 인스턴스) + `UdsConnector`·`UdsListener`(3.0.0), loopback 테스트 11건 + UDS 12건 통과 — [[../05-Decisions/0013-ipc-stream-named-pipe | ADR 0013]] |
 | F2 세션 수명·송신 (F2-1~F2-6) | 구현 — 끊김 후 송신 faulted Task 포함. RUDP는 `RudpSession`이 peer 끊김 통지를 `Disconnected`로 이어 붙임 |
 | F3 메시지 파이프라인 (F3-1~F3-10) | 구현 — `IBufferWriter` Converter, 백프레셔 대기, 핸들러 예외 격리, 직렬화 실패 항목 격리. `IMessageChannel` 경로(F3-2 프레이밍 제외) RUDP에서 사용 |
 | F4-1 TCP keep-alive | 구현 — Windows IOControl / Unix 원시 옵션, 미지원 필드 무시 |
+| F4-7·F4-12 TCP TLS·상호 TLS·회전 | 구현 — `SslStream` 핸드셰이크 선행, `RequireClientCertificate`·클라이언트 인증서·`RotateCertificate`(신규 연결부터 적용)·만료 임박 훅, 상호 인증 성공/실패·만료 거부·회전 중 기존 연결 유지 테스트 10건 통과 — [[../05-Decisions/0015-uds-transport-and-mtls-rotation|ADR 0015]] |
 | F4-2~F4-5 RUDP 전송 옵션·분배·poll·MTU 가드 | 구현 — `RudpSendOptions`/`RudpDeliveryMethod` 5방식 왕복 테스트, 폴링 스레드 1개, 분할 불가 방식 MTU 초과 `ArgumentException` 테스트 |
 | F5 플랫폼·패키지 | 구현 — netstandard2.1, TCP·RUDP 3분할 + IPC.Stream 단일 패키지, `IByteChannel`+`IMessageChannel` |
-| F6 검증 (Shared·TCP·RUDP·IPC.Stream 범위) | 충족 — `Test/Communication.Tests` **165건 통과**, `Sandbox/Chat.TCP`·`Sandbox/Chat.RUDP`·`Sandbox/Chat.IPC`(`--selftest`, exit 0) 실행 확인 |
+| F6 검증 (Shared·TCP·RUDP·IPC.Stream 범위) | 충족 — `Test/Communication.Tests` **314건 통과**, `Sandbox/Chat.TCP`·`Sandbox/Chat.RUDP`·`Sandbox/Chat.IPC`(`--selftest`, exit 0) 실행 확인 |
 | F1-3 (TCP_IOCP), F4-1의 IOCP keep-alive | 미착수 — 로드맵 6단계(보류) |
 
 ## 관련

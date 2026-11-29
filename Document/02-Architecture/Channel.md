@@ -26,7 +26,7 @@ Channel = “이 연결에 데이터를 넣고 빼는 구멍”. [[Pipeline]]이
 
 | 항목 | 내용 |
 | ------ | ------ |
-| 사용 | TCP, TCP_IOCP, IPC.Stream(Named Pipe) |
+| 사용 | TCP, TCP_IOCP, IPC.Stream(Named Pipe·UDS) |
 | 연산 | `ReadAsync(Memory<byte>)`, `WriteAsync(ReadOnlyMemory<byte>)`, 연결 상태 |
 | 메시지 경계 | **없음** — [[Pipeline]] + `LengthPrefixFramer`가 담당 |
 | 구현 예 | `StreamByteChannel` (`NetworkStream`), `NamedPipeByteChannel` (`PipeStream`), `IocpByteChannel` (`SocketAsyncEventArgs`) |
@@ -87,7 +87,7 @@ Channel은 “이미 준비된 버퍼/페이로드”만 다룬다. length-prefi
 
 - [[Session]]
 - [[Pipeline]]
-- [[Data-Flow]]
+- [Data-Flow](Data-Flow.md)
 - [[0001-transport-channel-abstraction]]
 - [[0002-tcp-backend-selection]]
-- [[Components]]
+- [Components](Components.md)

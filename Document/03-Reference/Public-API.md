@@ -59,6 +59,26 @@ class TcpTlsOptions
     string? TargetHost;                             // 클라이언트 SNI·이름 검증, null = ConnectAsync의 host
     RemoteCertificateValidationCallback? RemoteCertificateValidation; // 클라이언트 검증 콜백, null = OS 기본
     int HandshakeTimeout;                           // 핸드셰이크 상한(ms), 기본 15000
+
+    // 상호 TLS · 회전 · 만료 경고 (2026-11-29, 3.0.0)
+    bool RequireClientCertificate;                              // 서버 전용, 기본 false = 기존 동작(클라이언트 인증서 요청 안 함)
+    X509CertificateCollection? ClientCertificates;               // 클라이언트 전용, 기본 null = 제시 안 함
+    RemoteCertificateValidationCallback? ClientCertificateValidation; // 서버 전용 — 클라이언트 인증서 검증
+    TimeSpan? CertificateExpiryWarningWindow;                    // 기본 null = 검사 꺼짐. 0·음수 거부
+    Action<TcpCertificateExpiryWarning>? CertificateExpiringSoon;
+}
+
+readonly struct TcpCertificateExpiryWarning
+{
+    string Thumbprint;            // SHA-1 16진 — 주체(CN)는 담지 않는다(개인정보)
+    DateTime NotAfter;            // 인증서 만료 시각(로컬)
+    TimeSpan Remaining;           // 남은 시간(만료 후엔 음수)
+    bool IsServerCertificate;     // true = 리스너 서버 인증서, false = 클라이언트 인증서
+}
+
+sealed class TcpListener : IDisposable
+{
+    void RotateCertificate(X509Certificate certificate);   // 실행 중 서버 인증서 교체 — 신규 연결부터 적용
 }
 ```
 
@@ -66,6 +86,15 @@ class TcpTlsOptions
 - Unity/netstandard2.1에서 일부 필드는 OS가 무시할 수 있음 — 문서/Configuration에 플랫폼 노트.
 - `Tls`는 하위호환 추가(기본 `null` = 평문 그대로). 서버는 `ServerCertificate`, 클라이언트는 옵션 자체로 TLS를 켠다 — 세부 계약·TLS 1.3 노트는 [[../03-Reference/Configuration|Configuration]] `TcpTlsOptions` 항.
 - `TcpTlsOptions.MinimumTlsVersion`은 **허용 집합**(하한 아님)이고 기본은 TLS 1.2 + TLS 1.3이다(2026-11-28 기본값 수정 — 이전 기본 `Tls12`는 1.3을 조용히 꺼뜨렸다). 이름은 하위호환으로 유지됐고, `DefaultMinimumTlsVersion` 상수는 내려가지 않는 하한 `Tls12`로 남는다.
+
+### 상호 TLS · 인증서 회전 (2026-11-29, COM-F07 · 3.0.0)
+
+- **상호 TLS는 옵트인**이고 기본값은 기존 동작 그대로다(서버는 클라이언트 인증서를 요청하지 않는다). `RequireClientCertificate = true`면 클라이언트 인증서 없는 핸드셰이크가 실패한다(fail-closed). 검증은 `ClientCertificateValidation`이 있으면 그 콜백, 없으면 OS 신뢰 저장소·체인·유효기간 — 자체 서명 클라이언트 인증서는 사설 CA를 `X509Chain`(`CustomRootTrust`)으로 신뢰시키지 않는 한 거부된다.
+- **클라이언트 인증서 제시**는 `ClientCertificates`(개인 키 포함)로 한다. 커넥터는 호출마다 옵션을 읽으므로, 다음 `ConnectAsync` 전에 컬렉션을 교체하면 그 연결부터 새 인증서가 쓰인다 — **진행 중 연결은 핸드셰이크한 인증서를 그대로 유지**한다.
+- **서버 인증서 회전**: `TcpListener.RotateCertificate(cert)`가 실행 중 리스너의 인증서를 교체한다. 정책은 **신규 연결부터 적용, 기존 연결 유지** — `SslStream`은 핸드셰이크한 인증서를 계속 쓰므로 살아 있는 세션이 끊기지 않는다. 구 인증서를 고정(pinning)한 클라이언트는 다음 연결부터 거부된다(의도된 마이그레이션 창). 회전은 개인 키 없는 인증서·만료된 인증서·미기동 리스너·TLS 미설정 리스너를 거부한다(fail-closed: 실패할 핸드셰이크를 만들지 않는다). `Start`에 넘긴 옵션 객체의 `ServerCertificate`도 함께 갱신된다.
+- **만료 임박 감지**: `CertificateExpiryWarningWindow`(기본 `null` = 꺼짐)를 설정하면 핸드셰이크 성공 직후(리스너: 서버 인증서, 클라이언트: `ClientCertificates`의 각 인증서)와 회전 직후에 `CertificateExpiringSoon`이 호출된다. 경고는 지문·만료 시각·남은 시간만 담는다(주체 미포함). 훅이 던진 예외는 Trace 후 무시되므로 **연결을 실패시키지 않는다** — 감지·운영 알림용이지 검증 수단이 아니다.
+- **실패 사유 계상**: 검증 콜백이 거부하면 `communication.handshakes.failed`와 `communication.connect.rejected`에 `reason=client_certificate`(서버, 클라이언트 인증서 거부) 또는 `reason=server_certificate`(클라이언트, 서버 인증서 거부)가 붙는다. 로그도 지문·`X509ChainStatus`만 남기고 주체(CN)는 남기지 않는다.
+- **RUDP(DTLS)는 대상 아님**: 클라이언트 인증서·회전은 TCP TLS 전용이다. DTLS 1.3/PSK/세션 재개와 함께 v1 범위 밖으로 남는다 — [[../05-Decisions/0009-rudp-tls-dtls|ADR 0009]].
 
 ## ISession
 
@@ -211,7 +240,9 @@ sealed class RudpMessageChannel : IMessageChannel
 - **TLS(DTLS 1.2)**: `Tls` 설정 시 연결 확립 후 신뢰 채널 위에서 핸드셰이크를 완료한 뒤에만 채널 전달(실패·상한 초과는 폐기 + 슬롯 회수). 앱은 `IMessageChannel` 그대로 — BC 타입 비노출, 메시지 경계는 내부 3바이트 봉투+청킹로 보존(16,381B 초과는 `ReliableOrdered`만, 64MB 상한, 위반 수신 fail-closed). 클라 검증 미설정 시 기본 거부 — [[../05-Decisions/0009-rudp-tls-dtls|ADR 0009]].
 - **하트비트·재접속은 앱**. `DisconnectTimeout`(기본 5000ms)이 UDP half-open 감지의 유일한 신호다 — [[0003-connection-lifecycle-options]].
 
-## IPC.Stream (Named Pipe)
+## IPC.Stream (Named Pipe · UDS)
+
+같은 머신 전송 두 종류: **Windows Named Pipe**(`IpcConnector`/`IpcListener`)와 **Unix domain socket**(`UdsConnector`/`UdsListener`, 3.0.0+). 둘 다 `IByteChannel`을 넘기므로 파이프라인·세션·계측 계약은 동일하다. Named Pipe는 Windows·Unix 양쪽에서 동작하지만 Unix 커널이 이름당 활성 인스턴스 1개만 허용하므로, Unix에서 다중 연결 서버가 필요하면 UDS를 쓴다.
 
 ```text
 sealed class IpcConnector
@@ -246,15 +277,58 @@ sealed class NamedPipeByteChannel : IByteChannel
 
 class IpcTransportOptions
 {
-    int? ConnectTimeout;                        // 클라 연결 상한(ms), null = 무한 대기(플랫폼 기본). 0·음수 거부
-    int? MaxConnections;                        // 리스너 동시 수락 상한, null = 무제한. 0·음수 거부
+    int? ConnectTimeout;                        // 클라 연결 상한(ms), null = 무한 대기(플랫폼 기본). 0·음수 거부 — UDS도 같은 옵션을 쓴다
+    int? MaxConnections;                        // 리스너 동시 수락 상한, null = 무제한. 0·음수 거부 — UDS도 같은 옵션을 쓴다
+}
+
+// Unix domain socket (3.0.0+, Unix 전용 — Windows는 경로 대신 위 Named Pipe 경로를 쓴다)
+sealed class UdsConnector
+{
+    Task<bool> ConnectAsync(string socketPath, IpcTransportOptions? options = null,
+                            CancellationToken cancellationToken = default);
+    IByteChannel? Channel { get; }              // 성공 후; 실패 시 null(재시도 시작 시 이전 채널 제거)
+}
+
+sealed class UdsListener : IDisposable
+{
+    UdsListener(string socketPath, UdsListenerOptions? listenerOptions = null);
+    void Start(IpcTransportOptions? options = null);
+    void Stop();                                // 수락 루프 종료 bounded(2초) 대기 + 소켓 파일 삭제
+    event Action<IByteChannel> Accepted;        // 세션 생성은 앱이 · 최신 구독자
+    string SocketPath { get; }
+    int ActiveConnectionCount { get; }          // MaxConnections 상한 기준
+}
+
+sealed class UdsListenerOptions
+{
+    int SocketFilePermissions;                  // 기본 0x180(0600, 소유자만 RW). 0..0x1FF 밖은 거부
+    uint? RequiredPeerUserId;                   // 설정 시 피어 UID 불일치 연결 거부(Unix). Windows에서는 Start가 PlatformNotSupportedException
+}
+
+sealed class UdsSocketByteChannel : IByteChannel
+{
+    bool IsConnected { get; }
+    bool TryGetPeerCredentials(out UdsPeerCredentials credentials);   // Linux SO_PEERCRED / macOS getpeereid
+}
+
+readonly struct UdsPeerCredentials
+{
+    int ProcessId;      // macOS에서는 0(플랫폼이 제공하지 않음)
+    uint UserId;
+    uint GroupId;
 }
 ```
 
-**IPC 런타임 의미** — 전송이 같은 머신에 한정되므로 keep-alive·TLS 옵션이 없다(신뢰 경계는 OS ACL 기본 same-user). 나머지 공개 계약(연결 실패=`false`·취소=`OperationCanceledException`, 끊긴 세션 송신=faulted Task, `Disconnected` 1회·늦은 구독 재생)은 TCP와 동일.
+**IPC 런타임 의미** — 전송이 같은 머신에 한정되므로 keep-alive·TLS 옵션이 없다(신뢰 경계는 OS ACL/파일 퍼미션 기본 same-user). 나머지 공개 계약(연결 실패=`false`·취소=`OperationCanceledException`, 끊긴 세션 송신=faulted Task, `Disconnected` 1회·늦은 구독 재생)은 TCP와 동일.
 
-- **플랫폼 노트**: Windows는 파이프 인스턴스 다중 수락. Unix는 파이프명당 활성 서버 인스턴스 1개(플랫폼 제약) — 활성 연결이 이름을 점유하는 동안 다음 인스턴스 생성을 50ms 백오프로 재시기하고, 연결 종료 시 자동 재개. 다중 연결 Unix IPC는 UDS 후속 전송 과제 ([[../05-Decisions/0013-ipc-stream-named-pipe|ADR 0013]]).
+- **UDS 경로 규칙**: 절대/상대 경로 모두 허용하되 NUL·제어문자·빈 문자열은 거부(`ArgumentException`)하고, 인코딩 후 길이가 플랫폼 상한(Linux 107·Windows 103·macOS 103바이트)을 넘으면 거부한다. **기존 파일은 자동 삭제하지 않는다** — 이미 존재하면 `Start`가 `InvalidOperationException`으로 실패한다(다른 살아 있는 서버의 소켓을 지워 하이재킹하는 사고를 막는 fail-closed). 정상 종료(`Stop`)만 자기가 만든 소켓 파일을 지운다.
+- **UDS 권한**: 소켓 파일은 `Bind` 직후 `chmod`로 `SocketFilePermissions`(기본 0600)을 적용하고, 실패하면 리스너를 기동하지 않는다(fail-closed — 기본 허용 퍼미스로 서비스하는 것보다 실패가 낫다). Windows에는 파일 퍼미션이 없으므로 이 옵션은 무시되고, Named Pipe ACL이 같은 역할을 한다.
+- **피어 자격 증명**: `UdsListenerOptions.RequiredPeerUserId`를 설정하면 Linux `SO_PEERCRED`/macOS `getpeereid`로 피어 UID를 확인하고 불일치 연결을 `Accepted` 전에 닫는다(`reason=peer_credentials`). Windows에서는 커널이 UID를 제공하지 않으므로 `Start`가 `PlatformNotSupportedException` — Named Pipe의 same-user ACL을 쓴다. `UdsSocketByteChannel.TryGetPeerCredentials`로 앱이 직접 확인할 수도 있다.
+- **재연결**: `UdsConnector`의 `ConnectAsync`는 델리게이트 기반 `ReconnectingConnector<IByteChannel>`에 그대로 넘길 수 있다(인터페이스 불필요).
+
+- **플랫폼 노트**: Windows는 파이프 인스턴스 다중 수락. Unix는 파이프명당 활성 서버 인스턴스 1개(플랫폼 제약) — 활성 연결이 이름을 점유하는 동안 다음 인스턴스 생성을 50ms 백오프로 재시기하고, 연결 종료 시 자동 재개. 다중 연결 Unix IPC는 위 `UdsListener`가 담당한다 ([[../05-Decisions/0013-ipc-stream-named-pipe|ADR 0013]], [[../05-Decisions/0015-uds-transport-and-mtls-rotation|ADR 0015]]).
 - **`Stop()` 의미론**: 파이프는 인스턴스별 핸들이라 제거가 비동기면 Stop→재시작 직후 연결이 "폐기 중 인스턴스"에 붙어 connect 성공 직후 단절되는 창구가 생긴다. `Stop()`은 이 창구를 없애기 위해 수락 루프 종료를 bounded 대기한다(TCP의 단일 리스닝 소켓에는 이 창구가 없음).
+- **UDS가 있으면 Unix 다중 연결 문제는 해소된다** — Named Pipe 쪽의 Unix 단일 인스턴스 제약은 플랫폼 그대로 남고, 다중 연결 서버는 `UdsListener`를 쓴다 ([[../05-Decisions/0015-uds-transport-and-mtls-rotation|ADR 0015]]).
 
 ## Handler
 

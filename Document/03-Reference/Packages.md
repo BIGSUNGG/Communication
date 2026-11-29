@@ -3,22 +3,22 @@ project: DS_Communication
 type: reference
 status: draft
 tags: [reference, packages]
-updated: 2026-10-01
+updated: 2026-11-29
 ---
 
 # Packages
 
 | 패키지 | TFM (목표) | 의존 | 상태 |
 | -------- | ------------ | ------ | ------ |
-| `Communication.Shared` | netstandard2.1 | (없음) | 구현 완료 — 테스트 포함, 2.7.1 배포(통일 버전 — 주석·메시지 영어화) |
-| `Communication.Network.TCP.Shared` | netstandard2.1 | Shared | 구현 완료 — 2.7.1 배포(통일 버전 — 주석·메시지 영어화) |
-| `Communication.Network.TCP.Server` | netstandard2.1 | TCP.Shared | 구현 완료 — 2.7.1 배포(통일 버전 — 주석·메시지 영어화) |
-| `Communication.Network.TCP.Client` | netstandard2.1 | TCP.Shared | 구현 완료 — 2.7.1 배포(통일 버전 — 주석·메시지 영어화) |
-| `Communication.Network.RUDP.Shared` | netstandard2.1 | Shared + **LiteNetLib 2.1.4** + **BouncyCastle.Cryptography 2.7.0**(TLS 옵션) | 구현 완료 — 테스트 포함, 2.7.1 배포(주석·메시지 영어화 — TargetHost 옵트인·만료검사는 2.7.0) |
-| `Communication.Network.RUDP.Server` | netstandard2.1 | RUDP.Shared | 구현 완료 — 2.7.1 배포(통일 버전 — 주석·메시지 영어화) |
-| `Communication.Network.RUDP.Client` | netstandard2.1 | RUDP.Shared | 구현 완료 — 2.7.1 배포(통일 버전 — 주석·메시지 영어화) |
+| `Communication.Shared` | netstandard2.1 | (없음) | 구현 완료 — 테스트 포함, **3.0.0**(2.9.4까지 배포) |
+| `Communication.Network.TCP.Shared` | netstandard2.1 | Shared | 구현 완료 — **3.0.0**(2.9.4까지 배포) — 상호 TLS·인증서 회전 추가 |
+| `Communication.Network.TCP.Server` | netstandard2.1 | TCP.Shared | 구현 완료 — **3.0.0**(2.9.4까지 배포) — `RotateCertificate`·`RequireClientCertificate` |
+| `Communication.Network.TCP.Client` | netstandard2.1 | TCP.Shared | 구현 완료 — **3.0.0**(2.9.4까지 배포) — 클라이언트 인증서 제시 |
+| `Communication.Network.RUDP.Shared` | netstandard2.1 | Shared + **LiteNetLib 2.1.4** + **BouncyCastle.Cryptography 2.7.0**(TLS 옵션) | 구현 완료 — 테스트 포함, **3.0.0**(2.9.4까지 배포) |
+| `Communication.Network.RUDP.Server` | netstandard2.1 | RUDP.Shared | 구현 완료 — **3.0.0**(2.9.4까지 배포) |
+| `Communication.Network.RUDP.Client` | netstandard2.1 | RUDP.Shared | 구현 완료 — **3.0.0**(2.9.4까지 배포) |
 | `Communication.Network.TCP_IOCP` | netstandard2.1 | Shared | 미착수 |
-| `Communication.IPC.Stream` | netstandard2.1 | Shared | 구현 완료 — 테스트 포함, 미배포 (`ipc/v*` 태그로 배포 — Named Pipe·UDS 추후 확장: [[../05-Decisions/0013-ipc-stream-named-pipe | ADR 0013]]) |
+| `Communication.IPC.Stream` | netstandard2.1 | Shared | 구현 완료 — 테스트 포함, **3.0.0 · 게시 보류**(nuget.org 키 스코프 이슈 — 좌표사 별도 처리, `ipc/v*` 태그로 배포. Named Pipe + **UDS**(3.0.0): [[../05-Decisions/0013-ipc-stream-named-pipe | ADR 0013]], [[../05-Decisions/0015-uds-transport-and-mtls-rotation | ADR 0015]]) |
 | `Communication.IPC.SharedMemory` | netstandard2.1 | Shared | 후속 |
 
 구현 순서: [[../02-Architecture/Implementation-Roadmap|Implementation-Roadmap]]. RUDP 인터림: [[0005-rudp-litenetlib-interim]], RUDP 구성·스레딩: [[0007-rudp-three-way-split-and-polling]].
@@ -36,7 +36,7 @@ updated: 2026-10-01
 | Network.RUDP.Shared | `RudpSession`, LiteNetLib `IMessageChannel`(`RudpMessageChannel`), `RudpSendOptions`·`RudpDeliveryMethod`, `RudpTransportOptions`(`RudpTlsOptions` — DTLS 1.2, BC 타입 비노출), 내부 `RudpNetHost`(NetManager 소유·폴링 루프 1개·peer 등록부·핸드셰이크 게이트) |
 | Network.RUDP.Server | `RudpListener` 수락 (`Accepted(IMessageChannel)`, `MaxConnections` 슬롯 예약) |
 | Network.RUDP.Client | `RudpConnector` 연결 (채널이 호스트까지 소유) |
-| IPC.Stream | `IpcConnector`·`IpcListener`·`IpcSession`, Named Pipe `IByteChannel`(`NamedPipeByteChannel`)·`IpcTransportOptions` — Windows 다중 인스턴스 / Unix 단일 인스턴스 |
+| IPC.Stream | `IpcConnector`·`IpcListener`·`IpcSession`, Named Pipe `IByteChannel`(`NamedPipeByteChannel`)·`IpcTransportOptions` — Windows 다중 인스턴스 / Unix 단일 인스턴스. **3.0.0+**: Unix domain socket `UdsConnector`·`UdsListener`·`UdsSocketByteChannel`·`UdsListenerOptions`·`UdsPeerCredentials`(픽스 0600·피어 UID 확인) |
 | Network.TCP_IOCP | IOCP `IByteChannel` |
 
 ## 규칙
