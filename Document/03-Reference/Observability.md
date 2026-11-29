@@ -27,8 +27,8 @@ updated: 2026-11-29
 | `communication.payload.bytes_sent` | Counter&lt;long&gt; | `By` | transport, session_id | 채널로 나간 페이로드 바이트(프리픽스 제외) |
 | `communication.payload.bytes_received` | Counter&lt;long&gt; | `By` | transport, session_id | 채널에서 들어온 페이로드 바이트(프리픽스 제외) |
 | `communication.connect.attempts` | Counter&lt;long&gt; | `{attempt}` | transport | `ConnectAsync` 호출 1건당 1회(성공·실패 무관) |
-| `communication.connect.rejected` | Counter&lt;long&gt; | `{connection}` | transport, reason | 수락 거절. `reason`: `max_connections`, `max_connections_per_ip`, `key_mismatch`, `not_server`, `handshake_limit`, `tls_handshake`, `client_certificate`(서버가 클라이언트 인증서 거부 — 상호 TLS), `timeout`(TLS 핸드셰이크 시간 초과), `dtls_handshake`, `insecure_plaintext`(리스너 **기동 시 1회** — 평문 기본키 fail-closed 거절은 연결별로 발생하지 않는다), `peer_credentials`(IPC/UDS 피어 UID 불일치) |
-| `communication.handshakes.failed` | Counter&lt;long&gt; | `{handshake}` | transport, reason | 핸드셰이크 실패. `reason`: `timeout`, `tls_handshake`, `client_certificate`(서버측 클라이언트 인증서 거부), `server_certificate`(클라이언트측 서버 인증서 거부), `dtls_handshake`, `handshake_limit` |
+| `communication.connect.rejected` | Counter&lt;long&gt; | `{connection}` | transport, reason | 수락 거절. `reason`: `max_connections`, `max_connections_per_ip`, `key_mismatch`, `not_server`, `handshake_limit`, `tls_handshake`, `client_certificate`(서버가 **검증 콜백에서** 클라이언트 인증서 거부 — 상호 TLS), `timeout`(TLS 핸드셰이크 시간 초과), `dtls_handshake`, `insecure_plaintext`(리스너 **기동 시 1회** — 평문 기본키 fail-closed 거절은 연결별로 발생하지 않는다), `peer_credentials`(IPC/UDS 피어 UID 불일치) |
+| `communication.handshakes.failed` | Counter&lt;long&gt; | `{handshake}` | transport, reason | 핸드셰이크 실패. `reason`: `timeout`, `tls_handshake`, `client_certificate`(서버측 − `ClientCertificateValidation` 콜백 거부), `server_certificate`(클라이언트측 − `RemoteCertificateValidation` 콜백 거부), `dtls_handshake`, `handshake_limit` |
 | `communication.sessions.active` | UpDownCounter&lt;long&gt; | `{session}` | transport | 세션 생성(+1) / 종료(−1). 파이프라인 부착 시점에 +1, 마지막 단절 정리 시 −1 |
 | `communication.queue.pending_messages` | UpDownCounter&lt;long&gt; | `{message}` | transport, session_id, direction | 큐 점유 건수. `direction` = `send` \| `receive` |
 | `communication.queue.pending_bytes` | UpDownCounter&lt;long&gt; | `By` | transport, session_id, direction | 큐 점유 바이트. `direction=send`은 **예산 모드에서만**(`MaxPendingBytes` 설정 시) 값이 있다 — [[../03-Reference/Configuration|Configuration]] |
@@ -36,6 +36,8 @@ updated: 2026-11-29
 | `communication.send.duration` | Histogram&lt;double&gt; | `ms` | transport, session_id | 채널 write 1회(바이트 채널은 코얼레스 배치 1회) 소요 |
 
 `communication.messages.dropped{reason=frame_too_large}`는 **프레임 길이 거절 전부**를 뜻한다 — 길이 접두가 0·음수인 경우와 `MaxFrameLength` 초과가 같은 값으로 계상된다(바이트 스트림·메시지 채널 경로 동일, `reason` 값 집합 불변).
+
+`client_certificate`·`server_certificate`는 **앱 검증 콜백이 거부를 결정한 경우에만** 나온다(서버 `ClientCertificateValidation`, 클라이언트 `RemoteCertificateValidation`). 콜백을 두지 않은 기본 구성에서 OS 신뢰 저장소·체인이 거부하면 `tls_handshake`(시간 초과면 `timeout`)로 계상된다 — 두 인증서 사유만으로 mTLS 실패 전체를 집계하지 말고 `tls_handshake`와 함께 본다.
 
 `ActivitySource`는 아직 span을 만들지 않는다(핸드셰이크 구간은 히스토그램으로만 기록). 이름·버전 계약만 고정해 두었으므로, 소비자는 `ActivityListener`로 `Communication` 소스를 미리 등록해도 안전하다.
 

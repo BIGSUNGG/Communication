@@ -60,7 +60,7 @@ updated: 2026-11-29
 | `CheckCertificateRevocation` | **신규(2026-11-10)** — 인증서 폐기(CRL/OCSP) 검사 여부. 이전에는 코드에 `false`로 하드코딩돼 있었다. `true`는 폐기 목록 조회 지연·실패를 감수해야 하므로 기본은 꺼짐 — 핀닝(`RemoteCertificateValidation`)을 쓰면 폐기 검사와 무관하다 | `false` |
 | `RequireClientCertificate` | **신규(2026-11-29, 서버 전용)** — 클라이언트 인증서를 요구(상호 TLS). `true`면 인증서 없는 핸드셰이크가 실패하고 연결을 닫는다(fail-closed). 검증은 `ClientCertificateValidation`, 없으면 OS 신뢰 저장소·체인. 기본 `false` = 기존 동작(인증서 요청 안 함) | `false` |
 | `ClientCertificates` | **신규(2026-11-29, 클라이언트 전용)** — 서버에 제시할 클라이언트 인증서(개인 키 포함). 커넥터는 호출마다 옵션을 읽으므로 다음 연결 전에 교체하면 그 연결부터 새 인증서를 쓴다(진행 중 연결은 기존 인증서 유지) | `null` |
-| `ClientCertificateValidation` | **신규(2026-11-29, 서버 전용)** — 클라이언트 인증서 검증 콜백. `null`이면 OS 기본 검증(자체 서명은 사설 CA를 신뢰시키지 않는 한 거부). 거부 시 `reason=client_certificate`로 계상하고 주체(CN) 대신 지문만 로그에 남긴다 | `null` |
+| `ClientCertificateValidation` | **신규(2026-11-29, 서버 전용)** — 클라이언트 인증서 검증 콜백. `null`이면 OS 기본 검증(자체 서명은 사설 CA를 신뢰시키지 않는 한 거부). 콜백이 거부하면 `reason=client_certificate`로 계상하고 주체(CN) 대신 지문만 로그에 남긴다(콜백 없는 OS 기본 검증의 거부는 `tls_handshake`) | `null` |
 | `CertificateExpiryWarningWindow` | **신규(2026-11-29)** — 만료 임박 감지 창. 설정하면 핸드셰이크 성공 직후(서버: 서버 인증서, 클라이언트: `ClientCertificates` 각각)와 `RotateCertificate` 직후에 `CertificateExpiringSoon`을 호출한다. `0`·음수 거부 | `null`(꺼짐) |
 | `CertificateExpiringSoon` | **신규(2026-11-29)** — 만료 임박 콜백(`TcpCertificateExpiryWarning`: 지문·만료 시각·남은 시간·서버 여부, 주체 미포함). 훅 예외는 Trace 후 무시 — **핸드셰이크를 실패시키지 않는다** | `null` |
 
@@ -144,7 +144,7 @@ updated: 2026-11-29
 
 ## UDS (Unix domain socket, 2026-11-29)
 
-`UdsListener.Start(options)` · `UdsConnector.ConnectAsync(..., options)`에 **같은 `IpcTransportOptions`**를 넘긴다(위 표의 `ConnectTimeout`·`MaxConnections`가 그대로 적용). Unix 전용 — Windows에는 경로 기반 UDS가 없으므로 Windows에서는 Named Pipe를 쓴다(타입 사용 시 `PlatformNotSupportedException`).
+`UdsListener.Start(options)` · `UdsConnector.ConnectAsync(..., options)`에 **같은 `IpcTransportOptions`**를 넘긴다(위 표의 `ConnectTimeout`·`MaxConnections`가 그대로 적용). 경로 기반 전송이라 Linux·macOS·Windows 10 1803+/Server 2019+ AF_UNIX에서 동작한다. Windows는 소켓 파일퍼미션과 피어 UID를 커널이 제공하지 않으므로 `RequiredPeerUserId`를 설정한 `Start`는 `PlatformNotSupportedException`으로 거부되고(fail-closed), 그 옵션을 비우면 Windows에서도 쓸 수 있다(인증은 앱 핸드셰이크).
 
 | `UdsListenerOptions` | 설명 | 기본 |
 | ------ | ------ | ------ |

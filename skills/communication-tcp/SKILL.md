@@ -226,7 +226,7 @@ Rotation policy — **new connections use the new certificate, existing connecti
 
 Client certificate ("rotation" for the client side): replace `Tls.ClientCertificates` before calling `ConnectAsync` again. There is deliberately no `RotateCertificate` on `TcpConnector` — the connector keeps no TLS state between calls.
 
-Metric reasons for authentication failures: `client_certificate` (server rejected the peer's certificate) and `server_certificate` (client rejected the server's), on both `communication.handshakes.failed` and `communication.connect.rejected`. Logs carry the thumbprint and `X509ChainStatus` only — never the subject. DTLS (RUDP) has no client-certificate support; this section is TCP only (ADR 0009).
+Metric reasons for authentication failures: `client_certificate` (server rejected the peer's certificate) and `server_certificate` (client rejected the server's), on both `communication.handshakes.failed` and `communication.connect.rejected`. These two reasons appear **only when a validation callback made the decision** (`ClientCertificateValidation` on the server, `RemoteCertificateValidation` on the client); with the default OS validation a denial is counted as `tls_handshake` (`timeout` when the handshake timed out), so alert on all three. Logs carry the thumbprint and `X509ChainStatus` only — never the subject. DTLS (RUDP) has no client-certificate support; this section is TCP only (ADR 0009).
 
 ### Failure semantics
 

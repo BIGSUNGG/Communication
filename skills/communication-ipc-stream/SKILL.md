@@ -13,7 +13,7 @@ Complete manual for the same-machine inter-process transport. Written for an age
 
 - **Transport**: Named Pipe. On Windows a native named pipe with multi-instance support; on Unix a socket-backed `System.IO.Pipes` implementation with a platform limit of **one active server instance per pipe name**.
 - **Wire format**: identical to TCP — 4-byte little-endian length prefix + payload (framing handled by the shared pipeline).
-- **UDS transport (3.0.0+)**: `UdsConnector`/`UdsListener` give the same `IByteChannel` → session → pipeline contract over a Unix domain socket path, with **concurrent servers per path on Linux/macOS**. Unix only — Windows has no path-based UDS, use named pipes there. Still not implemented: `IPC.SharedMemory`.
+- **UDS transport (3.0.0+)**: `UdsConnector`/`UdsListener` give the same `IByteChannel` → session → pipeline contract over a Unix domain socket path, with **concurrent servers per path on Linux/macOS**. Windows 10 1803+/Server 2019+ AF_UNIX also supports a path-based socket: the transport works there, but the platform exposes neither socket file permissions nor peer UIDs — `RequiredPeerUserId` is refused at `Start` with `PlatformNotSupportedException` (fail-closed), so authenticate in the application or use named pipes there. Still not implemented: `IPC.SharedMemory`.
 - **No TLS / no keep-alive options**: a pipe never crosses a machine boundary — OS ACLs (default: same user) provide the trust boundary, and a dead peer breaks reads/writes immediately, so Nagle/keep-alive have no equivalent here.
 
 ### Platform matrix (important)
@@ -127,7 +127,7 @@ Passed through `new IpcListener(pipeName, options)`. The library **addresses the
 
 The name-squat gap this leaves (another same-account process creating the name first) is closed in the **application protocol** — shared secret or peer-account check on the first message. Unix caps the name at one active instance regardless of `MaxInstances`.
 
-## UDS — `UdsConnector` / `UdsListener` (3.0.0+, Unix only)
+## UDS — `UdsConnector` / `UdsListener` (3.0.0+, Linux/macOS/Windows AF_UNIX)
 
 Same contract as the pipe transport, addressed by a **socket path** instead of a pipe name. It reuses `IpcTransportOptions` (`ConnectTimeout`, `MaxConnections`) untouched — do not invent a second options type. Metrics use the same `transport=ipc` tag.
 

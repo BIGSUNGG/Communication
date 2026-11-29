@@ -93,7 +93,7 @@ sealed class TcpListener : IDisposable
 - **클라이언트 인증서 제시**는 `ClientCertificates`(개인 키 포함)로 한다. 커넥터는 호출마다 옵션을 읽으므로, 다음 `ConnectAsync` 전에 컬렉션을 교체하면 그 연결부터 새 인증서가 쓰인다 — **진행 중 연결은 핸드셰이크한 인증서를 그대로 유지**한다.
 - **서버 인증서 회전**: `TcpListener.RotateCertificate(cert)`가 실행 중 리스너의 인증서를 교체한다. 정책은 **신규 연결부터 적용, 기존 연결 유지** — `SslStream`은 핸드셰이크한 인증서를 계속 쓰므로 살아 있는 세션이 끊기지 않는다. 구 인증서를 고정(pinning)한 클라이언트는 다음 연결부터 거부된다(의도된 마이그레이션 창). 회전은 개인 키 없는 인증서·만료된 인증서·미기동 리스너·TLS 미설정 리스너를 거부한다(fail-closed: 실패할 핸드셰이크를 만들지 않는다). `Start`에 넘긴 옵션 객체의 `ServerCertificate`도 함께 갱신된다.
 - **만료 임박 감지**: `CertificateExpiryWarningWindow`(기본 `null` = 꺼짐)를 설정하면 핸드셰이크 성공 직후(리스너: 서버 인증서, 클라이언트: `ClientCertificates`의 각 인증서)와 회전 직후에 `CertificateExpiringSoon`이 호출된다. 경고는 지문·만료 시각·남은 시간만 담는다(주체 미포함). 훅이 던진 예외는 Trace 후 무시되므로 **연결을 실패시키지 않는다** — 감지·운영 알림용이지 검증 수단이 아니다.
-- **실패 사유 계상**: 검증 콜백이 거부하면 `communication.handshakes.failed`와 `communication.connect.rejected`에 `reason=client_certificate`(서버, 클라이언트 인증서 거부) 또는 `reason=server_certificate`(클라이언트, 서버 인증서 거부)가 붙는다. 로그도 지문·`X509ChainStatus`만 남기고 주체(CN)는 남기지 않는다.
+- **실패 사유 계상**: 검증 콜백이 거부하면 `communication.handshakes.failed`와 `communication.connect.rejected`에 `reason=client_certificate`(서버, 클라이언트 인증서 거부) 또는 `reason=server_certificate`(클라이언트, 서버 인증서 거부)가 붙는다. 콜백을 두지 않은 OS 기본 검증의 거부는 `tls_handshake`(시간 초과는 `timeout`)다 — 이 두 인증서 사유는 콜백이 결정한 거부에만 붙는다. 로그도 지문·`X509ChainStatus`만 남기고 주체(CN)는 남기지 않는다.
 - **RUDP(DTLS)는 대상 아님**: 클라이언트 인증서·회전은 TCP TLS 전용이다. DTLS 1.3/PSK/세션 재개와 함께 v1 범위 밖으로 남는다 — [[../05-Decisions/0009-rudp-tls-dtls|ADR 0009]].
 
 ## ISession
@@ -281,7 +281,7 @@ class IpcTransportOptions
     int? MaxConnections;                        // 리스너 동시 수락 상한, null = 무제한. 0·음수 거부 — UDS도 같은 옵션을 쓴다
 }
 
-// Unix domain socket (3.0.0+, Unix 전용 — Windows는 경로 대신 위 Named Pipe 경로를 쓴다)
+// Unix domain socket (3.0.0+, 경로 기반 — Linux/macOS/Windows AF_UNIX; Windows는 피어 UID 옵션 미지원)
 sealed class UdsConnector
 {
     Task<bool> ConnectAsync(string socketPath, IpcTransportOptions? options = null,
@@ -322,8 +322,8 @@ readonly struct UdsPeerCredentials
 **IPC 런타임 의미** — 전송이 같은 머신에 한정되므로 keep-alive·TLS 옵션이 없다(신뢰 경계는 OS ACL/파일 퍼미션 기본 same-user). 나머지 공개 계약(연결 실패=`false`·취소=`OperationCanceledException`, 끊긴 세션 송신=faulted Task, `Disconnected` 1회·늦은 구독 재생)은 TCP와 동일.
 
 - **UDS 경로 규칙**: 절대/상대 경로 모두 허용하되 NUL·제어문자·빈 문자열은 거부(`ArgumentException`)하고, 인코딩 후 길이가 플랫폼 상한(Linux 107·Windows 103·macOS 103바이트)을 넘으면 거부한다. **기존 파일은 자동 삭제하지 않는다** — 이미 존재하면 `Start`가 `InvalidOperationException`으로 실패한다(다른 살아 있는 서버의 소켓을 지워 하이재킹하는 사고를 막는 fail-closed). 정상 종료(`Stop`)만 자기가 만든 소켓 파일을 지운다.
-- **UDS 권한**: 소켓 파일은 `Bind` 직후 `chmod`로 `SocketFilePermissions`(기본 0600)을 적용하고, 실패하면 리스너를 기동하지 않는다(fail-closed — 기본 허용 퍼미스로 서비스하는 것보다 실패가 낫다). Windows에는 파일 퍼미션이 없으므로 이 옵션은 무시되고, Named Pipe ACL이 같은 역할을 한다.
-- **피어 자격 증명**: `UdsListenerOptions.RequiredPeerUserId`를 설정하면 Linux `SO_PEERCRED`/macOS `getpeereid`로 피어 UID를 확인하고 불일치 연결을 `Accepted` 전에 닫는다(`reason=peer_credentials`). Windows에서는 커널이 UID를 제공하지 않으므로 `Start`가 `PlatformNotSupportedException` — Named Pipe의 same-user ACL을 쓴다. `UdsSocketByteChannel.TryGetPeerCredentials`로 앱이 직접 확인할 수도 있다.
+- **UDS 권한**: 소켓 파일은 `Bind` 직후 `chmod`로 `SocketFilePermissions`(기본 0600)을 적용하고, 실패하면 리스너를 기동하지 않는다(fail-closed — 기본 허용 퍼미스로 서비스하는 것보다 실패가 낫다). Windows AF_UNIX 소켓 파일에는 퍼미션 비트가 없으므로 이 옵션은 무시된다(경로 전송 자체는 Windows에서도 지원 — Windows UDS의 신뢰 경계는 앱 핸드셰이크).
+- **피어 자격 증명**: `UdsListenerOptions.RequiredPeerUserId`를 설정하면 Linux `SO_PEERCRED`/macOS `getpeereid`로 피어 UID를 확인하고 불일치 연결을 `Accepted` 전에 닫는다(`reason=peer_credentials`). Windows에서는 커널이 UID를 제공하지 않으므로 이 옵션을 설정한 `Start`가 `bind` 전에 `PlatformNotSupportedException`으로 거부된다(fail-closed) — Windows UDS를 쓰려면 옵션을 두지 않고 앱에서 인증하거나 Named Pipe의 same-user ACL을 쓴다. `UdsSocketByteChannel.TryGetPeerCredentials`로 앱이 직접 확인할 수도 있다.
 - **재연결**: `UdsConnector`의 `ConnectAsync`는 델리게이트 기반 `ReconnectingConnector<IByteChannel>`에 그대로 넘길 수 있다(인터페이스 불필요).
 
 - **플랫폼 노트**: Windows는 파이프 인스턴스 다중 수락. Unix는 파이프명당 활성 서버 인스턴스 1개(플랫폼 제약) — 활성 연결이 이름을 점유하는 동안 다음 인스턴스 생성을 50ms 백오프로 재시기하고, 연결 종료 시 자동 재개. 다중 연결 Unix IPC는 위 `UdsListener`가 담당한다 ([[../05-Decisions/0013-ipc-stream-named-pipe|ADR 0013]], [[../05-Decisions/0015-uds-transport-and-mtls-rotation|ADR 0015]]).

@@ -1,8 +1,11 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Runtime.InteropServices;
 using Communication.IPC.Stream;
 using Communication.Shared.Channels;
 using Communication.Shared.Connection;
 using Communication.Shared.Messages;
+using Communication.Shared.Observability;
 using Communication.Shared.Sessions;
 using Xunit;
 
@@ -77,6 +80,47 @@ public class UdsTransportTests
             {
                 _ = Session.SendAsync("pong");
             }
+        }
+    }
+
+    /// <summary>Captures "Communication" meter measurements so the ipc transport tag can be asserted.</summary>
+    private sealed class IpcMetricCollector : IDisposable
+    {
+        private readonly MeterListener _listener = new();
+        private readonly ConcurrentQueue<(string Instrument, Dictionary<string, string> Tags)> _samples = new();
+
+        public IpcMetricCollector()
+        {
+            _ = CommunicationMetrics.ActivitySource; // force the meter's static initialization before Start
+            _listener.InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Meter.Name == CommunicationMetrics.Name)
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            };
+            _listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) => Record(instrument.Name, tags));
+            _listener.SetMeasurementEventCallback<double>((instrument, _, tags, _) => Record(instrument.Name, tags));
+            _listener.Start();
+        }
+
+        /// <summary>Whether the instrument was measured with <c>transport=ipc</c>.</summary>
+        public bool Any(string instrument) =>
+            _samples.Any(s => s.Instrument == instrument
+                && s.Tags.TryGetValue(CommunicationMetrics.TransportTag, out string? transport)
+                && transport == CommunicationMetrics.TransportIpc);
+
+        public void Dispose() => _listener.Dispose();
+
+        private void Record(string instrument, ReadOnlySpan<KeyValuePair<string, object?>> tags)
+        {
+            Dictionary<string, string> dictionary = new(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, object?> tag in tags)
+            {
+                dictionary[tag.Key] = tag.Value?.ToString() ?? string.Empty;
+            }
+
+            _samples.Enqueue((instrument, dictionary));
         }
     }
 
@@ -374,8 +418,63 @@ public class UdsTransportTests
             return;
         }
 
-        using var listener = new UdsListener(NewSocketPath(), new UdsListenerOptions { RequiredPeerUserId = 1 });
-        Assert.Throws<PlatformNotSupportedException>(() => listener.Start());
+        string socketPath = NewSocketPath();
+        try
+        {
+            using (var rejected = new UdsListener(socketPath, new UdsListenerOptions { RequiredPeerUserId = 1 }))
+            {
+                PlatformNotSupportedException error = Assert.Throws<PlatformNotSupportedException>(() => rejected.Start());
+                Assert.Contains("RequiredPeerUserId", error.Message);
+                Assert.Equal(0, rejected.ActiveConnectionCount);
+            }
+
+            // The refused option is the policy, not the path: the same path starts when it is left unset.
+            // (A refusal after bind would have left the path in use and failed this Start too.)
+            using var listener = new UdsListener(socketPath);
+            listener.Start();
+            Assert.Equal(socketPath, listener.SocketPath);
+        }
+        finally
+        {
+            TryDelete(socketPath);
+        }
+    }
+
+    [Fact]
+    public async Task Uds_Metrics_JoinTheIpcTransportTag()
+    {
+        string socketPath = NewSocketPath();
+        using IpcMetricCollector collector = new();
+        try
+        {
+            using var listener = new UdsListener(socketPath);
+            listener.Accepted += channel => _ = new IpcSession(channel, new StringConverter(), session => new EchoHandler(session));
+            listener.Start();
+
+            var connector = new UdsConnector();
+            Assert.True(await connector.ConnectAsync(socketPath));
+
+            EchoHandler? clientHandler = null;
+            using var clientSession = new IpcSession(connector.Channel!, new StringConverter(), session =>
+            {
+                clientHandler = new EchoHandler(session);
+                return clientHandler;
+            });
+
+            await clientSession.SendAndFlushAsync("ping");
+            await WaitUntilAsync(() => clientHandler?.ReceivedCount == 1);
+
+            // The claim under test: UDS joins the existing "Communication" meter as transport=ipc,
+            // on connect, session and message instruments alike (no new instrument names).
+            await WaitUntilAsync(() => collector.Any("communication.connect.attempts"));
+            await WaitUntilAsync(() => collector.Any("communication.sessions.active"));
+            await WaitUntilAsync(() => collector.Any("communication.messages.sent"));
+            await WaitUntilAsync(() => collector.Any("communication.messages.received"));
+        }
+        finally
+        {
+            TryDelete(socketPath);
+        }
     }
 
     [Fact]

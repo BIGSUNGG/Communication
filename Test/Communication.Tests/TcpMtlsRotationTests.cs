@@ -362,6 +362,31 @@ public class TcpMtlsRotationTests
         await WaitUntilAsync(() => collector.Any("communication.handshakes.failed", "server_certificate"));
     }
 
+    [Fact]
+    public async Task Tls_DefaultOsValidationRejection_RecordsTlsHandshakeNotServerCertificate()
+    {
+        // Contract lock: server_certificate is emitted only when the app's callback makes the decision.
+        // A denial by the platform's default validation is reported as the generic tls_handshake.
+        using X509Certificate2 serverCertificate = CreateServerCertificate();
+        using ReasonCollector collector = new();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Accepted += channel => new TcpSession(channel, new StringConverter(), session => new EchoHandler(session));
+        listener.Start(ServerOptions(serverCertificate));
+
+        var connector = new TcpConnector();
+        // Built by hand: ClientOptions' test default trusts every certificate, and this test needs the OS default policy.
+        TcpTransportOptions clientOptions = new()
+        {
+            Tls = new TcpTlsOptions(), // no RemoteCertificateValidation — the self-signed server is rejected by the OS
+            ConnectTimeout = 5_000,
+        };
+        bool connected = await connector.ConnectAsync("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint!).Port, clientOptions);
+
+        Assert.False(connected);
+        await WaitUntilAsync(() => collector.Any("communication.handshakes.failed", "tls_handshake"));
+        Assert.False(collector.Any("communication.handshakes.failed", "server_certificate"));
+    }
+
     // ── rotation ────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
