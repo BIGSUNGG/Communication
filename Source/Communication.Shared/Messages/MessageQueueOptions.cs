@@ -227,8 +227,10 @@ public sealed class MessageQueueOptions
     /// <summary>
     /// Number of send-queue priority levels, <c>0</c> (lowest) to <c>PriorityLevels - 1</c> (highest).
     /// Default <c>1</c>: a single FIFO queue — the pre-existing behavior, unchanged. With more levels the
-    /// pipeline serves the highest non-empty level first, keeps FIFO inside each level, and applies
-    /// <see cref="PriorityAntiStarvationBurst"/> so low-priority traffic cannot starve.
+    /// pipeline serves the non-empty levels round-robin — highest first, down to <c>0</c>, then wrapping back
+    /// to the highest — keeping FIFO inside each level. A level keeps its turn for up to
+    /// <see cref="PriorityAntiStarvationBurst"/> messages, so every level, the intermediate ones included,
+    /// gets a regular turn instead of only the two extremes.
     /// <para>
     /// <see cref="Communication.Shared.Channels.SendOptions.Priority"/> is validated against this value; a
     /// send that names a level the queue does not have is refused with
@@ -247,10 +249,14 @@ public sealed class MessageQueueOptions
     }
 
     /// <summary>
-    /// Anti-starvation age limit: after this many consecutive dequeues from a level above the lowest
-    /// non-empty level, one message from that lowest level is served next (then the streak resets).
-    /// <c>0</c> disables aging — strict priority, where a saturated high level can starve lower ones.
-    /// Default <c>16</c>. Ignored when <see cref="PriorityLevels"/> is <c>1</c>.
+    /// Per-turn burst of the round-robin between priority levels: a level serves at most this many messages
+    /// before the next lower non-empty level gets a turn (continuing the rotation and wrapping from the
+    /// lowest level back to the highest). A message therefore waits behind at most
+    /// <c>(PriorityLevels - 1) * burst</c> messages from the other levels, plus the FIFO backlog of its own
+    /// level — for two levels that is the familiar <c>burst + 1</c> bound. <c>0</c> uses strict priority
+    /// instead of round-robin: the highest non-empty level always wins and lower levels can starve, which is
+    /// an explicit choice and never the default. Default <c>16</c>. Ignored when
+    /// <see cref="PriorityLevels"/> is <c>1</c>.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
     public int PriorityAntiStarvationBurst

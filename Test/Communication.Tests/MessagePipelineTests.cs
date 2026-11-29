@@ -815,8 +815,8 @@ public class MessagePipelineSendRejectionTests
         Exception? observed = null;
         pipeline.SendFailed += (_, e) =>
         {
+            observed = e.Error;                       // set before the counter: the wait below exits on the counter
             Interlocked.Increment(ref failures);
-            observed = e.Error;
         };
 
         int disconnects = 0;

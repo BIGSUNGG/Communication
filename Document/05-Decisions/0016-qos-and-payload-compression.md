@@ -28,7 +28,7 @@ COM-F05·COM-F06(COM L 웨이브2) 요구:
 1. **공개 타입을 새로 만들지 않는다.** 우선순위·범주는 이미 모든 송신에 흐르는 `SendOptions`(ADR 0004)에 `int Priority`(기본 0, 높을수록 급함)와 `string? Category`(기본 null = 무범주)로 붙는다. 큐 정책은 `MessageQueueOptions` 확장이다 — 새 옵션 객체나 정책 인터페이스를 만들지 않는다(YAGNI: 구현 후보가 하나뿐).
 2. **기본값은 현 동작 그대로.** `PriorityLevels = 1`이면 큐는 단일 FIFO이고, `CategoryByteBudgets = null`이면 범주 회계가 아예 돌지 않는다. 옵션을 켠 앱만 동작이 바뀐다 — 기존 사용자의 와이어·지연·할당 변화 0.
 3. **우선순위는 수준 수로 검증한다.** `Priority`가 `0..PriorityLevels-1` 밖이면 `EnqueueAsync`가 `ArgumentOutOfRangeException`으로 즉시 거부한다(기본 1단계에서 `Priority = 1`은 예외 — 조용히 무시하면 앱이 우선순위를 걸었다고 오해한다). 상한 `MaxPriorityLevels = 16`은 수준 배열 할당을 유계로 두기 위함이다.
-4. **역전 방지 규칙은 버스트 방식.** 가장 높은 비어있지 않은 수준에서 `PriorityAntiStarvationBurst`회 연속 서비스하면, 그다음 1건은 가장 낮은 비어있지 않은 수준에서 꺼낸다(그 뒤 카운터 리셋). 굶주림 상한은 `burst + 1`건으로 유계이고, `0`이면 엄격 우선순위(앱이 명시 선택). 라운드로빈 가중치 같은 추가 노브는 요구에 없어 넣지 않았다.
+4. **역전 방지 규칙은 수준 간 라운드로빈(수준 내 FIFO).** 가장 높은 비어있지 않은 수준에서 시작해 아래로 내려가며 수준마다 `PriorityAntiStarvationBurst`건까지 연속 서비스하고, 수준 `0`의 차례는 1건으로 끝나 최고 수준으로 되감긴다(수준 `0`이 비어 있으면 그 위 수준들이 각자 burst건을 채운 뒤 되감긴다). 따라서 어떤 수준이 다른 수준을 기다리는 양은 최대 `(PriorityLevels-1) × burst`건이고, 저우선 메시지는 최악 `(PriorityLevels-1) × burst + 1`번째 dequeue로 나간다 — 2수준이면 종전 문서의 `burst + 1`과 같고, 중간 수준이 있는 3수준 이상에서도 같은 상한이 성립한다. 최고·최저 두 수준만 오가던 종전 구현은 중간 수준을 사실상 무한정 굶주렸다(3수준·burst 2에서 중간 수준 61번째 서비스). `0`이면 라운드로빈 대신 엄격 우선순위(앱이 명시 선택). 가중치 노브는 요구에 없어 넣지 않았다.
 5. **범주 예산은 기존 바이트 예산 회계를 재사용한다.** `MaxPendingBytes`가 이미 "직렬화 → 예약 → 초과 시 격리 → 반납 1회" 경로를 갖고 있으므로(ADR 0014 R5) 같은 경로에 범주별 카운터를 얹는다. 예산 초과는 대기가 아니라 **격리**다(한 범주가 전체 송신을 멈추면 그게 더 큰 장애다). 사유 태그만 `category_budget`으로 구분한다.
 6. **비용은 켠 앱만 낸다.** 범주 예산을 쓰려면 프레임 길이를 미리 알아야 하므로 예산 모드와 동일하게 직렬화가 호출자 스레드로 올라온다. `CategoryByteBudgets`만 켜도 같은 경로를 타는 이유는 하나의 회계 경로를 유지하기 위함이다(두 벌의 예약/반납 코드는 반납 누락 버그를 만든다).
 
@@ -38,7 +38,7 @@ COM-F05·COM-F06(COM L 웨이브2) 요구:
 2. **플래그는 기존 길이 접두사의 최상위 비트.** `LengthPrefixFramer.CompressedFlag = 0x8000_0000`. 길이는 최대 `MaxFrameLength`(64MB)라 최상위 비트가 절대 서지 않으므로 **압축하지 않은 프레임은 3.0.0과 바이트 단위로 동일**하다. 프레임 헤더를 키우지 않고(4B 유지) 별도 매직·버전 협상도 필요 없다. 리더는 `LastFrameCompressed`로 플래그를 노출하고 길이를 마스킹한다.
 3. **알고리즘은 BCL 내장 Brotli, 수준 `Fastest`.** `BrotliStream`은 `netstandard2.1`에 있고(`ZLibStream`은 2.1에 없다 — 이 라이브러리의 최소 TFM이 netstandard2.1이다) 외부 의존이 0이다. `Fastest`를 고른 이유는 게임 트래픽이 지연 민감이어서다 — 압축률은 낮지만 벤치에서 512B 이상이면 대역이 78~99.8% 줄었다.
 4. **임계 512B, 결과가 작을 때만 사용.** 512B 미만은 압축을 **시도조차 하지 않는다**(바이트·CPU 동일). 임계 이상이어도 압축 결과가 원본보다 작지 않으면 원본을 쓴다 — 이미 압축된 바이너리가 커지는 경우를 막는다.
-5. **해제 폭탄은 fail-closed.** 해제는 `MaxDecompressedFrameBytes`(기본 4MB = `DefaultMaxFrameLength`) 예산으로 `ArrayPool` 버퍼를 키우며 하고, 한도에 닿으면 1바이트 프로브로 "정확히 한도"와 "초과"를 구분한다. 초과는 부분 결과를 버리고 `reason=decompression_bomb` + **`DisconnectReason.Error` 단절**이다(세션 유지 후 프레임만 드롭하면 공격자가 반복 시도로 CPU를 태운다). 손상된 Brotli는 `reason=decompression_error`로 같은 처리.
+5. **해제 폭탄은 fail-closed.** 해제는 `MaxDecompressedFrameBytes`(기본 4MB = `DefaultMaxFrameLength`) 예산으로 `ArrayPool` 버퍼를 키우며 하고, 한도에 닿으면 1바이트 프로브로 "정확히 한도"와 "초과"를 구분한다. 비교 대상은 `ArrayPool`이 버킷 단위로 올려 대여한 **배열 길이가 아니라 실제 해제 바이트 수**다 — `Rent(1000)`이 1024짜리를 돌려줘도 한도 1000에서 1001~1024바이트는 거부되고 1000바이트는 수용된다. 초과는 부분 결과를 버리고 `reason=decompression_bomb` + **`DisconnectReason.Error` 단절**이다(세션 유지 후 프레임만 드롭하면 공격자가 반복 시도로 CPU를 태운다). 손상된 Brotli는 `reason=decompression_error`로 같은 처리.
 6. **압축을 끈 피어가 압축 프레임을 받으면 거부.** 플래그 프레임을 못 읽는 구현이 바이트를 그대로 역직렬화하면 조용한 데이터 손상이 되므로 `reason=compression_unexpected` + `Error` 단절. "켠 피어끼리만" 계약을 코드로 강제한다.
 7. **계측은 기존 Meter에 합류.** `communication.compression.sent|received|bytes_saved` 카운터를 추가하고 파이프라인에 `CompressedSendCount`/`DecompressedReceiveCount`를 노출한다.
 
@@ -78,7 +78,7 @@ COM-F05·COM-F06(COM L 웨이브2) 요구:
 ### 비용·한계
 
 - 범주 예산(또는 `MaxPendingBytes`)을 켜면 직렬화가 호출자 스레드로 올라온다(ADR 0014 R5와 동일한 비용).
-- 역전 방지는 **버스트 상한**이지 공정 스케줄링이 아니다 — 저우선 트래픽은 최악 `burst+1`건 지연된다. 가중 공정 큐가 필요하면 별도 ADR.
+- 수준 간 스케줄링은 **라운드로빈 + 버스트 상한**이지 가중 공정 큐가 아니다 — 한 수준의 최악 대기는 `(PriorityLevels-1) × burst + 1`건(2수준이면 `burst+1`)이고 수준별 대역폭 비중은 고정이다. 가중 공정 큐(수준별 가중치·동적 조정)가 필요하면 별도 ADR.
 - 압축은 메시지 하나 단위다(프레임 경계 유지). 배치 전체를 한 번에 압축하면 더 줄지만 수신 측 부분 처리·폭탄 한도 계산이 복잡해진다 — 요구에 없어 넣지 않았다.
 - `IMessageChannel`(RUDP) 경로는 압축 미지원(전송이 자체 프레이밍). DTLS·LiteNetLib 계층 압축은 별개 주제다.
 - 압축 임계·해제 한도는 연결 후 런타임 변경을 지원하지 않는다(파이프라인 생성 시 고정).

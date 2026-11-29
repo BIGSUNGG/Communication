@@ -42,9 +42,9 @@ EOF/오류 → Session.`MarkDisconnected` → `Disconnected` 이벤트. 길이 0
 
 `MessageQueueOptions` — MaxPendingMessages, coalesce 한도, InlineDispatch(Handler 쪽과 연동), FrameTimeout(수신 프레임 완료 마감), MaxFrameLength(프레임 길이 상한), MaxPendingBytes(송신 바이트 예산), MaxPendingReceiveBytes(수신 바이트 예산), InitialReceiveBufferSize, IdleTimeout.
 
-**QoS (2026-11-30, [[../05-Decisions/0016-qos-and-payload-compression|ADR 0016]])** — `PriorityLevels`(기본 1 = 단일 FIFO), `PriorityAntiStarvationBurst`(기본 16), `CategoryByteBudgets`. 우선순위·범주는 `SendOptions.Priority`/`Category`로 온다. 기본값에서는 큐 구현만 수준 배열 1개를 쓰고 동작·할당은 종전과 같다.
+**QoS (2026-11-30, [[../05-Decisions/0016-qos-and-payload-compression|ADR 0016]])** — `PriorityLevels`(기본 1 = 단일 FIFO), `PriorityAntiStarvationBurst`(기본 16), `CategoryByteBudgets`. 우선순위·범주는 `SendOptions.Priority`/`Category`로 온다. 2수준 이상에서는 비어있지 않은 수준을 **라운드로빈**으로 순환한다(최고 → … → 0 → 최고, 수준 내 FIFO, 한 차례 `burst`건·수준 `0`은 1건) — 어떤 수준도 `(PriorityLevels-1)×burst`건 넘게 기다리지 않고, 중간 수준도 굶주리지 않는다. `burst=0`이면 라운드로빈 대신 엄격 우선순위. 기본값에서는 큐 구현만 수준 배열 1개를 쓰고 동작·할당은 종전과 같다.
 
-**페이로드 압축 (2026-11-30, ADR 0016)** — `CompressionEnabled`(기본 false), `CompressionThresholdBytes`(기본 512), `MaxDecompressedFrameBytes`(기본 4MB). 압축은 **전송 계층이 아니라 3단계(Serialize → frame)** 안에서 일어나고, 압축 프레임은 길이 접두사의 최상위 비트(`LengthPrefixFramer.CompressedFlag`)로 표시된다. 수신 3단은 플래그를 보고 4단으로 넘기기 전에 해제한다(한도 초과 → Error 단절). 기본 off에서 프레임 바이트는 종전과 동일하다.
+**페이로드 압축 (2026-11-30, ADR 0016)** — `CompressionEnabled`(기본 false), `CompressionThresholdBytes`(기본 512), `MaxDecompressedFrameBytes`(기본 4MB). 압축은 **전송 계층이 아니라 3단계(Serialize → frame)** 안에서 일어나고, 압축 프레임은 길이 접두사의 최상위 비트(`LengthPrefixFramer.CompressedFlag`)로 표시된다. 수신 3단은 플래그를 보고 4단으로 넘기기 전에 해제한다(실제 해제 바이트 수가 `MaxDecompressedFrameBytes` 초과 → Error 단절). 기본 off에서 프레임 바이트는 종전과 동일하다.
 
 ## Legacy 대비
 

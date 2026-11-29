@@ -168,15 +168,42 @@ public class MessageQueueCompressionTests
         Assert.Equal(1, receiver.DecompressedReceiveCount);
     }
 
-    [Fact]
-    public async Task DecompressionBomb_ClosesTheConnectionAndCountsTheDrop()
+    [Theory]
+    [InlineData(1000, 1000)] // exactly at the limit, in an ArrayPool bucket that rounds up to 1024
+    [InlineData(1024, 1024)] // exactly at a bucket-aligned limit
+    [InlineData(4096, 3000)] // several buckets of growth below the limit
+    public async Task DecompressedFrame_WithinTheLimit_IsAccepted(int limit, int expanded)
+    {
+        FakeByteChannel channel = new();
+        RecordingHandler received = new();
+        using MessagePipeline pipeline = new(
+            channel,
+            new StringConverter(),
+            received,
+            new MessageQueueOptions { CompressionEnabled = true, MaxDecompressedFrameBytes = limit });
+        pipeline.Start();
+
+        channel.Feed(Frame(Brotli(Encoding.UTF8.GetBytes(Payload(expanded))), compressed: true));
+
+        await WaitForAsync(() => received.Messages.Count == 1);
+        Assert.Equal(Payload(expanded), received.Messages[0]);
+        Assert.Equal(1, pipeline.DecompressedReceiveCount);
+        Assert.Equal(0, pipeline.DroppedCount);
+    }
+
+    [Theory]
+    [InlineData(1000, 1001)] // one byte over, yet inside the 1024-byte ArrayPool bucket
+    [InlineData(1000, 1024)] // exactly the bucket size the rent rounds up to
+    [InlineData(1000, 64 * 1024)] // ~1KB on the wire, 64KB expanded
+    [InlineData(4096, 4097)] // one byte over a bucket-aligned limit
+    public async Task DecompressionBomb_ClosesTheConnectionAndCountsTheDrop(int limit, int expanded)
     {
         FakeByteChannel channel = new();
         using MessagePipeline pipeline = new(
             channel,
             new StringConverter(),
             new RecordingHandler(),
-            new MessageQueueOptions { CompressionEnabled = true, MaxDecompressedFrameBytes = 1024 });
+            new MessageQueueOptions { CompressionEnabled = true, MaxDecompressedFrameBytes = limit });
 
         DisconnectReason? reason = null;
         TaskCompletionSource<bool> disconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -187,7 +214,7 @@ public class MessageQueueCompressionTests
         };
         pipeline.Start();
 
-        channel.Feed(Frame(Brotli(new byte[64 * 1024]), compressed: true)); // ~1KB on the wire, 64KB expanded
+        channel.Feed(Frame(Brotli(Encoding.UTF8.GetBytes(Payload(expanded))), compressed: true));
 
         await disconnected.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(DisconnectReason.Error, reason);

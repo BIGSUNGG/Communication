@@ -743,7 +743,11 @@ public sealed class MessagePipeline : IDisposable
             using BrotliStream brotli = new(source, CompressionMode.Decompress, leaveOpen: false);
             while (true)
             {
-                if (written == buffer.Length)
+                // ArrayPool buckets round up (Rent(1000).Length == 1024), so the usable window is the
+                // configured limit, never the rented array length — otherwise an expansion of 1001..1024
+                // bytes would slip past a limit of 1000 without ever hitting the check below.
+                int capacity = Math.Min(buffer.Length, limit);
+                if (written == capacity)
                 {
                     if (written >= limit)
                     {
@@ -766,9 +770,10 @@ public sealed class MessagePipeline : IDisposable
                     Array.Copy(buffer, bigger, written);
                     ArrayPool<byte>.Shared.Return(buffer);
                     buffer = bigger;
+                    continue; // re-measure the new bucket against the limit
                 }
 
-                int read = brotli.Read(buffer.AsSpan(written, buffer.Length - written));
+                int read = brotli.Read(buffer.AsSpan(written, capacity - written));
                 if (read <= 0)
                 {
                     break;
@@ -1320,15 +1325,21 @@ public sealed class MessagePipeline : IDisposable
 
     /// <summary>
     /// Send queue with optional priority levels. <c>levels == 1</c> is a single FIFO queue — exactly the
-    /// pre-existing behavior, no extra allocation and no ordering change. With more levels the highest
-    /// non-empty level is served first, same-level messages stay FIFO, and after <c>burst</c> consecutive
-    /// serves above the lowest non-empty level that lowest level is served once (anti-starvation).
+    /// pre-existing behavior, no extra allocation and no ordering change. With more levels the non-empty
+    /// levels are served round-robin, highest first and wrapping from level <c>0</c> back to the highest,
+    /// with FIFO inside each level. A level keeps its turn for up to <c>burst</c> messages; the turn of the
+    /// lowest level is a single message and closes the cycle, so one cycle is <c>burst</c> messages from each
+    /// level above the lowest plus one from the lowest. Every level therefore waits behind at most
+    /// <c>(levels - 1) * burst</c> messages from the other levels — no level, middle ones included, can be
+    /// starved, and the lowest level keeps the historical <c>burst + 1</c> bound at two levels.
+    /// <c>burst == 0</c> keeps strict priority instead (the highest non-empty level always wins).
     /// </summary>
     private sealed class SendQueue
     {
         private readonly ConcurrentQueue<PendingSend>[] _levels;
         private readonly int _burst;
-        private int _higherStreak; // consecutive serves from a level above the lowest non-empty one
+        private int _cursor; // level whose turn it is in the rotation (starts at the highest)
+        private int _served; // messages served from _cursor's level in this turn
 
         public SendQueue(int levels, int burst)
         {
@@ -1339,6 +1350,7 @@ public sealed class MessagePipeline : IDisposable
             }
 
             _burst = burst;
+            _cursor = levels - 1;
         }
 
         public bool IsEmpty
@@ -1368,33 +1380,60 @@ public sealed class MessagePipeline : IDisposable
 
             while (true)
             {
-                int lowest = -1;
-                int highest = -1;
-                for (int i = 0; i < _levels.Length; i++)
+                int chosen = -1;
+                if (_burst == 0)
                 {
-                    if (_levels[i].IsEmpty)
+                    // Strict priority: the highest non-empty level always wins; lower levels wait by choice.
+                    for (int i = _levels.Length - 1; i >= 0; i--)
                     {
-                        continue;
+                        if (!_levels[i].IsEmpty)
+                        {
+                            chosen = i;
+                            break;
+                        }
                     }
-
-                    if (lowest < 0)
+                }
+                else
+                {
+                    // Round-robin: walk down from the cursor and wrap from the lowest level to the highest.
+                    for (int step = 0; step < _levels.Length; step++)
                     {
-                        lowest = i;
+                        int i = (_cursor - step + _levels.Length) % _levels.Length;
+                        if (!_levels[i].IsEmpty)
+                        {
+                            chosen = i;
+                            break;
+                        }
                     }
-
-                    highest = i;
                 }
 
-                if (highest < 0)
+                if (chosen < 0)
                 {
                     item = default;
                     return false;
                 }
 
-                int chosen = highest > lowest && _burst > 0 && _higherStreak >= _burst ? lowest : highest;
+                if (chosen != _cursor)
+                {
+                    _cursor = chosen;
+                    _served = 0;
+                }
+
                 if (_levels[chosen].TryDequeue(out item))
                 {
-                    _higherStreak = chosen == lowest ? 0 : _higherStreak + 1;
+                    if (_burst > 0)
+                    {
+                        _served++;
+
+                        // The lowest level's single message closes the cycle; a level above it yields after
+                        // its burst. Either way the cursor drops one level and wraps 0 -> highest.
+                        if (_served >= _burst || chosen == 0)
+                        {
+                            _cursor = (chosen - 1 + _levels.Length) % _levels.Length;
+                            _served = 0;
+                        }
+                    }
+
                     return true;
                 }
 
