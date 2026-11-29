@@ -212,6 +212,7 @@ public class MessagePipelineTests
         Assert.Equal(DisconnectReason.Error, reason);
         Assert.NotNull(error);
         Assert.Empty(handler.Messages); // the failed frame's message never reaches the handler
+        Assert.Equal(1, pipeline.DroppedCount);
     }
 
     [Fact]
@@ -574,6 +575,7 @@ public class MessagePipelineTests
         await WaitUntilAsync(() => reason != null);
         Assert.Equal(DisconnectReason.Error, reason);
         Assert.IsType<InvalidDataException>(error);
+        Assert.Equal(1, pipeline.DroppedCount); // a frame the reader rejected is a counted drop, like the message-channel path
     }
 
     [Fact]

@@ -513,7 +513,20 @@ public sealed class MessagePipeline : IDisposable
                     return;
                 }
 
-                object message = _converter.Deserialize(frame.Span);
+                object message;
+                try
+                {
+                    message = _converter.Deserialize(frame.Span);
+                }
+                catch (Exception e)
+                {
+                    // Same accounting and trace as the message-channel conversion (TryDeserializeReceived).
+                    RecordDroppedMessage("deserialize");
+                    Trace.TraceError($"Deserialization failed — message dropped: {e}");
+                    RequestDisconnect(DisconnectReason.Error, e);
+                    return;
+                }
+
                 Interlocked.Increment(ref _receivedCount);
                 CommunicationMetrics.RecordReceived(frame.Length, Transport, SessionId);
                 await DispatchReceivedAsync(message).ConfigureAwait(false);
@@ -524,6 +537,13 @@ public sealed class MessagePipeline : IDisposable
         }
         catch (ObjectDisposedException)
         {
+        }
+        catch (InvalidDataException e)
+        {
+            // Frame rejected by the length-prefix reader (zero/negative length or over MaxFrameLength) —
+            // counted with the same reason the message-channel path uses for over-limit payloads.
+            RecordDroppedMessage("frame_too_large");
+            RequestDisconnect(DisconnectReason.Error, e);
         }
         catch (TimeoutException e)
         {
