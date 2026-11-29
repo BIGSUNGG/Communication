@@ -10,6 +10,18 @@ updated: 2026-11-29
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — COM-F05 QoS 정책 · COM-F06 페이로드 압축 (3.1.0)
+
+COM L 웨이브2 요구 두 건을 **옵트인**으로 넣었다. 두 기능 모두 기본값이 3.0.0 동작 그대로이고(단일 FIFO·무제한 예산·압축 off), 와이어 바이트까지 불변임을 테스트로 고정했다 — 켠 앱만 동작이 바뀐다. 결정 근거·벤치: [[../05-Decisions/0016-qos-and-payload-compression|ADR 0016]].
+
+**COM-F05 — QoS(우선순위·전달 보장).** `SendOptions`에 `Priority`(기본 0, 높을수록 급함)·`Category`(기본 null)를 추가하고 `MessageQueueOptions`에 `PriorityLevels`(기본 1 = 단일 FIFO, 최대 16)·`PriorityAntiStarvationBurst`(기본 16, 0 = 엄격 우선순위)·`CategoryByteBudgets`(`init` 전용)를 확장했다. 새 공개 타입은 없다 — 우선순위·범주는 모든 송신에 이미 흐르는 `SendOptions`에 붙고, 큐 정책은 기존 옵션 타입에 붙었다. 파이프라인 큐는 수준별 `ConcurrentQueue`를 감싼 내부 `SendQueue`로 바뀌어 높은 수준을 먼저 꺼내고 같은 수준은 FIFO를 유지하며, 가장 높은 수준에서 N건 연속 서비스하면 1건을 가장 낮은 수준에서 꺼내 저우선 지연을 `N+1`건으로 유계화한다(역전 방지). `Priority`가 `0..PriorityLevels-1` 밖이면 `EnqueueAsync`가 `ArgumentOutOfRangeException`으로 즉시 거부한다(기본 1단계에서 `Priority=1`도 예외 — 무시하면 앱이 우선순위를 걸었다고 오해한다). 범주 예산은 `MaxPendingBytes`(ADR 0014 R5)의 예약→격리→반납 회계를 그대로 재사용해 범주별 카운터만 더했다: 초과 송신은 대기가 아니라 격리(`SendRejectedException`, `dropped{reason=category_budget}`)이고 예약·반납은 모든 경로에서 정확히 1회다.
+
+**COM-F06 — 페이로드 압축.** 압축을 전송이 아니라 **파이프라인 프레이밍**에 넣었다 — 와이어는 여전히 `[int32 길이][바디]`이고, 압축 프레임은 그 길이의 **최상위 비트**(`LengthPrefixFramer.CompressedFlag`)로 표시된다(유효 길이 ≤ 64MB이라 압축 안 한 프레임에는 이 비트가 설 수 없다). 그래서 기본 off에서 기존 프레임 바이트가 3.0.0과 완전히 같고, 프레임 헤더 크기·매직·핸드셰이크 협상이 늘지 않는다. 알고리즘은 BCL 내장 Brotli(`CompressionLevel.Fastest`) — `netstandard2.1`에 `ZLibStream`이 없고 외부 의존을 늘리지 않기 위함이며, `Fastest`는 지연 민감 게임 트래픽에서 압축률보다 CPU·지연을 우선한 선택이다. `CompressionThresholdBytes`(기본 512) 미만은 **압축을 시도조차 하지 않고**, 임계 이상이어도 결과가 원본보다 작지 않으면 원본을 쓴다. 해제 폭탄은 `MaxDecompressedFrameBytes`(기본 4MB) 예산으로 방어하고 초과 시 부분 결과를 버린 뒤 `reason=decompression_bomb` + `DisconnectReason.Error` 단절(fail-closed) — 손상 스트림 `decompression_error`, 압축을 끈 피어가 플래그 프레임을 받으면 `compression_unexpected`로 같은 처리다. `IMessageChannel`(RUDP) 경로는 파이프라인 프레임 헤더가 없어 옵션을 켜면 생성 시 `ArgumentException`. 계측: `communication.compression.sent|received|bytes_saved`, 파이프라인 카운터 `CompressedSendCount`/`DecompressedReceiveCount`, 리더 `LastFrameCompressed`.
+
+**벤치(ADR 0016 §벤치).** 합성 JSON 페이로드, 와이어 바이트는 `IByteChannel` 계수, 압축 µs는 Brotli 단독 중앙값. 512B에서 대역 **21.7%**, 4KB **2.8%**, 64KB **0.2%**로 줄고 압축 비용은 4.8~14.2µs/메시지다. 64·128·256B는 압축을 시도하지 않아 바이트·CPU 모두 **손해 0** — 임계 512B의 근거다.
+
+**검증.** build 경고 0·오류 0, `dotnet test Communication.sln -c Release --no-build` **333건 전부 통과**(기존 316 + F05 8 + F06 9), `--filter MessageQueue` 3회 연속 32건 실패 0, `git status` clean. 되돌림 프로브: `DefaultOff_WritesTheUncompressedFrameBytesUnchanged`가 압축 off 프레임을 `{5,0,0,0,"hello"}` 바이트로 고정하고, F05 리팩터링 후에도 기존 예산 테스트 15건이 그대로 통과한다. 문서: ADR 0016, Configuration(옵션 6행 + 마이그레이션 표), README, Public-API, Observability, Pipeline, CONTEXT, `skills/communication-shared`·`communication-rudp`, 버전 3.1.0.
+
 ## 2026-11-29 — COM L 웨이브1 리뷰 BLOCK 해소 (F1·F2·F3)
 
 리뷰 `.crew/reviews/lwave1-COM.md`의 BLOCK 3건을 코드·문서 계약 기준으로 닫았다. 동작 변경은 없다 — 코드는 이미 좌표사 결정대로 동작하고(Windows UDS 경로 지원, 피어 UID 옵션은 fail-closed 거부), 문서가 코드와 어긋나던 서술과 검증 공백을 고쳤다.

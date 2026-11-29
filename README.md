@@ -159,6 +159,22 @@ Runnable end-to-end samples live in [`Sandbox/Chat.TCP`](Sandbox/Chat.TCP/) and 
 - **`MessagePipeline.SendFailed`** (`EventHandler<SendFailureEventArgs>`, `args.Error`) reports each isolated outbound message — serialization failure, empty/over-limit payload, or a transport refusal (e.g. the RUDP per-peer reliable queue at its cap). Without it a fire-and-forget `SendAsync` failure is invisible; `SentCount`, `SendFailedCount`, and `DroppedCount` expose the same picture as counters.
 - `SendAndFlushAsync` completes only after the message is on the wire; `SendAsync` is the fire-and-forget queueing path.
 
+### QoS: priority, anti-starvation, category budgets (3.1.0, opt-in)
+
+- **Default is still one FIFO.** `MessageQueueOptions.PriorityLevels` defaults to **1** and `CategoryByteBudgets` to **`null`**, so nothing about queue order, accounting, or allocation changes until you opt in.
+- **Priority** rides on `SendOptions` (the per-send object you already pass): `Priority` (default `0`, higher is more urgent) and `Category` (default `null`). With `PriorityLevels = N` the queue serves the highest non-empty level first and keeps FIFO **within** a level. A `Priority` outside `0..N-1` is refused at enqueue with `ArgumentOutOfRangeException` — a priority the pipeline would silently ignore is worse than a refusal, so raising priority requires raising `PriorityLevels` too (`MaxPriorityLevels` = 16).
+- **No permanent starvation.** `PriorityAntiStarvationBurst` (default **16**) services one message from the *lowest* non-empty level after every N consecutive dequeues from above it, so low-priority traffic waits at most `N+1` messages. `0` opts into strict priority (the low level can starve — an explicit choice, not a default).
+- **Category budgets** (`CategoryByteBudgets`, `init`-only) cap queued bytes per `SendOptions.Category` through the exact same reserve/isolate/release path as `MaxPendingBytes`: an over-budget send is isolated (`SendAndFlushAsync` throws `SendRejectedException`, fire-and-forget drops that one message, session stays connected) and is counted as `communication.messages.dropped{reason=category_budget}`. Uncategorized messages bypass category budgets. Enabling either budget moves serialization to the caller's thread (the byte cost must be known before queueing).
+
+### Payload compression (3.1.0, opt-in)
+
+- `MessageQueueOptions.CompressionEnabled` (default **`false`**) compresses large frame bodies with BCL `BrotliStream` (`CompressionLevel.Fastest`) **in the pipeline**, not in the transport — every byte channel (TCP, IPC, UDS) gets it with no transport change, and `IMessageChannel` transports (RUDP, which frame themselves) refuse the option at construction with `ArgumentException`.
+- **Compression is for the pipeline framing, not the transport:** the flag is the high bit of the existing 4-byte length prefix (`LengthPrefixFramer.CompressedFlag`). Valid lengths stay under 64 MB, so that bit is never set on an uncompressed frame — with compression off the wire bytes are **identical to 3.0.0** (`LengthPrefixFrameReader.LastFrameCompressed` reports the flag).
+- `CompressionThresholdBytes` (default **512**) is a floor: smaller frames are never compressed, so short messages pay **no** CPU and lose **no** bytes. Above it, compression is used only when the result is actually smaller (already-compressed payloads pass through).
+- **Decompression-bomb defense:** `MaxDecompressedFrameBytes` (default **4 MB**, ceiling 64 MB) caps one expanded frame. Exceeding it discards the partial result and closes the session with `DisconnectReason.Error` (`reason=decompression_bomb`); a corrupt stream is `decompression_error`, and a compressed-flagged frame arriving at a pipeline with compression off is `compression_unexpected` — never silently deserialized. Counters: `CompressedSendCount`, `DecompressedReceiveCount`, `communication.compression.sent|received|bytes_saved`.
+- **Wire compatibility is opt-in on both ends:** a compressed frame is only exchanged between peers that both enabled compression. Measured cost/benefit (ADR 0016): at 512 B the wire shrinks to **21.7%**, at 4 KB to **2.8%**, at 64 KB to **0.2%**, for ~5–14 µs of Brotli per message.
+
+
 ### Receive path
 
 - Byte channels: EOF at a frame boundary → `Disconnected(Remote)`; mid-frame EOF or malformed length (≤ 0, over limit) → `Disconnected(Error)`.

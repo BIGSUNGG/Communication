@@ -136,7 +136,11 @@ event EventHandler<DisconnectedEventArgs> Disconnected; // 세션당 1회 + 늦�
 ## SendOptions
 
 ```text
-class SendOptions { }                       // Shared — 빈 마커 클래스
+class SendOptions                           // Shared — 베이스(3.1.0에서 필드 2개 추가)
+{
+    int Priority { get; set; }              // 2026-11-30, 기본 0(낮음) — 높을수록 급함, 0..PriorityLevels-1
+    string? Category { get; set; }          // 2026-11-30, 기본 null(무범주) — CategoryByteBudgets 키
+}
 
 enum RudpDeliveryMethod                     // LiteNetLib DeliveryMethod와 같은 이름·같은 값
 {
@@ -418,8 +422,13 @@ MessagePipeline
     long DroppedCount { get; }
     long PendingMessages { get; }
     long PendingBytes { get; }        // 예산 모드에서만 0이 아니다
+
+    long CompressedSendCount { get; }     // 2026-11-30 — 압축해서 내보낸 프레임 수(CompressionEnabled 시)
+    long DecompressedReceiveCount { get; } // 2026-11-30 — 압축을 풀어 전달한 프레임 수
 }
 ```
+
+`LengthPrefixFrameReader.LastFrameCompressed`(bool)는 방금 읽은 프레임이 압축 플래그를 갖고 있었는지 노출한다 — 커스텀 수신 경로·진단용이며 길이는 플래그를 마스킹한 값이다.
 
 ## 관련
 

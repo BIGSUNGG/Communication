@@ -23,7 +23,7 @@ updated: 2026-11-29
 | `communication.messages.sent` | Counter&lt;long&gt; | `{message}` | transport, session_id | 송신 완료(채널 write 성공 기준 — 큐 적재 아님) |
 | `communication.messages.received` | Counter&lt;long&gt; | `{message}` | transport, session_id | 수신 디스패치 성공(역직렬화까지 성공) |
 | `communication.messages.send_failed` | Counter&lt;long&gt; | `{message}` | transport, session_id | 송신 격리(직렬화 실패·프레임 위반·전송 거절·예산 거절) |
-| `communication.messages.dropped` | Counter&lt;long&gt; | `{message}` | transport, session_id, reason | 수신/송신 드롭. `reason` 값: `frame_too_large`, `flow_control`, `deserialize`, `budget` |
+| `communication.messages.dropped` | Counter&lt;long&gt; | `{message}` | transport, session_id, reason | 수신/송신 드롭. `reason` 값: `frame_too_large`, `flow_control`, `deserialize`, `budget`, `category_budget`(2026-11-30, 범주 바이트 예산), `compression_unexpected`(압축을 끈 파이프라인이 플래그 프레임 수신), `decompression_bomb`(해제 한도 초과), `decompression_error`(손상된 압축 스트림) |
 | `communication.payload.bytes_sent` | Counter&lt;long&gt; | `By` | transport, session_id | 채널로 나간 페이로드 바이트(프리픽스 제외) |
 | `communication.payload.bytes_received` | Counter&lt;long&gt; | `By` | transport, session_id | 채널에서 들어온 페이로드 바이트(프리픽스 제외) |
 | `communication.connect.attempts` | Counter&lt;long&gt; | `{attempt}` | transport | `ConnectAsync` 호출 1건당 1회(성공·실패 무관) |
@@ -34,6 +34,9 @@ updated: 2026-11-29
 | `communication.queue.pending_bytes` | UpDownCounter&lt;long&gt; | `By` | transport, session_id, direction | 큐 점유 바이트. `direction=send`은 **예산 모드에서만**(`MaxPendingBytes` 설정 시) 값이 있다 — [[../03-Reference/Configuration|Configuration]] |
 | `communication.handshake.duration` | Histogram&lt;double&gt; | `ms` | transport | TLS(TCP)·DTLS(RUDP) 핸드셰이크 소요(성공·실패 모두 기록) |
 | `communication.send.duration` | Histogram&lt;double&gt; | `ms` | transport, session_id | 채널 write 1회(바이트 채널은 코얼레스 배치 1회) 소요 |
+| `communication.compression.sent` | Counter&lt;long&gt; | `{message}` | transport, session_id | **신규(2026-11-30)** — 압축해서 내보낸 프레임 수(임계 미만·결과가 더 크면 압축하지 않으므로 미계상) |
+| `communication.compression.received` | Counter&lt;long&gt; | `{message}` | transport, session_id | **신규(2026-11-30)** — 압축을 풀어 역직렬화까지 성공한 프레임 수 |
+| `communication.compression.bytes_saved` | Counter&lt;long&gt; | `By` | transport, session_id | **신규(2026-11-30)** — 압축으로 줄어든 바이트(원본 − 압축 길이, 프레임당 1회) |
 
 `communication.messages.dropped{reason=frame_too_large}`는 **프레임 길이 거절 전부**를 뜻한다 — 길이 접두가 0·음수인 경우와 `MaxFrameLength` 초과가 같은 값으로 계상된다(바이트 스트림·메시지 채널 경로 동일, `reason` 값 집합 불변).
 

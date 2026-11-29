@@ -23,6 +23,27 @@ updated: 2026-11-29
 | `MaxFrameLength` | 단일 프레임 길이 상한(바이트). 초과 프레임은 송신에서 **격리**(해당 항목만 플러시 예외), 수신에서 **거부**(`Error` 단절) — **메시지 단위 채널(RUDP) 수신에도 동일 적용**(LiteNetLib 재조립 자체 상한 ≒90MB라 역직렬화 전 거부). 절대 상한 `LengthPrefixFramer.MaxFrameLength`(64MB) — 초과 값은 설정 시 거부. 필요 시 앱이 상향 | `4MB` |
 | `IdleTimeout` | **신규(2026-11-10)** — 바이트 스트림의 **절대 침묵 마감**. 이 시간 동안 바이트가 하나도 도착하지 않으면 `DisconnectReason.Timeout` 단절. `FrameTimeout`(이미 시작된 프레임만 측정)의 짝이며, 연결만 맺고 아무것도 보내지 않는 침묵 연결 점유를 회수한다. `null`/`TimeSpan.Zero` 비활성 — **기본이 옵트인인 이유**: 정당하게 유휴한 세션(로그인 화면·일시정지 클라이언트)을 라이브러리가 끊으면 안 되므로, 켤 때는 앱 하트비트와 함께 켠다 | `null`(옵트인) |
 | `InitialReceiveBufferSize` | **신규(2026-11-10)** — 연결당 수신 버퍼 초기 크기(바이트). 실제 누적 바이트만큼 `MaxFrameLength`까지 성장하고, 큰 프레임 처리 후 다시 축소되며, Dispose 시 `ArrayPool`로 반납된다. 이전 구현은 연결당 64KB를 선할당했다 | `16384`(16KB) |
+| `PriorityLevels` | **신규(2026-11-30, COM-F05)** — 송신 큐 우선순위 수준 수(`SendOptions.Priority`의 상한+1). `1`이면 **단일 FIFO(3.0.0 동작)**. 2 이상이면 수준별 큐에서 높은 우선순위를 먼저 꺼내고 같은 수준끼리는 FIFO를 유지한다. 1~`MaxPriorityLevels`(16)만 허용, 밖이면 `ArgumentOutOfRangeException`. `SendOptions.Priority`가 `0..PriorityLevels-1` 밖이면 **송신이 즉시 거부**된다(기본 1단계에서 `Priority=1`은 예외 — 조용히 무시하지 않는다) | `1`(FIFO) |
+| `PriorityAntiStarvationBurst` | **신규(2026-11-30, COM-F05)** — 역전 방지 버스트. 가장 높은 비어있지 않은 수준에서 N건 연속 서비스 후 1건은 **가장 낮은 비어있지 않은 수준**에서 꺼낸다(저우선 최악 지연 `N+1`건). `0`이면 엄격 우선순위(저우선 굶주림 허용). 음수 거부. `PriorityLevels=1`이면 무의미 | `16` |
+| `CategoryByteBudgets` | **신규(2026-11-30, COM-F05)** — `SendOptions.Category`별 송신 큐 **바이트 예산**(`{ "범주": 바이트 }`). `MaxPendingBytes`와 같은 회계·격리 경로를 쓴다: 예산을 넘기는 송신은 대기하지 않고 격리(`SendRejectedException`, 사유 `category_budget`), 예약·반납은 모든 경로에서 정확히 1회. 무범주(`Category=null`) 메시지는 범주 예산에 걸리지 않는다. 빈 키·0 이하 값 거부, 빈 사전은 null과 동일. `init` 전용. **비용**: 켜면 직렬화가 호출자 스레드로 올라온다(`MaxPendingBytes`와 동일) | `null`(무제한) |
+| `CompressionEnabled` | **신규(2026-11-30, COM-F06)** — 페이로드 압축(Brotli `Fastest`) 옵트인. 바이트 채널 프레임의 **길이 접두사 최상위 비트**로 표시되어 압축 프레임은 **켠 피어끼리만** 교환된다. 기본 off에서 프레임 바이트는 3.0.0과 **완전히 동일**하다. `IMessageChannel`(RUDP) 경로는 파이프라인 프레임 헤더가 없어 생성 시 `ArgumentException` | `false` |
+| `CompressionThresholdBytes` | **신규(2026-11-30, COM-F06)** — 이 길이(프레임 바디 바이트) **미만은 압축을 시도하지 않는다**. 0 이하 거부. 근거: 벤치에서 512B까지는 이득이 미미하고 CPU만 소모(ADR 0016) | `512` |
+| `MaxDecompressedFrameBytes` | **신규(2026-11-30, COM-F06)** — 압축 프레임 **1건의 해제 상한**(폭탄 방어). 초과 시 부분 결과를 버리고 `reason=decompression_bomb` + `DisconnectReason.Error` **단절**(fail-closed). 손상 스트림은 `decompression_error`, 압축을 끈 파이프라인이 플래그 프레임을 받으면 `compression_unexpected`. 1~`LengthPrefixFramer.MaxFrameLength`(64MB)만 허용 | `4MB`(`DefaultMaxFrameLength`) |
+
+## 3.1.0 마이그레이션·기본값 (QoS·압축)
+
+**마이그레이션 없음** — 새 옵션 6개가 모두 3.0.0 동작을 그대로 재현하는 기본값을 갖고, 압축은 와이어 바이트까지 불변이다. [[../05-Decisions/0016-qos-and-payload-compression|ADR 0016]].
+
+| 옵션 | 기본값 | 3.0.0과 다른가? | 켜면 달라지는 것 |
+| ------ | ------ | --- | --- |
+| `PriorityLevels` | `1` | 아니오(단일 FIFO 유지) | 2 이상: 수준별 큐 + 높은 우선순위 선행 |
+| `PriorityAntiStarvationBurst` | `16` | 아니오(`PriorityLevels=1`이면 무의미) | 저우선 최악 지연을 `N+1`건으로 유계화 |
+| `CategoryByteBudgets` | `null` | 아니오(회계 경로 미진입) | 범주별 송신 큐 바이트 예산 + 격리 |
+| `CompressionEnabled` | `false` | 아니오(프레임 바이트 동일) | 임계 이상 프레임 Brotli 압축 |
+| `CompressionThresholdBytes` | `512` | 아니오(압축 off면 미사용) | 미만은 압축 시도 안 함(CPU·바이트 손해 0) |
+| `MaxDecompressedFrameBytes` | `4MB` | 아니오(압축 off면 미사용) | 해제 폭탄 한도, 초과 시 `Error` 단절 |
+
+**호환성 계약** — (1) 압축은 **양쪽 다 켜야** 한다: 압축 프레임은 길이 접두사 최상위 비트로 표시되므로, 압축을 끈 피어는 그 프레임을 `compression_unexpected`로 거부하고 `Error` 단절한다(조용한 쓰레기 데이터 없음). (2) `SendOptions.Priority`는 **기본 1단계에서 0이 아니면 거부**된다 — 우선순위를 쓰려면 `PriorityLevels`도 같이 올린다. (3) 범주·총 바이트 예산을 켜면 직렬화 스레드가 호출자 쪽으로 올라온다(`MaxPendingBytes`와 동일한 비용).
 
 ## NoDelay (TCP)
 
