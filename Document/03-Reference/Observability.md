@@ -35,6 +35,8 @@ updated: 2026-11-29
 | `communication.handshake.duration` | Histogram&lt;double&gt; | `ms` | transport | TLS(TCP)·DTLS(RUDP) 핸드셰이크 소요(성공·실패 모두 기록) |
 | `communication.send.duration` | Histogram&lt;double&gt; | `ms` | transport, session_id | 채널 write 1회(바이트 채널은 코얼레스 배치 1회) 소요 |
 
+`communication.messages.dropped{reason=frame_too_large}`는 **프레임 길이 거절 전부**를 뜻한다 — 길이 접두가 0·음수인 경우와 `MaxFrameLength` 초과가 같은 값으로 계상된다(바이트 스트림·메시지 채널 경로 동일, `reason` 값 집합 불변).
+
 `ActivitySource`는 아직 span을 만들지 않는다(핸드셰이크 구간은 히스토그램으로만 기록). 이름·버전 계약만 고정해 두었으므로, 소비자는 `ActivityListener`로 `Communication` 소스를 미리 등록해도 안전하다.
 
 ## 태그 규칙
