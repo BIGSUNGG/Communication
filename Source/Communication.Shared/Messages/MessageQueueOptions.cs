@@ -19,6 +19,8 @@ public sealed class MessageQueueOptions
     private int _priorityLevels = 1;
     private int _priorityAntiStarvationBurst = 16;
     private IReadOnlyDictionary<string, long>? _categoryByteBudgets;
+    private int _compressionThresholdBytes = 512;
+    private int _maxDecompressedFrameBytes = DefaultMaxFrameLength;
 
     /// <summary>
     /// Backpressure cap for the send queue. When the cap is reached, sends await asynchronously
@@ -314,6 +316,67 @@ public sealed class MessageQueueOptions
             }
 
             _categoryByteBudgets = copy.Count == 0 ? null : copy;
+        }
+    }
+
+    /// <summary>
+    /// Compresses payloads before they hit the wire (Brotli) — <b>off by default</b>. Only turns on a
+    /// connection when <b>both</b> peers enable it: two peers must agree on the framing, and the default
+    /// wire bytes stay byte-for-byte identical to 3.0.0 while this is off.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Wire:</b> a compressed payload sets the high bit of the 4-byte length prefix
+    /// (<see cref="Framing.LengthPrefixFramer.CompressedFlag"/>). Valid lengths are at most 64MB, so that bit is
+    /// never set on an uncompressed frame.
+    /// </para>
+    /// <para>
+    /// <b>Where:</b> compression lives in the pipeline, not the transport — the frame is still
+    /// <c>length + payload</c>, so the transport sees ordinary bytes. Message-channel transports (RUDP) have no
+    /// length prefix and therefore cannot use it.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentException">The pipeline uses a message channel.</exception>
+    public bool CompressionEnabled { get; set; }
+
+    /// <summary>
+    /// Smallest serialized payload that is compressed, in bytes (default 512). Below it the frame is sent
+    /// raw: Brotli needs some input to pay for its own header, so compressing small payloads costs CPU and
+    /// usually bytes.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not positive.</exception>
+    public int CompressionThresholdBytes
+    {
+        get => _compressionThresholdBytes;
+        set
+        {
+            if (value <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value, "The compression threshold must be positive.");
+            }
+
+            _compressionThresholdBytes = value;
+        }
+    }
+
+    /// <summary>
+    /// Ceiling on a single decompressed frame (default <see cref="DefaultMaxFrameLength"/>, 4MB). A compressed
+    /// frame may claim far more bytes than it occupies, so the receive side stops growing at this size and
+    /// closes the session instead of letting a decompression bomb exhaust memory.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not in 1..<see cref="Framing.LengthPrefixFramer.MaxFrameLength"/>.</exception>
+    public int MaxDecompressedFrameBytes
+    {
+        get => _maxDecompressedFrameBytes;
+        set
+        {
+            if (value <= 0 || value > Framing.LengthPrefixFramer.MaxFrameLength)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(value), value, $"The decompressed frame limit must be in 1..{Framing.LengthPrefixFramer.MaxFrameLength}.");
+            }
+
+            _maxDecompressedFrameBytes = value;
         }
     }
 }

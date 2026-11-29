@@ -20,6 +20,13 @@ public static class LengthPrefixFramer
     /// </summary>
     public const int MaxFrameLength = 64 * 1024 * 1024;
 
+    /// <summary>
+    /// High bit of the length field: the payload is Brotli-compressed. Valid lengths are at most
+    /// <see cref="MaxFrameLength"/>, so this bit is never set on an uncompressed frame — a peer that leaves
+    /// compression off sees the exact same bytes as before it existed.
+    /// </summary>
+    public const int CompressedFlag = unchecked((int)0x8000_0000);
+
     /// <summary>Writes a length prefix + payload into <paramref name="destination"/>.</summary>
     public static void WriteFrame(IBufferWriter<byte> destination, ReadOnlySpan<byte> payload)
     {

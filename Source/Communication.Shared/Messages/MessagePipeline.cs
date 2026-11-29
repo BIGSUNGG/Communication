@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Threading;
 using System.Threading.Tasks;
 using Communication.Shared.Channels;
@@ -33,6 +34,12 @@ public sealed class MessagePipeline : IDisposable
     private readonly int _priorityLevels;
     private readonly Dictionary<string, CategoryBudget>? _categoryBudgets;
     private readonly bool _budgetMode; // the message size must be known before enqueueing
+    private readonly bool _compressionEnabled;
+    private readonly int _compressionThreshold;
+    private readonly int _maxDecompressedFrameBytes;
+    private readonly PooledBufferWriter _sendScratch = new();     // compression staging when the payload was not serialized at enqueue
+    private readonly PooledBufferWriter _compressedScratch = new(); // compressed output, reused by the send thread
+    private readonly BufferWriterStream _compressedSink;            // Brotli writes into _compressedScratch through this
     private readonly ConcurrentQueue<object> _receiveQueue = new();
     private readonly SignalGate _sendGate = new();
     private readonly SignalGate _dispatchGate = new();
@@ -48,6 +55,8 @@ public sealed class MessagePipeline : IDisposable
     private long _sendFailedCount;
     private long _droppedCount;
     private long _receivedCount;
+    private long _compressedSendCount;
+    private long _decompressedReceiveCount;
     private long _pendingSendBytes;    // serialized bytes reserved by MaxPendingBytes — always 0 when the budget is unset
     private int _pendingSendMessages;  // queued but not yet written or isolated — basis for the pending_messages gauge
     private long _pendingReceiveBytes; // bytes held in the dispatch queue — the byte counterpart of MaxPendingMessages
@@ -65,6 +74,10 @@ public sealed class MessagePipeline : IDisposable
         _priorityLevels = _options.PriorityLevels;
         _categoryBudgets = BuildCategoryBudgets(_options.CategoryByteBudgets);
         _budgetMode = _options.MaxPendingBytes is not null || _categoryBudgets is not null;
+        _compressionEnabled = _options.CompressionEnabled;
+        _compressionThreshold = _options.CompressionThresholdBytes;
+        _maxDecompressedFrameBytes = _options.MaxDecompressedFrameBytes;
+        _compressedSink = new BufferWriterStream(_compressedScratch);
         _frameReader = new LengthPrefixFrameReader(channel, _options.FrameTimeout, _options.MaxFrameLength, _options.InitialReceiveBufferSize, _options.IdleTimeout);
     }
 
@@ -81,6 +94,19 @@ public sealed class MessagePipeline : IDisposable
         _priorityLevels = _options.PriorityLevels;
         _categoryBudgets = BuildCategoryBudgets(_options.CategoryByteBudgets);
         _budgetMode = _options.MaxPendingBytes is not null || _categoryBudgets is not null;
+        _compressionEnabled = _options.CompressionEnabled;
+        _compressionThreshold = _options.CompressionThresholdBytes;
+        _maxDecompressedFrameBytes = _options.MaxDecompressedFrameBytes;
+        _compressedSink = new BufferWriterStream(_compressedScratch);
+
+        // A message channel has no length prefix, so there is nowhere to carry the compressed flag —
+        // silently sending raw bytes would look like compression was on. Refuse the configuration instead.
+        if (_compressionEnabled)
+        {
+            throw new ArgumentException(
+                "Payload compression needs the byte-stream framing (length prefix) — it cannot be enabled on a message-channel pipeline such as RUDP.",
+                nameof(options));
+        }
     }
 
     /// <summary>Raised at most once when the receive loop or a channel error detects a disconnect. No reconnection is attempted.</summary>
@@ -111,6 +137,12 @@ public sealed class MessagePipeline : IDisposable
 
     /// <summary>Messages deserialized and dispatched to the handler (both receive paths).</summary>
     public long ReceivedCount => Interlocked.Read(ref _receivedCount);
+
+    /// <summary>Payloads sent compressed (compression enabled, result smaller, at or above the threshold).</summary>
+    public long CompressedSendCount => Interlocked.Read(ref _compressedSendCount);
+
+    /// <summary>Compressed payloads decompressed before deserialization.</summary>
+    public long DecompressedReceiveCount => Interlocked.Read(ref _decompressedReceiveCount);
 
     /// <summary>Messages queued for sending but not yet written to the transport or isolated.</summary>
     public long PendingMessages => Volatile.Read(ref _pendingSendMessages);
@@ -358,7 +390,12 @@ public sealed class MessagePipeline : IDisposable
                 writer.Advance(LengthPrefixFramer.HeaderSize);
 
                 int payloadLength;
-                if (item.Payload is { } prepared)
+                bool compressed = false;
+                if (_compressionEnabled)
+                {
+                    payloadLength = AppendCompressiblePayload(writer, item, out compressed);
+                }
+                else if (item.Payload is { } prepared)
                 {
                     // Budget mode — serialized at enqueue time (the byte cost must be known before the
                     // message can enter the queue), so only a copy is left here.
@@ -373,7 +410,9 @@ public sealed class MessagePipeline : IDisposable
                 }
 
                 ValidatePayloadLength(payloadLength);
-                BinaryPrimitives.WriteInt32LittleEndian(writer.GetWritableSpan().Slice(frameStart), payloadLength);
+                BinaryPrimitives.WriteInt32LittleEndian(
+                    writer.GetWritableSpan().Slice(frameStart),
+                    compressed ? payloadLength | LengthPrefixFramer.CompressedFlag : payloadLength);
             }
             catch (Exception e)
             {
@@ -558,9 +597,34 @@ public sealed class MessagePipeline : IDisposable
                 }
 
                 object message;
+                bool compressed = _frameReader.LastFrameCompressed;
                 try
                 {
-                    message = _converter.Deserialize(frame.Span);
+                    if (!compressed)
+                    {
+                        message = _converter.Deserialize(frame.Span);
+                    }
+                    else if (!_compressionEnabled)
+                    {
+                        // A flagged frame from a peer that never negotiated compression is a protocol
+                        // error: forwarding its bytes to the converter would misread them.
+                        RecordDroppedMessage("compression_unexpected");
+                        RequestDisconnect(DisconnectReason.Error,
+                            new InvalidDataException("Received a compressed frame while payload compression is disabled."));
+                        return;
+                    }
+                    else if (!TryDecompress(frame, out message, out bool bomb, out Exception? decompressionError))
+                    {
+                        // Fail closed: an over-limit or malformed frame is never partially processed.
+                        RecordDroppedMessage(bomb ? "decompression_bomb" : "decompression_error");
+                        RequestDisconnect(DisconnectReason.Error, decompressionError);
+                        return;
+                    }
+                    else
+                    {
+                        Interlocked.Increment(ref _decompressedReceiveCount);
+                        CommunicationMetrics.RecordDecompressed(Transport, SessionId);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -598,6 +662,133 @@ public sealed class MessagePipeline : IDisposable
         catch (Exception e)
         {
             RequestDisconnect(DisconnectReason.Error, e);
+        }
+    }
+
+    /// <summary>
+    /// Appends one frame payload, compressing it when it reaches the threshold and actually shrinks.
+    /// </summary>
+    /// <returns>The payload length written after the header.</returns>
+    private int AppendCompressiblePayload(PooledBufferWriter writer, PendingSend item, out bool compressed)
+    {
+        ReadOnlyMemory<byte> raw;
+        if (item.Payload is { } prepared)
+        {
+            raw = prepared.AsMemory(0, item.PayloadBytes);
+        }
+        else
+        {
+            // The threshold decision needs the size before anything reaches the frame, so stage once.
+            _sendScratch.Clear();
+            _converter.Serialize(item.Message, _sendScratch);
+            raw = _sendScratch.WrittenMemory;
+        }
+
+        ValidatePayloadLength(raw.Length);
+        compressed = false;
+        if (raw.Length >= _compressionThreshold && TryCompress(raw, out int compressedLength) && compressedLength < raw.Length)
+        {
+            _compressedScratch.WrittenSpan.CopyTo(writer.GetSpan(compressedLength));
+            writer.Advance(compressedLength);
+            compressed = true;
+            Interlocked.Increment(ref _compressedSendCount);
+            CommunicationMetrics.RecordCompressed(raw.Length, compressedLength, Transport, SessionId);
+            return compressedLength;
+        }
+
+        raw.Span.CopyTo(writer.GetSpan(raw.Length));
+        writer.Advance(raw.Length);
+        return raw.Length;
+    }
+
+    /// <summary>Compresses <paramref name="raw"/> into <see cref="_compressedScratch"/>; a failure falls back to void.</summary>
+    private bool TryCompress(ReadOnlyMemory<byte> raw, out int length)
+    {
+        length = 0;
+        _compressedScratch.Clear();
+        try
+        {
+            // Brotli at Fastest: the BCL codec that exists on netstandard2.1 (ZLibStream arrived in
+            // .NET 6) and, at this level, cheap enough that a 512-byte payload still pays off.
+            using (BrotliStream brotli = new(_compressedSink, CompressionLevel.Fastest, leaveOpen: true))
+            {
+                brotli.Write(raw.Span);
+            }
+
+            length = _compressedScratch.WrittenCount;
+            return length > 0;
+        }
+        catch (Exception e)
+        {
+            // Compression must never fail a send — the raw payload still goes out.
+            Trace.TraceError($"Payload compression failed — sending uncompressed: {e}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Decompresses one frame into a pooled buffer bounded by <see cref="MessageQueueOptions.MaxDecompressedFrameBytes"/>.
+    /// </summary>
+    private bool TryDecompress(ReadOnlyMemory<byte> frame, out object message, out bool bomb, out Exception? error)
+    {
+        message = null!;
+        bomb = false;
+        error = null;
+        int limit = _maxDecompressedFrameBytes;
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(Math.Min(Math.Max(frame.Length * 2, 1024), limit));
+        int written = 0;
+        try
+        {
+            ReadOnlyMemoryStream source = new(frame);
+            using BrotliStream brotli = new(source, CompressionMode.Decompress, leaveOpen: false);
+            while (true)
+            {
+                if (written == buffer.Length)
+                {
+                    if (written >= limit)
+                    {
+                        // Probe instead of assuming: a frame that expands to exactly the limit is
+                        // legitimate, anything beyond it is a bomb.
+                        Span<byte> probe = stackalloc byte[1];
+                        if (brotli.Read(probe) > 0)
+                        {
+                            bomb = true;
+                            error = new InvalidDataException(
+                                $"A compressed frame expands beyond the limit of {limit} bytes.");
+                            return false;
+                        }
+
+                        break;
+                    }
+
+                    int grown = (int)Math.Min((long)buffer.Length * 2, limit);
+                    byte[] bigger = ArrayPool<byte>.Shared.Rent(grown);
+                    Array.Copy(buffer, bigger, written);
+                    ArrayPool<byte>.Shared.Return(buffer);
+                    buffer = bigger;
+                }
+
+                int read = brotli.Read(buffer.AsSpan(written, buffer.Length - written));
+                if (read <= 0)
+                {
+                    break;
+                }
+
+                written += read;
+            }
+
+            // The converter contract is span-in, no retention — the array goes back to the pool below.
+            message = _converter.Deserialize(new ReadOnlySpan<byte>(buffer, 0, written));
+            return true;
+        }
+        catch (Exception e)
+        {
+            error = e;
+            return false;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 

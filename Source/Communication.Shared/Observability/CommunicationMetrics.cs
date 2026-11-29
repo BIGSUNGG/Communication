@@ -77,6 +77,15 @@ public static class CommunicationMetrics
     private static readonly Counter<long> PayloadBytesReceived = Source.CreateCounter<long>(
         "communication.payload.bytes_received", "By", "Received payload bytes before deserialization.");
 
+    private static readonly Counter<long> PayloadsCompressed = Source.CreateCounter<long>(
+        "communication.compression.sent", "{message}", "Payloads sent Brotli-compressed (compression on and the result was smaller).");
+
+    private static readonly Counter<long> PayloadsDecompressed = Source.CreateCounter<long>(
+        "communication.compression.received", "{message}", "Compressed payloads decompressed before deserialization.");
+
+    private static readonly Counter<long> PayloadBytesSaved = Source.CreateCounter<long>(
+        "communication.compression.bytes_saved", "By", "Wire bytes avoided by compressing instead of sending the raw payload.");
+
     private static readonly Counter<long> ConnectAttempts = Source.CreateCounter<long>(
         "communication.connect.attempts", "{attempt}", "Outbound connect attempts (one per connector call).");
 
@@ -145,6 +154,29 @@ public static class CommunicationMetrics
         if (MessagesSendFailed.Enabled)
         {
             MessagesSendFailed.Add(1, SessionTags(transport, sessionId));
+        }
+    }
+
+    /// <summary>Records one payload sent compressed, and the raw bytes the compression avoided.</summary>
+    public static void RecordCompressed(long rawBytes, long compressedBytes, string? transport, string? sessionId)
+    {
+        if (PayloadsCompressed.Enabled)
+        {
+            PayloadsCompressed.Add(1, SessionTags(transport, sessionId));
+        }
+
+        if (rawBytes > compressedBytes && PayloadBytesSaved.Enabled)
+        {
+            PayloadBytesSaved.Add(rawBytes - compressedBytes, SessionTags(transport, sessionId));
+        }
+    }
+
+    /// <summary>Records one payload decompressed before deserialization.</summary>
+    public static void RecordDecompressed(string? transport, string? sessionId)
+    {
+        if (PayloadsDecompressed.Enabled)
+        {
+            PayloadsDecompressed.Add(1, SessionTags(transport, sessionId));
         }
     }
 

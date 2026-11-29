@@ -58,6 +58,12 @@ public sealed class LengthPrefixFrameReader : IDisposable
     private int _released;                 // 1 once the owned resources were handed back (Dispose or the owning in-flight read)
     private const int ShrinkHysteresisFrames = 8;
     private int _readsInFlight;
+
+    /// <summary>
+    /// Whether the frame returned by the last <see cref="ReadFrameAsync"/> carried the compression bit in
+    /// its length prefix. Read it immediately after the call — the next read overwrites it.
+    /// </summary>
+    public bool LastFrameCompressed { get; private set; }
     private int _disposed;
 
     // One CancellationTokenSource per reader, reused across frames (R30) instead of a linked source
@@ -144,7 +150,9 @@ public sealed class LengthPrefixFrameReader : IDisposable
                     int buffered = _end - _offset; // unprocessed (not yet consumed) bytes
                     if (buffered >= LengthPrefixFramer.HeaderSize)
                     {
-                        int length = BinaryPrimitives.ReadInt32LittleEndian(_buffer.AsSpan(_offset, LengthPrefixFramer.HeaderSize));
+                        int header = BinaryPrimitives.ReadInt32LittleEndian(_buffer.AsSpan(_offset, LengthPrefixFramer.HeaderSize));
+                        LastFrameCompressed = (header & LengthPrefixFramer.CompressedFlag) != 0;
+                        int length = header & ~LengthPrefixFramer.CompressedFlag;
                         if (length <= 0)
                         {
                             throw new InvalidDataException($"Invalid frame length: {length}");
