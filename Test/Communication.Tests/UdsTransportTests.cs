@@ -1,0 +1,403 @@
+using System.Runtime.InteropServices;
+using Communication.IPC.Stream;
+using Communication.Shared.Channels;
+using Communication.Shared.Connection;
+using Communication.Shared.Messages;
+using Communication.Shared.Sessions;
+using Xunit;
+
+namespace Communication.Tests;
+
+/// <summary>
+/// Unix-domain-socket transport loopback tests. Same collection as the other real-I/O tests to avoid
+/// parallel-run interference. File-permission and peer-credential checks are Unix-only: Windows
+/// AF_UNIX has neither, so those tests return there (the platform note is documented on the types).
+/// </summary>
+[Collection("network-loopback")]
+public class UdsTransportTests
+{
+    private static string NewSocketPath() =>
+        // Short path — sun_path is at most 108 bytes and the user temp directory is already long.
+        Path.Combine(Path.GetTempPath(), "dsc-" + Guid.NewGuid().ToString("N").Substring(0, 12) + ".sock");
+
+    private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan? timeout = null)
+    {
+        DateTime deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(10));
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline)
+            {
+                throw new TimeoutException("The condition was not satisfied in time.");
+            }
+
+            await Task.Delay(10);
+        }
+    }
+
+    private sealed class EchoHandler : MessageHandler
+    {
+        private readonly List<object> _received = new();
+
+        public EchoHandler(ISession session)
+            : base(session)
+        {
+            Register<string>(OnMessage);
+        }
+
+        public int ReceivedCount
+        {
+            get
+            {
+                lock (_received)
+                {
+                    return _received.Count;
+                }
+            }
+        }
+
+        public IReadOnlyList<object> Messages
+        {
+            get
+            {
+                lock (_received)
+                {
+                    return _received.ToList();
+                }
+            }
+        }
+
+        private void OnMessage(string message)
+        {
+            lock (_received)
+            {
+                _received.Add(message);
+            }
+
+            if (message == "ping")
+            {
+                _ = Session.SendAsync("pong");
+            }
+        }
+    }
+
+    /// <summary>Mirrors every message — the large-frame path must survive the round trip unchanged.</summary>
+    private sealed class MirrorHandler : MessageHandler
+    {
+        public MirrorHandler(ISession session)
+            : base(session)
+        {
+            Register<string>(message => _ = Session.SendAsync(message));
+        }
+    }
+
+    [Fact]
+    public async Task Uds_EchoRoundtrip_DisconnectPropagates()
+    {
+        string socketPath = NewSocketPath();
+        try
+        {
+            using var listener = new UdsListener(socketPath);
+            IpcSession? serverSession = null;
+            EchoHandler? serverHandler = null;
+            var serverDisconnected = new TaskCompletionSource<DisconnectReason>(TaskCreationOptions.RunContinuationsAsynchronously);
+            listener.Accepted += channel =>
+                serverSession = new IpcSession(channel, new StringConverter(), session =>
+                {
+                    EchoHandler handler = new(session);
+                    serverHandler = handler;
+                    session.Disconnected += (_, e) => serverDisconnected.TrySetResult(e.Reason);
+                    return handler;
+                });
+            listener.Start();
+
+            var connector = new UdsConnector();
+            Assert.True(await connector.ConnectAsync(socketPath));
+            Assert.NotNull(connector.Channel);
+
+            EchoHandler? clientHandler = null;
+            using var clientSession = new IpcSession(connector.Channel!, new StringConverter(), session =>
+            {
+                clientHandler = new EchoHandler(session);
+                return clientHandler;
+            });
+
+            await clientSession.SendAndFlushAsync("ping");
+
+            await WaitUntilAsync(() => serverHandler?.ReceivedCount == 1);
+            Assert.Equal("ping", Assert.IsType<string>(serverHandler!.Messages[0]));
+            await WaitUntilAsync(() => clientHandler?.ReceivedCount == 1);
+            Assert.Equal("pong", Assert.IsType<string>(clientHandler!.Messages[0]));
+
+            clientSession.Disconnect(); // local disconnect → socket closes → the server observes Remote
+            Assert.Equal(DisconnectReason.Remote, await serverDisconnected.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.False(serverSession!.IsConnected());
+        }
+        finally
+        {
+            TryDelete(socketPath);
+        }
+    }
+
+    [Fact]
+    public async Task Uds_LargeFrame_RoundtripsIntact()
+    {
+        string socketPath = NewSocketPath();
+        try
+        {
+            using var listener = new UdsListener(socketPath);
+            listener.Accepted += channel => _ = new IpcSession(channel, new StringConverter(), session => new MirrorHandler(session));
+            listener.Start(new IpcTransportOptions { MaxConnections = 2 });
+
+            var connector = new UdsConnector();
+            Assert.True(await connector.ConnectAsync(socketPath));
+
+            EchoHandler? clientHandler = null;
+            using var clientSession = new IpcSession(connector.Channel!, new StringConverter(), session =>
+            {
+                clientHandler = new EchoHandler(session);
+                return clientHandler;
+            });
+
+            string payload = new('x', 1024 * 1024); // 1 MiB — exercises multi-chunk framing over the socket
+            await clientSession.SendAndFlushAsync(payload);
+
+            await WaitUntilAsync(() => clientHandler?.ReceivedCount == 1, TimeSpan.FromSeconds(20));
+            Assert.Equal(payload, Assert.IsType<string>(clientHandler!.Messages[0]));
+        }
+        finally
+        {
+            TryDelete(socketPath);
+        }
+    }
+
+    [Fact]
+    public async Task Uds_PathInUse_StartThrows_AndTheExistingServerKeepsWorking()
+    {
+        string socketPath = NewSocketPath();
+        try
+        {
+            using var first = new UdsListener(socketPath);
+            first.Accepted += channel => channel.Dispose();
+            first.Start();
+
+            using var second = new UdsListener(socketPath);
+            Assert.Throws<InvalidOperationException>(() => second.Start());
+
+            // The failed start must not have removed or unbound the live server's path.
+            var connector = new UdsConnector();
+            Assert.True(await connector.ConnectAsync(socketPath));
+            connector.Channel!.Dispose();
+            await WaitUntilAsync(() => first.ActiveConnectionCount == 0);
+
+            first.Stop();
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.False(File.Exists(socketPath)); // Stop deletes the socket file it bound
+            }
+        }
+        finally
+        {
+            TryDelete(socketPath);
+        }
+    }
+
+    [Fact]
+    public void Uds_ExistingRegularFile_StartThrows_AndLeavesTheFileAlone()
+    {
+        string socketPath = NewSocketPath();
+        File.WriteAllText(socketPath, "not a socket");
+        try
+        {
+            using var listener = new UdsListener(socketPath);
+            InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => listener.Start());
+            Assert.Contains("already exists", error.Message);
+            Assert.True(File.Exists(socketPath)); // a failed start must not delete a file it did not create
+        }
+        finally
+        {
+            TryDelete(socketPath);
+        }
+    }
+
+    [Fact]
+    public async Task Uds_PermissionDenied_ConnectReturnsFalse()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // AF_UNIX on Windows exposes no socket file permission
+        }
+
+        if (GetEffectiveUserId() == 0)
+        {
+            return; // root ignores the file mode
+        }
+
+        string socketPath = NewSocketPath();
+        try
+        {
+            using var listener = new UdsListener(socketPath, new UdsListenerOptions { SocketFilePermissions = 0 });
+            listener.Start();
+
+            var connector = new UdsConnector();
+            Assert.False(await connector.ConnectAsync(socketPath, new IpcTransportOptions { ConnectTimeout = 2000 }));
+            Assert.Null(connector.Channel);
+        }
+        finally
+        {
+            TryDelete(socketPath);
+        }
+    }
+
+    [Fact]
+    public async Task Uds_ConnectToMissingPath_ReturnsFalse_ThenSucceedsAfterListen()
+    {
+        string socketPath = NewSocketPath();
+        var connector = new UdsConnector();
+        try
+        {
+            Assert.False(await connector.ConnectAsync(socketPath));
+            Assert.Null(connector.Channel); // a failed attempt never leaves a stale channel behind
+
+            using var listener = new UdsListener(socketPath);
+            listener.Accepted += channel => channel.Dispose();
+            listener.Start();
+
+            Assert.True(await connector.ConnectAsync(socketPath));
+            Assert.NotNull(connector.Channel);
+            connector.Channel!.Dispose();
+        }
+        finally
+        {
+            connector.Channel?.Dispose();
+            TryDelete(socketPath);
+        }
+    }
+
+    [Fact]
+    public void Uds_PathValidation_RejectsUnusablePaths()
+    {
+        Assert.Throws<ArgumentNullException>(() => new UdsListener(null!));
+        Assert.Throws<ArgumentException>(() => new UdsListener(string.Empty));
+        Assert.Throws<ArgumentException>(() => new UdsListener("bad\0path"));
+        Assert.Throws<ArgumentException>(() => new UdsListener("bad\npath"));
+        Assert.Throws<ArgumentException>(() => new UdsListener(Path.Combine(Path.GetTempPath(), new string('a', 200))));
+    }
+
+    [Fact]
+    public async Task Uds_Connector_PathValidation_RejectsUnusablePaths()
+    {
+        var connector = new UdsConnector();
+        await Assert.ThrowsAsync<ArgumentNullException>(() => connector.ConnectAsync(null!));
+        await Assert.ThrowsAsync<ArgumentException>(() => connector.ConnectAsync("bad\0path"));
+    }
+
+    [Fact]
+    public async Task Uds_MaxConnections_RejectsTheSecondConnection_AndTheSlotReturns()
+    {
+        string socketPath = NewSocketPath();
+        try
+        {
+            using var listener = new UdsListener(socketPath);
+            IByteChannel? accepted = null;
+            listener.Accepted += channel => accepted = channel;
+            listener.Start(new IpcTransportOptions { MaxConnections = 1 });
+
+            var first = new UdsConnector();
+            Assert.True(await first.ConnectAsync(socketPath));
+            await WaitUntilAsync(() => accepted != null);
+
+            var second = new UdsConnector();
+            Assert.True(await second.ConnectAsync(socketPath)); // the kernel connect succeeds; the listener closes it
+            await WaitUntilAsync(() => first.Channel is not null && second.Channel is not null);
+
+            int read = await second.Channel!.ReadAsync(new byte[1]).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(0, read); // closed immediately at the cap
+            Assert.Equal(1, listener.ActiveConnectionCount);
+
+            accepted!.Dispose(); // the cap slot returns when the accepted channel is released
+            await WaitUntilAsync(() => listener.ActiveConnectionCount == 0);
+
+            first.Channel!.Dispose();
+            second.Channel!.Dispose();
+        }
+        finally
+        {
+            TryDelete(socketPath);
+        }
+    }
+
+    [Fact]
+    public async Task Uds_PeerCredentials_AcceptedUidHandsOff_OtherUidIsRejected()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // no peer credentials on Windows AF_UNIX (Start throws when the option is set — see below)
+        }
+
+        uint effectiveUserId = GetEffectiveUserId();
+        string socketPath = NewSocketPath();
+        try
+        {
+            using var listener = new UdsListener(socketPath, new UdsListenerOptions { RequiredPeerUserId = effectiveUserId });
+            UdsSocketByteChannel? accepted = null;
+            listener.Accepted += channel => accepted = (UdsSocketByteChannel)channel;
+            listener.Start();
+
+            var connector = new UdsConnector();
+            Assert.True(await connector.ConnectAsync(socketPath));
+            await WaitUntilAsync(() => accepted != null);
+            Assert.True(accepted!.TryGetPeerCredentials(out UdsPeerCredentials peer));
+            Assert.Equal(effectiveUserId, peer.UserId);
+            connector.Channel!.Dispose();
+
+            using var rejecting = new UdsListener(socketPath + ".other", new UdsListenerOptions { RequiredPeerUserId = effectiveUserId + 1 });
+            rejecting.Start();
+            var rejected = new UdsConnector();
+            Assert.True(await rejected.ConnectAsync(socketPath + ".other"));
+            int read = await rejected.Channel!.ReadAsync(new byte[1]).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(0, read);
+            Assert.Equal(0, rejecting.ActiveConnectionCount);
+            rejected.Channel!.Dispose();
+            TryDelete(socketPath + ".other");
+        }
+        finally
+        {
+            TryDelete(socketPath);
+        }
+    }
+
+    [Fact]
+    public void Uds_PeerCredentials_OnWindows_StartFailsClosed()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var listener = new UdsListener(NewSocketPath(), new UdsListenerOptions { RequiredPeerUserId = 1 });
+        Assert.Throws<PlatformNotSupportedException>(() => listener.Start());
+    }
+
+    [Fact]
+    public void Uds_ListenerOptions_RejectInvalidPermissions()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new UdsListenerOptions { SocketFilePermissions = -1 });
+        Assert.Throws<ArgumentOutOfRangeException>(() => new UdsListenerOptions { SocketFilePermissions = 0x200 });
+        Assert.Equal(0x180, new UdsListenerOptions().SocketFilePermissions); // 0600 default
+    }
+
+    /// <summary>Deletes a leftover socket file; a failure (open socket, Windows) must not fail the test.</summary>
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch
+        {
+        }
+    }
+
+    [DllImport("libc", EntryPoint = "geteuid")]
+    private static extern uint GetEffectiveUserId();
+}

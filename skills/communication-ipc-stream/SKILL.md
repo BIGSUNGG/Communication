@@ -1,9 +1,9 @@
 ---
 name: communication-ipc-stream
-description: Named-pipe IPC transport manual for DS_Communication (Communication.IPC.Stream package) — IpcConnector, IpcListener, IpcSession, NamedPipeByteChannel, IpcTransportOptions (ConnectTimeout, MaxConnections), IpcListenerOptions (CurrentUserOnly, MaxInstances), Windows multi-instance vs Unix single-instance platform notes, Stop/restart semantics, and complete same-machine client/server examples. Use when writing .NET/Unity code that talks between processes on one machine (gateway↔game server, server↔tool) against this library, or diagnosing IPC connect failures and disconnects.
+description: Same-machine IPC transport manual for DS_Communication (Communication.IPC.Stream package) — Named Pipe (IpcConnector, IpcListener, IpcSession, NamedPipeByteChannel, IpcListenerOptions CurrentUserOnly/MaxInstances) and Unix domain socket (UdsConnector, UdsListener, UdsSocketByteChannel, UdsListenerOptions socket permissions/RequiredPeerUserId, UdsPeerCredentials), IpcTransportOptions (ConnectTimeout, MaxConnections), Windows multi-instance vs Unix single-instance platform notes, Stop/restart semantics, and complete same-machine client/server examples. Use when writing .NET/Unity code that talks between processes on one machine (gateway↔game server, server↔tool) against this library, choosing named pipe vs UDS, or diagnosing IPC connect failures and disconnects.
 ---
 
-# DS_Communication — IPC.Stream (Named Pipe)
+# DS_Communication — IPC.Stream (Named Pipe · UDS)
 
 Complete manual for the same-machine inter-process transport. Written for an agent consuming this library from another project. Common concepts (sessions, pipeline, converter/handler, framing, tuning, disconnect reasons) live in the sibling skill `communication-shared` — read it first if those are unfamiliar. The network transports are `communication-tcp` / `communication-rudp`.
 
@@ -13,7 +13,7 @@ Complete manual for the same-machine inter-process transport. Written for an age
 
 - **Transport**: Named Pipe. On Windows a native named pipe with multi-instance support; on Unix a socket-backed `System.IO.Pipes` implementation with a platform limit of **one active server instance per pipe name**.
 - **Wire format**: identical to TCP — 4-byte little-endian length prefix + payload (framing handled by the shared pipeline).
-- **Follow-up transports** (not implemented): UDS as an additional transport for multi-connection Unix IPC, and `IPC.SharedMemory` — see the architecture decision record.
+- **UDS transport (3.0.0+)**: `UdsConnector`/`UdsListener` give the same `IByteChannel` → session → pipeline contract over a Unix domain socket path, with **concurrent servers per path on Linux/macOS**. Unix only — Windows has no path-based UDS, use named pipes there. Still not implemented: `IPC.SharedMemory`.
 - **No TLS / no keep-alive options**: a pipe never crosses a machine boundary — OS ACLs (default: same user) provide the trust boundary, and a dead peer breaks reads/writes immediately, so Nagle/keep-alive have no equivalent here.
 
 ### Platform matrix (important)
@@ -24,7 +24,7 @@ Complete manual for the same-machine inter-process transport. Written for an age
 | Client connect while server holds a connection | accepted as a new instance | blocks (retry) until the active connection ends or `ConnectTimeout` |
 | Same API surface | ✓ | ✓ |
 
-For multi-connection IPC on Unix, run one listener per connection (distinct pipe names) or wait for the UDS follow-up transport.
+For multi-connection IPC on Unix use the **UDS transport** (`UdsListener`) — the pipe single-instance limit does not apply to sockets. Named pipes remain fine on Unix for one-connection-at-a-time pairs.
 
 ## Quick Start
 
@@ -127,6 +127,41 @@ Passed through `new IpcListener(pipeName, options)`. The library **addresses the
 
 The name-squat gap this leaves (another same-account process creating the name first) is closed in the **application protocol** — shared secret or peer-account check on the first message. Unix caps the name at one active instance regardless of `MaxInstances`.
 
+## UDS — `UdsConnector` / `UdsListener` (3.0.0+, Unix only)
+
+Same contract as the pipe transport, addressed by a **socket path** instead of a pipe name. It reuses `IpcTransportOptions` (`ConnectTimeout`, `MaxConnections`) untouched — do not invent a second options type. Metrics use the same `transport=ipc` tag.
+
+```csharp
+using Communication.IPC.Stream;
+
+// Server
+using var listener = new UdsListener("/tmp/my-game-gateway.sock", new UdsListenerOptions
+{
+    SocketFilePermissions = 0x180,   // 0600 — owner read/write (default)
+    RequiredPeerUserId = 1000,       // optional — the service account's uid (Unix only)
+});
+listener.Accepted += channel => _ = new IpcSession(channel, converter, sess => new ChatHandler(sess));
+listener.Start(new IpcTransportOptions { MaxConnections = 16 });
+
+// Client
+var connector = new UdsConnector();
+if (await connector.ConnectAsync("/tmp/my-game-gateway.sock", new IpcTransportOptions { ConnectTimeout = 3000 }))
+    _ = new IpcSession(connector.Channel!, converter, sess => new ChatHandler(sess));
+```
+
+| `UdsListenerOptions` | Default | Effect |
+| --- | --- | --- |
+| `SocketFilePermissions` | `0x180` (0600) | `chmod` applied right after `Bind`; **failure aborts `Start`** (fail-closed — serving on default permissive bits is worse). Range `0..0x1FF`; ignored on Windows (no file permission bits) |
+| `RequiredPeerUserId` | `null` (no check) | on `Start`, verifies the peer UID per accept (Linux `SO_PEERCRED`, macOS `getpeereid`); mismatched connections are closed **before** `Accepted` and counted as `reason=peer_credentials`. Setting it on Windows throws `PlatformNotSupportedException` (the kernel exposes no UID — use the named-pipe same-user ACL instead) |
+
+Rules that bite:
+
+- **An existing path is never deleted for you.** If the file exists, `Start` throws `InvalidOperationException` (deleting it could hijack another live server's socket). Only a normal `Stop()` removes the socket file it created. Stale sockets after a crash must be removed by the app.
+- **Path validation**: NUL, control characters, and empty strings are refused (`ArgumentException`); the encoded length must fit the platform limit — Linux 107, Windows 103, macOS 103 bytes.
+- **Peer credentials** can also be inspected by the app: `channel.TryGetPeerCredentials(out var creds)` (`ProcessId` is 0 on macOS).
+- **Reconnect**: `UdsConnector.ConnectAsync` plugs straight into `ReconnectingConnector<IByteChannel>` (delegate-based, no interface needed), exactly like the pipe connector.
+- Accepted channels are **owned by the app**, same as `IpcListener` — `Stop()` does not dispose live sessions.
+
 ## Exception & Error
 
 ### Synchronous throws
@@ -171,10 +206,11 @@ The name-squat gap this leaves (another same-account process creating the name f
 
 ## Advanced
 
+- **UDS security model**: socket file is `chmod`-ed (default 0600) before the listener starts accepting — a failed `chmod` aborts startup; `RequiredPeerUserId` rejects other users' connections via `SO_PEERCRED`/`getpeereid`. Paths are not auto-cleaned and path length/characters are validated. Pair it with an app-level handshake if peers must prove identity beyond the OS user.
 - **Security model**: `IpcListenerOptions.CurrentUserOnly` (default `true`, Windows) creates the server instance so only the creating account can connect; on Unix the socket file sits in a runtime temp dir with user permissions, and the flag has no effect. The library still addresses the pipe **by name only** — it applies no ACL hook and no authentication, so a shared secret / peer-account check on the first message remains app work (ADR 0013, ADR 0014).
 - **Threading**: one accept loop per listener (a dedicated task); handlers run on the pipeline's per-session dispatch queue — identical to TCP. No polling thread (that is RUDP-only).
 - **Reconnect pattern**: identical to the shared skill's canonical loop — fresh `IpcConnector` per attempt, backoff, `Disconnected`-driven. For gateway↔server pairs, both sides usually restart together, so a client-side connect retry with a longer `ConnectTimeout` (or a polling loop) is the pragmatic pattern.
-- **Server-to-server fan-out (Unix)**: because of the single-instance limit, a Unix server that needs N peer connections serves N pipe names (one `IpcListener` each) and the peers connect to their assigned name — a static mapping beats multiplexing.
+- **Server-to-server fan-out (Unix)**: use `UdsListener` for concurrent peers on one path. With named pipes the single-instance limit forces N pipe names (one `IpcListener` each) and a static mapping per peer.
 - **Performance notes**: same-machine pipes skip the network stack's checksums/routing; the pipeline's coalescing (`CoalesceLimitBytes`) applies as on TCP. For higher-throughput local transport than pipes, the follow-up `IPC.SharedMemory` stack is the planned answer.
 - **Production checklist (IPC-specific)**: unique per-app pipe names; keep `CurrentUserOnly = true` and add an app handshake; set a deliberate `ConnectTimeout` (default 5 s); `MaxConnections` as an accidental-flood cap (Windows); `MaxInstances` if clients should not exceed a known count; treat `Remote` disconnects as peer restarts and reconnect; `Stop()` before process exit so pipes free deterministically.
 

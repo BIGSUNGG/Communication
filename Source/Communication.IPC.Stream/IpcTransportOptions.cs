@@ -4,10 +4,11 @@ using System.IO.Pipes;
 namespace Communication.IPC.Stream;
 
 /// <summary>
-/// Named-pipe transport options. Unset properties keep platform defaults — there is no
-/// Nagle/keep-alive equivalent on pipes (same-machine transport, no half-open ocean crossing:
-/// a closed peer breaks reads/writes immediately), so only the connect timeout and the
-/// accept cap remain meaningful. Listener-side security knobs live in <see cref="IpcListenerOptions"/>.
+/// Same-machine transport options, shared by the named-pipe transport (<see cref="IpcConnector"/>/<see cref="IpcListener"/>)
+/// and the Unix domain socket transport (<see cref="UdsConnector"/>/<see cref="UdsListener"/>). Unset properties keep
+/// platform defaults — there is no Nagle/keep-alive equivalent on either (same-machine transport, no half-open ocean
+/// crossing: a closed peer breaks reads/writes immediately), so only the connect timeout and the accept cap remain
+/// meaningful. Listener-side security knobs live in <see cref="IpcListenerOptions"/> and <see cref="UdsListenerOptions"/>.
 /// </summary>
 public sealed class IpcTransportOptions
 {
