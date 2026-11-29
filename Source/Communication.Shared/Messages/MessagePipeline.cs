@@ -86,6 +86,12 @@ public sealed class MessagePipeline : IDisposable
     /// <summary>Messages successfully handed to the transport (both send paths).</summary>
     public long SentCount => Interlocked.Read(ref _sentCount);
 
+    /// <summary>
+    /// Test seam: runs on the send loop at the instant a flush promise completes, before the resumed
+    /// caller can observe anything. Pins the ARCH-003 contract that the send is already counted.
+    /// </summary>
+    internal Action? BeforeFlushCompletes { get; set; }
+
     /// <summary>Messages isolated instead of sent — see <see cref="SendFailed"/>.</summary>
     public long SendFailedCount => Interlocked.Read(ref _sendFailedCount);
 
@@ -391,16 +397,19 @@ public sealed class MessagePipeline : IDisposable
             CommunicationMetrics.RecordSendDuration(CommunicationMetrics.ElapsedMilliseconds(startedTimestamp), Transport, SessionId);
         }
 
+        // Account the batch before completing flushes: a caller resumed by SendAndFlushAsync must
+        // already observe its messages in SentCount.
+        Interlocked.Add(ref _sentCount, _batch.Count);
+        CommunicationMetrics.RecordSent(_batch.Count, writer.WrittenCount - (_batch.Count * LengthPrefixFramer.HeaderSize), Transport, SessionId);
+
         // Complete flushes before releasing slots — caller completion is guaranteed even if
         // Dispose disposes _sendSlots in between.
         foreach (PendingSend pending in _batch)
         {
-            pending.Flush?.TrySetResult(true);
+            CompleteFlush(pending);
             FinishSendItem(pending);
         }
 
-        Interlocked.Add(ref _sentCount, _batch.Count);
-        CommunicationMetrics.RecordSent(_batch.Count, writer.WrittenCount - (_batch.Count * LengthPrefixFramer.HeaderSize), Transport, SessionId);
         _sendSlots.Release(_batch.Count); // one release per item
     }
 
@@ -459,9 +468,11 @@ public sealed class MessagePipeline : IDisposable
                                 CommunicationMetrics.RecordSendDuration(CommunicationMetrics.ElapsedMilliseconds(startedTimestamp), Transport, SessionId);
                             }
 
-                            item.Flush?.TrySetResult(true); // flush first — caller completion survives a lost slot release in a Dispose race
+                            // Account before completing the flush: a caller resumed by SendAndFlushAsync must
+                            // already observe this message in SentCount.
                             Interlocked.Increment(ref _sentCount);
                             CommunicationMetrics.RecordSent(1, payload.Length, Transport, SessionId);
+                            CompleteFlush(item); // flush last — completion still survives a lost slot release in the Dispose race (finally)
                         }
                         catch (SendRejectedException e)
                         {
@@ -498,6 +509,17 @@ public sealed class MessagePipeline : IDisposable
         {
             DrainSendQueueFaulted();
         }
+    }
+
+    /// <summary>
+    /// Completes a caller's flush promise. Every send path accounts the message first — a caller
+    /// resumed by <see cref="SendAndFlushAsync"/> must already see it in <see cref="SentCount"/> — and
+    /// only then notifies, so completion never exposes a stale count.
+    /// </summary>
+    private void CompleteFlush(PendingSend item)
+    {
+        BeforeFlushCompletes?.Invoke();
+        item.Flush?.TrySetResult(true);
     }
 
     private async Task ReceiveLoopByteAsync()

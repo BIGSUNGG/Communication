@@ -365,6 +365,49 @@ public class MessagePipelineTests
     }
 
     [Fact]
+    public async Task SendAndFlush_ByteChannel_AccountsBeforeCompletingFlush()
+    {
+        var channel = new FakeByteChannel();
+        var handler = new RecordingHandler();
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler);
+        pipeline.Start();
+
+        // Accounting must precede the flush notification: a caller resumed by SendAndFlushAsync has
+        // already been told the message reached the wire, so SentCount must include it at that
+        // moment. The seam observes the send loop at the instant of completion — no thread race.
+        for (int expected = 1; expected <= 3; expected++)
+        {
+            long atFlush = -1;
+            pipeline.BeforeFlushCompletes = () => atFlush = pipeline.SentCount;
+
+            await pipeline.SendAndFlushAsync("m" + expected).WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Equal(expected, atFlush);
+            Assert.Equal(expected, pipeline.SentCount);
+        }
+    }
+
+    [Fact]
+    public async Task SendAndFlush_MessageChannel_AccountsBeforeCompletingFlush()
+    {
+        var channel = new FakeMessageChannel();
+        var handler = new RecordingHandler();
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler);
+        pipeline.Start();
+
+        for (int expected = 1; expected <= 3; expected++)
+        {
+            long atFlush = -1;
+            pipeline.BeforeFlushCompletes = () => atFlush = pipeline.SentCount;
+
+            await pipeline.SendAndFlushAsync("m" + expected).WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Equal(expected, atFlush);
+            Assert.Equal(expected, pipeline.SentCount);
+        }
+    }
+
+    [Fact]
     public async Task SendAndFlush_Completes_WhenDisposedDuringChannelWrite()
     {
         var channel = new FakeByteChannel();

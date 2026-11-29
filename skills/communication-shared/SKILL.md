@@ -54,7 +54,7 @@ You never derive from `Session` yourself (transports do: `TcpSession`, `RudpSess
 | --- | --- |
 | `SendAsync(object message)` | enqueue; completes when the message is queued for the send loop — **not** when it hits the wire |
 | `SendAsync(object message, SendOptions? options)` | same with per-message options (RUDP delivery; ignored-on-TCP `SendOptions` is an empty marker) |
-| `SendAndFlushAsync(object message, SendOptions? = null, CancellationToken = default)` | completes only when **this message has been written/sent**; already-cancelled token returns an already-cancelled Task without queueing |
+| `SendAndFlushAsync(object message, SendOptions? = null, CancellationToken = default)` | completes only when **this message has been written/sent**, and by then it is already counted in `SentCount`/`communication.messages.sent` — accounting precedes the flush notification, only the slot release follows it; already-cancelled token returns an already-cancelled Task without queueing |
 | `Disconnect()` | local close → `Disconnected(Local)` |
 | `IsConnected()` | false once disconnected **or** when the underlying channel reports disconnected |
 | `Dispose()` | equals disconnect (the session owns and disposes pipeline + channel) |

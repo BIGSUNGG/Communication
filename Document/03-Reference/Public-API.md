@@ -97,6 +97,7 @@ event EventHandler<DisconnectedEventArgs> Disconnected; // 세션당 1회 + 늦�
 ## 런타임 의미 (합의 2026-08-31)
 
 - 끊김·Dispose·파이프라인 미부착 세션의 `SendAsync` / `SendAndFlushAsync`는 **예외로 완료된 Task**를 반환한다 (동기 throw 아님, 무시 아님). `SendAndFlushAsync`는 토큰이 이미 취소됐으면 큐잉 없이 즉시 취소 완료 Task를 반환한다.
+- **`SendAndFlushAsync` 완료 시점의 계상 순서**: flush가 완료된 메시지는 그 시점에 **이미 `SentCount`와 `communication.messages.sent`에 반영되어 있다** — `await SendAndFlushAsync(...)` 직후 `SentCount`를 읽으면 그 메시지가 포함된다. 계상(`SentCount`·`RecordSent`)이 flush 통지보다 **먼저**이고, `MaxPendingMessages` 슬롯 해제만 Dispose 경합 안전을 위해 flush 뒤에 남는다(해제는 계상과 무관하므로 관측 순서에 영향 없음). 바이트 채널 경로는 배치 단위로 계상하므로, 한 배치의 flush가 완료된 시점의 `SentCount`는 그 배치 메시지 전부를 포함할 수 있다 (2026-11-29, COM-ARCH-003).
 - 큐 백프레셔 상한 도달 시 **공간 날 때까지 비동기 대기**한다 (드롭·예외 아님). 메시지 채널(`IMessageChannel`) 수신 경로는 **슬롯 대기(메시지 보유)까지 상한에 포함**해 강제하고, 초과 시 `DisconnectReason.FlowControl`로 **실패 폐쇄 단절** — 무제한 누적 없음 (바이트 채널 경로는 수신 루프가 추가 읽기를 멈추는 백프레셔 유지).
 - **대기자 수는 상한 밖**이다: `MaxPendingMessages`는 큐 점유를 제한할 뿐 `SendAsync`에서 슬롯을 기다리는 호출자 수를 세지 않는다 — 대기 중인 호출자도 자기 메시지를 보유하므로, 생산자를 무제한으로 몰아넣는 앱은 자체 동시성 상한으로 막아야 한다. **대기 자체엔 타임아웃이 없고 호출자 토큰으로 끝낼 수도 없다**(`SendAsync`엔 토큰 인자가 없고, `SendAndFlushAsync`의 토큰은 메시지가 큐에 들어간 뒤 flush 단계만 취소한다) — 대기는 슬롯이 나거나 파이프라인이 멈추거나 Dispose될 때만 끝난다. 마감이 필요하면 반환된 Task를 자체 타임아웃과 `Task.WhenAny`로 경주시켜 **대기를 포기**해야 하며(전송 취소 아님). 수신측 상한 초과로 끊길 때 버려지는 것은 **슬롯을 얻지 못한 그 메시지 하나**뿐이며(`MessagePipeline.DroppedCount`에 계수, 재전송 없음) — 이미 디스패치 큐에 들어간 메시지는 종료 드레인에서 핸들러로 계속 전달된다.
 - 핸들러 `Action`이 던진 예외는 **Trace 후 수신 루프 계속** — 세션 끊김으로 격상하지 않는다.
