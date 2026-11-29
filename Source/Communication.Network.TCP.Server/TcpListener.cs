@@ -31,6 +31,8 @@ public sealed class TcpListener : IDisposable
     private CancellationTokenSource? _cts;
     private int _connectionCount; // accepted-but-not-yet-disposed channels — basis for cap enforcement
     private bool _accepting;      // false until Start and after Stop — a handoff outside this window is not registered for the stop teardown
+    private TcpTransportOptions? _options;            // guarded by _connectionsGate — the live options, so rotation sees the TLS knobs
+    private X509Certificate? _activeServerCertificate; // volatile — swapped by RotateCertificate and re-read on every accept
 
     public TcpListener(IPAddress address, int port)
     {
@@ -84,9 +86,75 @@ public sealed class TcpListener : IDisposable
         lock (_connectionsGate)
         {
             _accepting = true;
+            _options = effective;
         }
 
+        Volatile.Write(ref _activeServerCertificate, effective.Tls?.ServerCertificate);
+
         _ = AcceptLoopAsync(listener, _cts.Token, effective);
+    }
+
+    /// <summary>
+    /// Replaces the server certificate for connections accepted from now on — a runtime certificate
+    /// rotation without a restart. Existing connections keep the certificate they handshook with
+    /// (<see cref="SslStream"/> captured it), so a rotation never disconnects a live session: only new
+    /// connections use the new certificate, and a client that still pins the old one is rejected on its
+    /// next connect. The caller owns the certificate (an <see cref="X509Certificate2"/> with its private
+    /// key) and must keep it valid for the whole rotation window.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="certificate"/> is null.</exception>
+    /// <exception cref="ArgumentException">The certificate is not an <see cref="X509Certificate2"/>, has no
+    /// private key, or has already expired — serving it could not succeed, so it is refused up front
+    /// (fail-closed) instead of failing every new handshake.</exception>
+    /// <exception cref="InvalidOperationException">The listener is not started, or TLS is not configured.</exception>
+    public void RotateCertificate(X509Certificate certificate)
+    {
+        if (certificate is null)
+        {
+            throw new ArgumentNullException(nameof(certificate));
+        }
+
+        if (certificate is not X509Certificate2 certificate2)
+        {
+            throw new ArgumentException(
+                "Rotation requires an X509Certificate2 that carries its private key; import the PFX instead of a bare certificate.",
+                nameof(certificate));
+        }
+
+        if (!certificate2.HasPrivateKey)
+        {
+            throw new ArgumentException("The new server certificate must include its private key.", nameof(certificate));
+        }
+
+        if (certificate2.NotAfter <= DateTime.Now)
+        {
+            throw new ArgumentException(
+                $"The new server certificate expired at {certificate2.NotAfter:O}; refusing to serve an expired certificate.",
+                nameof(certificate));
+        }
+
+        TcpTlsOptions tls;
+        lock (_connectionsGate)
+        {
+            if (!_accepting || _options is null)
+            {
+                throw new InvalidOperationException("Start the listener before rotating its certificate.");
+            }
+
+            if (_options.Tls is not { } liveOptions)
+            {
+                throw new InvalidOperationException(
+                    "TLS is not configured for this listener; set TcpTransportOptions.Tls (with a ServerCertificate) before Start.");
+            }
+
+            tls = liveOptions;
+            Volatile.Write(ref _activeServerCertificate, certificate2);
+            tls.ServerCertificate = certificate2; // keep the options object the caller passed to Start in sync
+        }
+
+        // Report an already-near-expiry new certificate immediately — otherwise the first signal would
+        // be the next accept (and none at all on an idle listener).
+        TlsCertificateHealth.WarnIfExpiring(certificate2, tls, isServerCertificate: true);
     }
 
     public void Stop()
@@ -97,9 +165,12 @@ public sealed class TcpListener : IDisposable
         lock (_connectionsGate)
         {
             _accepting = false;
+            _options = null;
             channels = new List<IByteChannel>(_acceptedChannels.Keys);
             _acceptedChannels.Clear();
         }
+
+        Volatile.Write(ref _activeServerCertificate, null);
 
         try
         {
@@ -321,9 +392,9 @@ public sealed class TcpListener : IDisposable
             // never occupied. A silent client's slowloris handshake then cannot delay
             // subsequent accepts. The cap slot is already reserved — on handshake failure
             // this task releases it; on success the channel's Dispose does.
-            if (options.Tls?.ServerCertificate is { } certificate)
+            if (options.Tls is { } tls && Volatile.Read(ref _activeServerCertificate) is { } certificate)
             {
-                _ = HandshakeTlsAsync(client, certificate, options.Tls, token);
+                _ = HandshakeTlsAsync(client, certificate, tls, token);
                 continue;
             }
 
@@ -357,27 +428,67 @@ public sealed class TcpListener : IDisposable
         }
     }
 
-    /// <summary>Completes the TLS handshake and hands off the channel only on success. Failures (protocol violations, timeout) are logged, cleaned up, and end quietly.</summary>
+    /// <summary>Completes the TLS handshake and hands off the channel only on success. Failures (protocol violations, timeout, rejected certificates) are logged, cleaned up, and end quietly.</summary>
     private async Task HandshakeTlsAsync(TcpClient client, X509Certificate certificate, TcpTlsOptions tls, CancellationToken listenerToken)
     {
+        // The app's client-certificate callback decides acceptance, and the flag it sets is what
+        // distinguishes a client-certificate rejection from any other TLS failure in the accounts.
+        bool clientCertificateRejected = false;
+        RemoteCertificateValidationCallback? clientCertificateValidation = tls.ClientCertificateValidation;
+        if (clientCertificateValidation is not null)
+        {
+            RemoteCertificateValidationCallback userValidation = clientCertificateValidation;
+            clientCertificateValidation = (sender, peerCertificate, chain, errors) =>
+            {
+                bool accepted = userValidation(sender, peerCertificate, chain, errors);
+                if (!accepted)
+                {
+                    clientCertificateRejected = true;
+                    Trace.TraceWarning(
+                        "TLS client certificate rejected by the configured validation (thumbprint " +
+                        TlsCertificateHealth.DescribeThumbprint(peerCertificate) + ", policy errors " + errors +
+                        ") — the peer's subject is not logged (privacy).");
+                }
+
+                return accepted;
+            };
+        }
+
         SslStream? ssl = null;
         try
         {
             ssl = await TlsHandshake.AuthenticateAsync(
                 client.Client,
-                validation: null, // server side: the client certificate is not inspected (clientCertificateRequired: false)
+                clientCertificateValidation, // null on the default path — the platform validates against the trust store
                 tls.MinimumTlsVersion,
                 (stream, protocols) => stream.AuthenticateAsServerAsync(
                     certificate,
-                    clientCertificateRequired: false,
+                    clientCertificateRequired: tls.RequireClientCertificate,
                     enabledSslProtocols: protocols,
                     checkCertificateRevocation: tls.CheckCertificateRevocation),
-                tls.HandshakeTimeout).ConfigureAwait(false);
+                tls.HandshakeTimeout,
+                () => clientCertificateRejected ? "client_certificate" : "tls_handshake").ConfigureAwait(false);
+
+            // Advisory only, and never fails the handshake (the helper swallows hook exceptions).
+            TlsCertificateHealth.WarnIfExpiring(certificate, tls, isServerCertificate: true);
         }
         catch (Exception e)
         {
-            Trace.TraceError($"TLS handshake failed — closing the connection and continuing to accept: {e}");
-            CommunicationMetrics.RecordConnectRejected(e is TimeoutException ? "timeout" : "tls_handshake", CommunicationMetrics.TransportTcp);
+            if (clientCertificateRejected)
+            {
+                // The rejection warning above already names the peer by thumbprint; the stack trace can
+                // echo the certificate, so it is left out of this line.
+                Trace.TraceError(
+                    "TLS handshake failed — the client certificate was rejected; closing the connection and continuing to accept.");
+            }
+            else
+            {
+                Trace.TraceError($"TLS handshake failed — closing the connection and continuing to accept: {e}");
+            }
+
+            CommunicationMetrics.RecordConnectRejected(
+                e is TimeoutException ? "timeout" : clientCertificateRejected ? "client_certificate" : "tls_handshake",
+                CommunicationMetrics.TransportTcp);
             try
             {
                 ssl?.Dispose(); // the handshake wrapper leaves the inner stream open (COM-SEC-001 retry seam), so…

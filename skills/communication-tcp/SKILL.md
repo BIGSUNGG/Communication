@@ -193,6 +193,40 @@ Set `TcpTransportOptions.Tls` on both ends. The handshake completes **before any
 | `HandshakeTimeout` | 15000 | slowloris defense; `0`/negative refused. Client: timeout confirms connect failure (`false`). Server: connection dropped, accepting continues |
 | `MinimumTlsVersion` | `Tls12 \| Tls13` | **allowed protocol set, not a floor** (historical name, kept for compatibility) — the value is handed to `SslStream` as-is. The default admits TLS 1.2 and 1.3 (1.3 is omitted on a runtime whose `SslProtocols` enum lacks the member), so TLS 1.3 is not silently disabled; `Tls12` alone pins 1.2 and refuses 1.3, `Tls13` alone pins 1.3. Changed 2026-11-28 (the old default was a bare `Tls12`, which refused 1.3). The default also auto-downgrades: if the OS TLS provider (e.g. Schannel) rejects TLS 1.3, the handshake is retried once with `Tls12` on the same connection, and after that success every later connection starts at TLS 1.2 (one warning trace). A pinned set is never downgraded |
 | `CheckCertificateRevocation` | `false` | **new (2026-11-10)** — revocation (CRL/OCSP) checking, previously hardcoded off. Leave it off when you pin (`RemoteCertificateValidation`): fetching revocation lists affects handshake latency and can fail without network reachability |
+| `RequireClientCertificate` | `false` | **new (2026-11-29, COM-F07, server only)** — mutual TLS. `true` makes a handshake without a client certificate fail (fail-closed). Default `false` keeps the historical behavior (server never requests one) |
+| `ClientCertificates` | `null` | **new (2026-11-29, client only)** — `X509CertificateCollection` presented to the server. The connector reads options per call, so replacing the collection rotates the client certificate for the **next** connection; live connections keep the one they handshook with |
+| `ClientCertificateValidation` | `null` = OS chain/trust validation | **new (2026-11-29, server only)** — client-certificate validation callback. Without it, a self-signed client certificate is rejected unless its CA is trusted by the machine/`X509Chain`; validate thumbprints or a private CA explicitly |
+| `CertificateExpiryWarningWindow` | `null` (off) | **new (2026-11-29)** — set a `TimeSpan` to get an expiry warning after each successful handshake (server: its own certificate; client: each entry in `ClientCertificates`) and after `RotateCertificate`. `0`/negative → `ArgumentOutOfRangeException` |
+| `CertificateExpiringSoon` | `null` | **new (2026-11-29)** — `Action<TcpCertificateExpiryWarning>` (`Thumbprint`, `NotAfter`, `Remaining`, `IsServerCertificate`; no subject/CN). A **throwing hook is traced and ignored** — it can never fail a handshake, so treat it as alerting, not enforcement |
+
+### Mutual TLS and certificate rotation (3.0.0, opt-in)
+
+Everything here is off by default — upgrading does not change existing behavior.
+
+```csharp
+// Server: demand and verify client certificates, warn 30 days out, rotate live
+using var listener = new TcpListener(IPAddress.Any, 7777);
+listener.Start(new TcpTransportOptions
+{
+    Tls = new TcpTlsOptions
+    {
+        ServerCertificate = LoadServerCert(),
+        RequireClientCertificate = true,
+        ClientCertificateValidation = (_, cert, _, errors) =>
+            cert is X509Certificate2 c && c.Thumbprint == TrustedClientThumbprint && errors == SslPolicyErrors.None,
+        CertificateExpiryWarningWindow = TimeSpan.FromDays(30),
+        CertificateExpiringSoon = w => log.Warn($"cert {w.Thumbprint} expires in {w.Remaining.TotalDays:F1}d (server={w.IsServerCertificate})"),
+    },
+});
+// later, without dropping live sessions:
+listener.RotateCertificate(LoadRenewedServerCert());
+```
+
+Rotation policy — **new connections use the new certificate, existing connections keep the old one.** `SslStream` holds the certificate it handshook with, so live sessions are untouched; a client that pinned the old certificate is rejected from its next connection on (that is the migration window, not a bug). `RotateCertificate` refuses a certificate without a private key, an expired certificate, a listener that was not started, and a listener without TLS configured — it never installs a certificate that would only fail later. It also updates `TcpTransportOptions.Tls.ServerCertificate` on the options object you passed to `Start`.
+
+Client certificate ("rotation" for the client side): replace `Tls.ClientCertificates` before calling `ConnectAsync` again. There is deliberately no `RotateCertificate` on `TcpConnector` — the connector keeps no TLS state between calls.
+
+Metric reasons for authentication failures: `client_certificate` (server rejected the peer's certificate) and `server_certificate` (client rejected the server's), on both `communication.handshakes.failed` and `communication.connect.rejected`. Logs carry the thumbprint and `X509ChainStatus` only — never the subject. DTLS (RUDP) has no client-certificate support; this section is TCP only (ADR 0009).
 
 ### Failure semantics
 

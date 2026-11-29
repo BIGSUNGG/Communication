@@ -111,6 +111,75 @@ public sealed class TcpTlsOptions
     public RemoteCertificateValidationCallback? RemoteCertificateValidation { get; set; }
 
     /// <summary>
+    /// Client certificates presented to the server during the handshake (**client side only**).
+    /// <c>null</c> (default) presents none — the existing behavior. With
+    /// <see cref="RequireClientCertificate"/> set on the server, the collection must contain the
+    /// client's certificate (with its private key). Replace the collection (or its contents) before
+    /// the next <c>TcpConnector.ConnectAsync</c> to rotate the client certificate — a connection in
+    /// progress keeps the certificate it handshook with.
+    /// </summary>
+    public X509CertificateCollection? ClientCertificates
+    {
+        get => _clientCertificates;
+        set => _clientCertificates = value;
+    }
+
+    /// <summary>
+    /// Requests a client certificate during the server handshake (mutual TLS). **Server side only**, default
+    /// <c>false</c> — the existing behavior, where no client certificate is requested. When <c>true</c>, a
+    /// client that presents no certificate fails the handshake (fail-closed); the presented certificate is
+    /// validated by <see cref="ClientCertificateValidation"/> when set, otherwise by the platform trust store
+    /// and chain rules (including validity period). Ignored by the client and the connector.
+    /// </summary>
+    public bool RequireClientCertificate { get; set; }
+
+    /// <summary>
+    /// Validation callback for the client certificate (**server side only**, used when
+    /// <see cref="RequireClientCertificate"/> is set). <c>null</c> (default) keeps the platform
+    /// validation: the trust store, the chain to a trusted root, and the validity period — a
+    /// self-signed client certificate is rejected unless it is trusted. Supply a callback for a
+    /// private CA (build an <see cref="System.Security.Cryptography.X509Certificates.X509Chain"/> with
+    /// <c>CustomRootTrust</c>) or for certificate pinning. Returning <c>false</c> fails the handshake
+    /// and is counted as <c>connect.rejected</c>/<c>handshakes.failed</c> with reason
+    /// <c>client_certificate</c>. **Never return <c>true</c> unconditionally in production.**
+    /// </summary>
+    public RemoteCertificateValidationCallback? ClientCertificateValidation { get; set; }
+
+    /// <summary>
+    /// How long before a local certificate's expiry the transport starts reporting it through
+    /// <see cref="CertificateExpiringSoon"/>. <c>null</c> (default) disables the check — no new behavior
+    /// unless opted in. The check runs after each successful handshake (listener: its server
+    /// certificate; client: each entry of <see cref="ClientCertificates"/>) and immediately when the
+    /// listener's certificate is rotated; it is advisory and never fails the connection.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
+    public TimeSpan? CertificateExpiryWarningWindow
+    {
+        get => _certificateExpiryWarningWindow;
+        set
+        {
+            if (value is { } window && window <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(value), value, "The expiry warning window must be positive; use null to disable the check.");
+            }
+
+            _certificateExpiryWarningWindow = value;
+        }
+    }
+
+    /// <summary>
+    /// Receives a <see cref="TcpCertificateExpiryWarning"/> when a local certificate is inside
+    /// <see cref="CertificateExpiryWarningWindow"/>. Called on the handshake/rotation path — keep it fast
+    /// and non-throwing (an exception is logged and ignored, so it cannot fail a connection). The warning
+    /// carries the thumbprint and expiry only, never the subject.
+    /// </summary>
+    public Action<TcpCertificateExpiryWarning>? CertificateExpiringSoon { get; set; }
+
+    private X509CertificateCollection? _clientCertificates;
+    private TimeSpan? _certificateExpiryWarningWindow;
+
+    /// <summary>
     /// TLS handshake timeout (ms). Defense against slowloris clients that open a connection
     /// but never finish the handshake — if it does not complete in time, the connection is
     /// dropped (server: close + slot reclaim; client: connection definitively fails).
@@ -184,13 +253,16 @@ internal static class TlsHandshake
     /// <param name="configuredProtocols">The options' allowed-protocol set.</param>
     /// <param name="startHandshake">Starts the side's platform authentication on the stream.</param>
     /// <param name="timeoutMs">Handshake timeout.</param>
+    /// <param name="failureReason">Reason tag for a failed attempt that is not a timeout (e.g. a certificate
+    /// rejection) — <c>null</c> reports <c>tls_handshake</c>.</param>
     /// <returns>The authenticated stream — the caller owns it.</returns>
     internal static async Task<SslStream> AuthenticateAsync(
         Socket socket,
         RemoteCertificateValidationCallback? validation,
         SslProtocols configuredProtocols,
         Func<SslStream, SslProtocols, Task> startHandshake,
-        int timeoutMs)
+        int timeoutMs,
+        Func<string>? failureReason = null)
     {
         long startTimestamp = Stopwatch.GetTimestamp();
         try
@@ -202,8 +274,10 @@ internal static class TlsHandshake
         }
         catch (Exception e)
         {
-            CommunicationMetrics.RecordHandshakeFailed(
-                e is TimeoutException ? "timeout" : "tls_handshake", CommunicationMetrics.TransportTcp);
+            string reason = e is TimeoutException
+                ? "timeout"
+                : failureReason?.Invoke() ?? "tls_handshake";
+            CommunicationMetrics.RecordHandshakeFailed(reason, CommunicationMetrics.TransportTcp);
             CommunicationMetrics.RecordHandshakeDuration(
                 CommunicationMetrics.ElapsedMilliseconds(startTimestamp), CommunicationMetrics.TransportTcp);
             throw;

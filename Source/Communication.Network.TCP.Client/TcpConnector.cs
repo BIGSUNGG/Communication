@@ -1,6 +1,8 @@
 using System;
+using System.Diagnostics;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Communication.Shared.Channels;
@@ -120,18 +122,44 @@ public sealed class TcpConnector
             // ctor) is inside the try — thrown outside, it would leak the client and blast
             // the exception at the caller.
             SslStream? ssl = null;
+            bool serverCertificateRejected = false;
+            RemoteCertificateValidationCallback? serverCertificateValidation = tls.RemoteCertificateValidation;
+            if (serverCertificateValidation is not null)
+            {
+                // The app's callback decides, and the flag it sets gives the rejection its own reason
+                // tag/long instead of the generic tls_handshake failure.
+                RemoteCertificateValidationCallback userValidation = serverCertificateValidation;
+                serverCertificateValidation = (sender, peerCertificate, chain, errors) =>
+                {
+                    bool accepted = userValidation(sender, peerCertificate, chain, errors);
+                    if (!accepted)
+                    {
+                        serverCertificateRejected = true;
+                        Trace.TraceWarning(
+                            "TLS server certificate rejected by the configured validation (thumbprint " +
+                            TlsCertificateHealth.DescribeThumbprint(peerCertificate) + ", policy errors " + errors +
+                            ") — the server's subject is not logged (privacy).");
+                    }
+
+                    return accepted;
+                };
+            }
+
             try
             {
                 ssl = await TlsHandshake.AuthenticateAsync(
                     client.Client,
-                    tls.RemoteCertificateValidation,
+                    serverCertificateValidation,
                     tls.MinimumTlsVersion,
                     (stream, protocols) => stream.AuthenticateAsClientAsync(
                         tls.TargetHost ?? host,
-                        clientCertificates: null,
+                        clientCertificates: tls.ClientCertificates,
                         enabledSslProtocols: protocols,
                         checkCertificateRevocation: tls.CheckCertificateRevocation),
-                    tls.HandshakeTimeout).ConfigureAwait(false);
+                    tls.HandshakeTimeout,
+                    () => serverCertificateRejected ? "server_certificate" : "tls_handshake").ConfigureAwait(false);
+
+                WarnForClientCertificates(tls);
             }
             catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
@@ -188,5 +216,20 @@ public sealed class TcpConnector
 
         Channel = channel;
         return true;
+    }
+
+    /// <summary>Advisory expiry check for every configured client certificate (opt-in window; never fails the connect).</summary>
+    private static void WarnForClientCertificates(TcpTlsOptions tls)
+    {
+        X509CertificateCollection? certificates = tls.ClientCertificates;
+        if (certificates is null)
+        {
+            return;
+        }
+
+        foreach (X509Certificate certificate in certificates)
+        {
+            TlsCertificateHealth.WarnIfExpiring(certificate, tls, isServerCertificate: false);
+        }
     }
 }
