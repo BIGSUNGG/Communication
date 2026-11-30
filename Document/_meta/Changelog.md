@@ -11,6 +11,20 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-11-30 — 슬롯 회계 테스트가 자기 타임아웃과 경쟁하고 있었다
+
+`Test/Communication.Tests/RudpLoopbackTests.cs`의 `HostileStalledHandshake_ReturnsSlotAfterTimeout`은 두 가지를 한 테스트로 재고 있었다: (1) 반쯤 열린 핸드셰이크가 마지막 슬롯을 쥐고 있는 동안 정상 클라이언트는 거절된다, (2) 그 슬롯이 `DisconnectTimeout` 뒤에 돌아온다. 그런데 (1)의 단정은 `DisconnectTimeout = 1000` 창 안에서만 참이었다 — 전체 스위트에서 CPU가 붐비면 거절된 클라이언트의 재시도가 1초를 넘겨 슬롯이 풀린 뒤 성공해 `Assert.False()`가 실패했다(관측: `[1 s]`, `Expected: False / Actual: True`).
+
+두 행동을 각각의 타임아웃에 맞춰 분리했다:
+- `HostileStalledHandshake_HoldsTheOnlySlot_AndRefusesANormalClient` — `DisconnectTimeout = 60000`으로 예약이 단정 도중 만료될 수 없게 하고, 거절되는 클라이언트는 `ConnectTimeout = 1000`으로 빨리 포기시킨다.
+- `HostileStalledHandshake_ReturnsSlotAfterTimeout` — 기존 이름 그대로, `DisconnectTimeout = 1000` 뒤 슬롯 반환과 정상 왕복만 확인.
+
+작성 중 드러난 함정: 수락 핸들러에서 공격자 채널을 즉시 `Dispose()`하면 슬롯이 곧바로 반납되어 상한 단정이 무의미해진다(요청이 수락되면 그 피어는 이미 채널이 된다 — 관측: `active-before=1`인데 두 번째 클라이언트가 붙고 `channel=True`). 채널은 모아 두었다가 테스트 끝에서 정리한다.
+
+탐지력: `RudpNetHost.cs`의 `bool overConnections = _maxConnections is { } max && active > max;`를 `= false`로 바꾸면 상한 테스트만 `Assert.False() Failure`로 실패하고 슬롯 반환 테스트는 통과한다(정확히 두 행동이 분리됐다는 증거).
+
+검증: 전체 402/402 ×3회 연속, 기존 flake 재현 없음.
+
 ## 2026-11-30 — R19 수정이 절반만 맞았다 — 라이브러리끼리의 이름 공유는 잠금 파일로 막고 있었다
 
 전 회차에 R19 잔여를 "이름 선점(anti-squat) 불가"로 적었는데, ADR 0014의 `PipeOptions.FirstPipeInstance` 이야기를 코드보다 먼저 믿은 탓이다. 실제로는 `IpcListener.ClaimPipeName`(`IpcListener.cs:99` 호출)이 사용자별 임시 디렉터리(`%TEMP%/ds-communication-ipc/<user>`)의 `<pipe>.lock`을 `FileShare.None`으로 열어 **크로스프로세스 배타**를 걸고, 이미 열려 있으면 `Start`가 `InvalidOperationException`("already served by another listener")을 던지며 `Stop`이 놓아준다. Named Mutex가 아닌 이유는 스레드 친화성 때문에 시작/정지 스레드가 다를 때 해제가 불가능하기 때문이다(라운드 2 NEW#4).

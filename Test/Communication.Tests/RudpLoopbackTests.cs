@@ -1033,6 +1033,48 @@ public class RudpLoopbackTests
     /// (protocol id 13, ConnectRequest=6).
     /// </summary>
     [Fact]
+    public async Task HostileStalledHandshake_HoldsTheOnlySlot_AndRefusesANormalClient()
+    {
+        using var listener = new RudpListener(IPAddress.Loopback, 0);
+
+        // Collected, not disposed: disposing the attacker's channel inside the handler would hand
+        // its slot straight back and the cap assertion below would test nothing.
+        var accepted = new List<IMessageChannel>();
+        listener.Accepted += channel =>
+        {
+            lock (accepted)
+            {
+                accepted.Add(channel);
+            }
+        };
+        listener.Start(new RudpTransportOptions { MaxConnections = 1, DisconnectTimeout = 60000, AllowInsecurePlaintextDefaults = true });
+        int port = listener.LocalPort;
+
+        using var attacker = new UdpClient();
+        attacker.Connect(IPAddress.Loopback, port);
+        IPEndPoint attackerEndpoint = (IPEndPoint)attacker.Client.LocalEndPoint!;
+        byte[] request = BuildConnectRequest(RudpTransportOptions.DefaultConnectionKey, attackerEndpoint);
+        await attacker.SendAsync(request, request.Length);
+
+        await WaitUntilAsync(() => listener.ActiveConnectionCount == 1);
+
+        // The reservation lives for 60s, so it cannot expire while this assertion runs: a `true`
+        // here means the cap is not enforced for a half-open handshake, not that the slot timed out.
+        var blocked = new RudpConnector();
+        Assert.False(await blocked.ConnectAsync("127.0.0.1", port,
+            new RudpTransportOptions { AllowInsecurePlaintextDefaults = true, ConnectTimeout = 1000 }).WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.Equal(1, listener.ActiveConnectionCount);
+
+        lock (accepted)
+        {
+            foreach (IMessageChannel channel in accepted)
+            {
+                channel.Dispose();
+            }
+        }
+    }
+
+    [Fact]
     public async Task HostileStalledHandshake_ReturnsSlotAfterTimeout()
     {
         using var listener = new RudpListener(IPAddress.Loopback, 0);
@@ -1057,20 +1099,13 @@ public class RudpLoopbackTests
         byte[] request = BuildConnectRequest(RudpTransportOptions.DefaultConnectionKey, attackerEndpoint);
         await attacker.SendAsync(request, request.Length);
 
-        // Step 1: the attacker's accept reservation takes the slot.
+        // The attacker's accept reservation takes the slot …
         await WaitUntilAsync(() => listener.ActiveConnectionCount == 1);
 
-        // Step 2: while the slot is held, a normal client is rejected as over-cap (the
-        // exhaustion defense is alive).
-        var blocked = new RudpConnector();
-        Assert.False(await blocked.ConnectAsync("127.0.0.1", port).WaitAsync(TimeSpan.FromSeconds(10)));
-        Assert.Equal(1, listener.ActiveConnectionCount);
-
-        // Step 3: with the attacker silent, the slot returns after DisconnectTimeout.
+        // … and returns after DisconnectTimeout with the attacker still silent.
         await WaitUntilAsync(() => listener.ActiveConnectionCount == 0, timeoutMs: 10000);
 
-        // Step 4: prove the slot is truly free — a normal client must be able to connect and
-        // round-trip.
+        // Prove the slot is truly free — a normal client must be able to connect and round-trip.
         var connector = new RudpConnector();
         Assert.True(await connector.ConnectAsync("127.0.0.1", port));
         using var session = new RudpSession(connector.Channel!, new StringConverter(), s => new CollectHandler(s));
