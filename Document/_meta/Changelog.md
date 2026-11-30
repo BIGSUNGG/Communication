@@ -11,6 +11,12 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-12-01 — 구독자 없는 RUDP 수락이 로그 한 줄 없이 연결을 버렸다
+
+`RudpListener`는 `Accepted` 구독자가 없으면 수락한 채널을 즉시 `Dispose()`해 연결이 새지 않게 한다(`RudpListener`의 `PeerAccepted` 콜백). 그런데 이 경로는 아무 흔적도 남기지 않았고, 형제 경로(구독자가 예외를 던짐)는 `RudpNetHost.cs:585`에서 `Trace.TraceError`로 남기고 있었다. 운영자가 보면 "클라이언트가 붙었다가 즉시 끊긴다"만 보이고 서버 로그는 비어 있어, 앱 배선 버그를 네트워크 장애로 오인하게 된다.
+
+수정: 구독자 없음 분기에 1초당 1줄로 스롤틀된 `Trace.TraceWarning`을 추가했다(수락 콜백은 폴링 스레드 1개에서 돌아 평범한 필드로 충분). 회귀 테스트 `RudpAcceptedSubscriberTests.NoSubscriber_DisposesThePeer_AndTracesTheDrop` 추가 — 경고를 지우는 변이에서 10초 타임아웃으로 실패하고, 원복하면 2/2 통과. `skills/communication-rudp/SKILL.md`의 "Wrong usage → symptom → fix"에 증상 행을 추가했다.
+
 ## 2026-12-01 — 패키지 참조 페이지가 3.0.0에서 멈춰 있었다
 
 `Document/03-Reference/Packages.md`의 상태 열은 8개 행 모두 "**3.0.0**(2.9.4까지 배포)"였고 열 이름은 "TFM (목표)"였다. 실제 `Source/*/*.csproj`의 `<Version>`은 8개 전부 **3.3.1**(2026-12-01 확인)이고, 저장소 태그도 `v3.3.1`·`tcp/v3.3.1`·`rudp/v3.3.1`까지 있다. IPC.Stream 행은 "3.0.0 · 게시 보류"라 적혀 있었으나 최신 `ipc/*` 태그는 `ipc/v2.8.0`이다. 이 페이지를 보는 사람은 3.1~3.3의 QoS·압축·스트리밍·레이트 리밋/브레이커가 게시됐는지 알 수 없었다.

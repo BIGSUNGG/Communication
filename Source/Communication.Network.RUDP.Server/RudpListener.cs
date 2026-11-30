@@ -29,6 +29,9 @@ public sealed class RudpListener : IDisposable
     private readonly int _port;
     private RudpNetHost? _host;
 
+    // Accept runs on the host's single polling thread, so a plain field is enough (no interlock).
+    private long _lastNoSubscriberWarningMs;
+
     public RudpListener(IPAddress address, int port)
     {
         _address = address ?? throw new ArgumentNullException(nameof(address));
@@ -88,6 +91,16 @@ public sealed class RudpListener : IDisposable
             Action<IMessageChannel>? accepted = Accepted;
             if (accepted is null)
             {
+                // No subscriber is an app wiring bug: the peer connects and is dropped immediately. Without a
+                // line here an operator only sees "clients connect, then nothing" — the sibling path (a throwing
+                // subscriber) already traces. Throttled so a connect storm cannot flood the log.
+                long nowMs = Stopwatch.GetTimestamp() / (Stopwatch.Frequency / 1000);
+                if (nowMs - _lastNoSubscriberWarningMs >= 1000)
+                {
+                    _lastNoSubscriberWarningMs = nowMs;
+                    Trace.TraceWarning("RUDP accepted a connection but no Accepted subscriber is attached — the channel was disposed (throttled: at most one line per second).");
+                }
+
                 channel.Dispose(); // no subscriber — dispose so the connection doesn't leak, then keep accepting.
                 return;
             }

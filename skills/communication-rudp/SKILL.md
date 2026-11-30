@@ -254,6 +254,7 @@ session.Disconnected += (_, e) =>
 | Wrong usage | Symptom | Fix |
 | --- | --- | --- |
 | Creating the `RudpSession` outside `Accepted` (posting the channel elsewhere) | first messages **silently lost** — no buffering before the pipeline attaches | create the session synchronously inside `Accepted` |
+| No `Accepted` subscriber attached when a peer connects (or subscribing much later) | the accepted peer is disposed at once — client connects, then drops; server Trace shows one `no Accepted subscriber` warning per second | subscribe before/inside `Start`; the listener reads the latest subscriber per accept, so a later subscription picks up the next peer |
 | Expecting `MessageQueueOptions.Streams` (streaming) to work over RUDP | `ArgumentException` at session construction | streaming needs the byte-stream framing — use TCP or IPC for bulk transfer (2026-11-30) |
 | Big payloads on `Unreliable`/`Sequenced`/`ReliableSequenced` | send faults + **session dies with `Error`** — self-DoS | keep them small; use `ReliableOrdered`/`ReliableUnordered` for large messages; app-side size caps |
 | `catch (ArgumentException)` around plain `SendAsync` for the MTU guard | dead code — never executes | observe `SendAndFlushAsync`, and handle the `Disconnected(Error)` event |

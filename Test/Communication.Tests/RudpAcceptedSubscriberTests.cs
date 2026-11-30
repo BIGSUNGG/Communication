@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using Communication.Network.RUDP;
 using Communication.Shared.Channels;
@@ -50,6 +51,42 @@ public class RudpAcceptedSubscriberTests
         while (accepted.TryDequeue(out IMessageChannel? channel))
         {
             channel.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// A peer accepted with no <c>Accepted</c> subscriber is disposed so the connection cannot leak, and the
+    /// drop leaves one throttled Trace line. Without it an operator only sees "clients connect, then nothing":
+    /// the throwing-subscriber path already traced (<c>RudpNetHost.cs:585</c>), this one was silent.
+    /// </summary>
+    [Fact]
+    public async Task NoSubscriber_DisposesThePeer_AndTracesTheDrop()
+    {
+        TraceCapture capture = new();
+        Trace.Listeners.Add(capture); // global listener — removed in finally
+        try
+        {
+            using RudpListener listener = new(IPAddress.Loopback, 0);
+            listener.Start(new RudpTransportOptions { AllowInsecurePlaintextDefaults = true });
+            int port = listener.LocalPort;
+
+            RudpConnector client = new();
+            Assert.True(await client.ConnectAsync(Loopback, port,
+                new RudpTransportOptions { AllowInsecurePlaintextDefaults = true, DisconnectTimeout = 1000 }));
+
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline &&
+                   !capture.Messages.Any(m => m.Contains("no Accepted subscriber", StringComparison.Ordinal)))
+            {
+                await Task.Delay(50);
+            }
+
+            client.Channel?.Dispose();
+            Assert.Contains(capture.Messages, m => m.Contains("no Accepted subscriber", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Trace.Listeners.Remove(capture);
         }
     }
 }
