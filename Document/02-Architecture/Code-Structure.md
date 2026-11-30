@@ -3,7 +3,7 @@ project: DS_Communication
 type: architecture
 status: draft
 tags: [architecture, structure]
-updated: 2026-10-01
+updated: 2026-12-01
 ---
 
 # Code Structure
@@ -26,7 +26,7 @@ DS_Communication/
 │   ├── Communication.Network.RUDP.Shared/
 │   ├── Communication.Network.RUDP.Server/
 │   ├── Communication.Network.RUDP.Client/
-│   ├── Communication.IPC.Stream/      # 구현 완료 (Named Pipe — ADR 0013)
+│   ├── Communication.IPC.Stream/      # 구현 완료 (Named Pipe + UDS — ADR 0013·0015)
 │   └── Communication.IPC.SharedMemory/ # 후속
 ├── Test/
 │   └── Communication.Tests/           # Shared + TCP + RUDP + IPC.Stream 테스트 (xUnit)
@@ -39,13 +39,13 @@ DS_Communication/
 └── Legacy/                            # 아카이브 (수정·확장 대상 아님)
 ```
 
-현재 활성: Shared + TCP(Shared/Server/Client 3분할) + RUDP(Shared/Server/Client 3분할) + IPC.Stream(Named Pipe) 구현 완료, Test·Sandbox 운영 중. TCP_IOCP 6단계 보류(니즈 확인 전까지).
+현재 활성: Shared + TCP(Shared/Server/Client 3분할) + RUDP(Shared/Server/Client 3분할) + IPC.Stream(Named Pipe + UDS) 구현 완료, Test·Sandbox 운영 중. TCP_IOCP 6단계 보류(니즈 확인 전까지). 3.1~3.3 기능(우선순위·범주 예산·압축·스트리밍·레이트 리밋·서킷 브레이커·`IdleTimeout`)은 전부 Shared 안에 있고 옵트인이다 — 기본값이면 와이어·동작 불변.
 
 ## 패키지 ↔ 폴더
 
 | 프로젝트 | 네임스페이스 루트 | 포함 |
 | ---------- | ------------------- | ------ |
-| `Communication.Shared` | `Communication.Shared` | Sessions, Messages, Channels, Framing, DisconnectReason, Threading |
+| `Communication.Shared` | `Communication.Shared` | Sessions, Messages, Channels, Framing, Connection, Reconnect, Streaming, Observability, Threading, Compatibility |
 | `Communication.Network.TCP.Shared` | `Communication.Network.TCP` | TcpSession, StreamByteChannel, TcpTransportOptions |
 | `Communication.Network.TCP.Server` | `Communication.Network.TCP` | TcpListener |
 | `Communication.Network.TCP.Client` | `Communication.Network.TCP` | TcpConnector |
@@ -53,7 +53,7 @@ DS_Communication/
 | `Communication.Network.RUDP.Shared` | `Communication.Network.RUDP` | RudpSession, RudpMessageChannel, RudpSendOptions·RudpDeliveryMethod, RudpTransportOptions, 내부 RudpNetHost |
 | `Communication.Network.RUDP.Server` | `Communication.Network.RUDP` | RudpListener |
 | `Communication.Network.RUDP.Client` | `Communication.Network.RUDP` | RudpConnector |
-| `Communication.IPC.Stream` | `Communication.IPC.Stream` | IpcConnector, IpcListener, IpcSession, IpcTransportOptions, NamedPipeByteChannel (UDS는 추후 전송 — ADR 0013) |
+| `Communication.IPC.Stream` | `Communication.IPC.Stream` | IpcConnector, IpcListener, IpcSession, IpcTransportOptions, NamedPipeByteChannel, `UdsConnector`·`UdsListener`·`UdsSocketByteChannel`·`UdsListenerOptions`·`UdsPeerCredentials` (UDS 3.0.0+ — ADR 0013·0015) |
 | `Communication.IPC.SharedMemory` | `Communication.IPC.SharedMemory` | SharedMemory channel 어댑터 |
 
 의존: 모든 전송 패키지 → `Communication.Shared`만. 전송 패키지끼리 참조하지 않는다 (같은 스택의 `.Shared` 참조만 예외). LiteNetLib은 **RUDP.Shared만** 참조한다 — Server·Client는 전이 참조로 받고 LiteNetLib 타입을 코드에 등장시키지 않는다.
@@ -62,29 +62,21 @@ DS_Communication/
 
 ```
 Communication.Shared/
-├── Sessions/
-│   ├── ISession.cs
-│   └── Session.cs
-├── Messages/
-│   ├── IMessageConverter.cs
-│   ├── IMessageHandler.cs
-│   ├── MessageHandler.cs
-│   ├── MessagePipeline.cs
-│   ├── MessageQueueOptions.cs
-│   └── PooledBufferWriter.cs          # 내부 — 직렬화·coalesce 버퍼
-├── Channels/
-│   ├── IByteChannel.cs
-│   ├── IMessageChannel.cs
-│   └── SendOptions.cs
-├── Framing/
-│   ├── LengthPrefixFramer.cs
-│   └── LengthPrefixFrameReader.cs
-├── Connection/
-│   ├── DisconnectReason.cs
-│   └── DisconnectedEventArgs.cs
-└── Threading/
-    └── SignalGate.cs
+├── Sessions/            ISession, Session
+├── Messages/            IMessageConverter, IMessageHandler, MessageHandler, MessagePipeline,
+│                        MessageQueueOptions, PooledBufferWriter(내부), ReceiveRateLimitOptions,
+│                        ReceiveRateLimiter, SendRejectedException, SendFailureEventArgs
+├── Channels/            IByteChannel, IMessageChannel, SendOptions
+├── Framing/             LengthPrefixFramer, LengthPrefixFrameReader, StreamAdapters
+├── Connection/          DisconnectReason, DisconnectedEventArgs
+├── Reconnect/           ReconnectPolicy, ReconnectingConnector, ReconnectState, CircuitBreakerPolicy, CircuitBreaker
+├── Streaming/           StreamOptions, StreamFrame, StreamMultiplexer, StreamHandle, IStreamHandle, StreamAbortReason
+├── Observability/       CommunicationMetrics — Meter("Communication") 20종 ([[../03-Reference/Observability|Observability]])
+├── Threading/           SignalGate
+└── Compatibility/       IsExternalInit (netstandard2.1에서 init 접근자 지원)
 ```
+
+2026-12-01에 `ls`로 대조해 갱신했다 — `Reconnect/`·`Streaming/`·`Observability/`는 2026-11-29~30에 들어왔는데 이 지도에는 없었다(구 표는 `Connection/`·`Threading/`까지만 나열).
 
 공유 `IConnector`/`IListener` 인터페이스와 `ISharedMemoryChannel` 예약은 실제 필요 시점까지 보류.
 

@@ -11,6 +11,12 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-12-01 — 코드 구조 지도에 최근 한 달에 생긴 폴더가 없었다
+
+`Document/02-Architecture/Code-Structure.md`의 "Shared 내부 (실제)" 트리는 `Sessions`·`Messages`·`Channels`·`Framing`·`Connection`·`Threading`까지만 나열하고 있었고(`updated: 2026-10-01`), 2026-11-29~30에 추가된 `Reconnect/`(`ReconnectPolicy`·`ReconnectingConnector`·`ReconnectState`·`CircuitBreakerPolicy`·`CircuitBreaker`)·`Streaming/`(`StreamOptions`·`StreamFrame`·`StreamMultiplexer`·`StreamHandle`·`IStreamHandle`·`StreamAbortReason`)·`Observability/`(`CommunicationMetrics`)와 `Messages/`의 신규 파일(`ReceiveRateLimitOptions`·`ReceiveRateLimiter`·`SendRejectedException`·`SendFailureEventArgs`)이 빠져 있었다. 코드를 처음 보는 사람·에이전트가 재접속·스트리밍·계측 구현의 위치를 이 지도에서 찾을 수 없는 상태였다.
+
+정정: `ls`로 실제 폴더를 대조해 트리를 다시 적고, 네임스페이스 표의 `Communication.Shared` 포함 목록을 갱신하고, IPC 행의 "UDS는 추후 전송"을 3.0.0+ 구현 사실(ADR 0013·0015)로 바로잡고, "현재 활성" 줄에 3.1~3.3 옵트인 기능이 모두 Shared 안에 있음을 명시했다.
+
 ## 2026-12-01 — 볼트 진입 페이지(Home)가 6주 전 상태를 말하고 있었다
 
 `Document/01-Overview/Home.md`는 `updated: 2026-10-01`인 채로 "테스트 **165** 통과, NuGet **2.7.1** 배포, ADR 0009까지"를 현재 상태로 서술했다. 실제는 테스트 403(2026-11-30 측정), 패키지 3.3.1(8개), ADR 0001–0018, 스트리밍·레이트 리밋·서킷 브레이커·QoS·압축·`IdleTimeout` 구현 완료, CI는 ubuntu+windows 매트릭스다. 진입 문서를 읽은 사람이 배포 버전을 2.7.1로, 기능 범위를 IPC.Stream까지만 알게 되는 상태였다.
