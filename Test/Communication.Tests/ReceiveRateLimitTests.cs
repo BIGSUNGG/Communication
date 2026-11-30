@@ -277,6 +277,28 @@ public class ReceiveRateLimitTests
     }
 
     [Fact]
+    public async Task DerivedMessageBurst_OfAFractionalRate_IsRoundedUp()
+    {
+        var channel = new FakeByteChannel();
+        var handler = new RecordingHandler();
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler, Limited(new ReceiveRateLimitOptions
+        {
+            MessagesPerSecond = 2.5, // ceil(2.5) = 3: a floor implementation admits only two
+        }));
+        pipeline.Start();
+
+        for (int i = 0; i < 4; i++)
+        {
+            FeedFrame(channel, "x");
+        }
+
+        await WaitUntilAsync(() => handler.Messages.Count + pipeline.DroppedCount >= 4);
+
+        Assert.Equal(3, handler.Messages.Count);
+        Assert.Equal(1, pipeline.DroppedCount);
+    }
+
+    [Fact]
     public async Task ByteBurst_UpToTheCapacity_IsAccepted_AndTheNextFrameIsDropped()
     {
         var channel = new FakeByteChannel();

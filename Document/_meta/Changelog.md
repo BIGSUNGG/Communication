@@ -10,6 +10,12 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — COM-F09 재검토 잔여(F5) 보강
+
+Wave 4 재검토(`.crew/reviews/lwave4-COM-rereview.md`, PASS_WITH_NOTES)가 남긴 F5 잔여를 닫았다. 파생 메시지 버스트가 **소수** rate에서 `ceil`로 올림되는지 고정하는 테스트(`DerivedMessageBurst_OfAFractionalRate_IsRoundedUp`, `MessagesPerSecond = 2.5` → 3건 수용·1건 드롭)를 추가했다. `Math.Ceiling`→`Math.Floor` 변이에서 이 테스트가 `Expected: 3 / Actual: 2`로 실패함을 실측했고(보강 전 변이는 0건 검출), `Max(1, …)` 절은 rate > 0이면 `ceil ≥ 1`이라 테스트로 관측할 수 없어 그대로 둔다. F7의 교차 호출 사유 잔여(새 `ConnectAsync` 시작 시 `Reason`이 `Error`로 초기화)는 이번 범위 밖으로 남긴다.
+
+**게이트 실측.** Release build 경고 0 / 오류 0 · 전체 `390/390` 통과(직전 389 + 1) · 신규 필터 3회 통과 · `git status` clean. 공개 계약·기본값·와이어 불변이라 README·`skills/`는 그대로다(외부에서 관측되지 않는 테스트 보강).
+
 ## 2026-11-30 — COM-F09 리뷰 NOTE 해소 (3.3.0 후속)
 
 Wave 4 리뷰(`.crew/reviews/lwave4-COM.md`)의 NOTE 9건을 닫았다. **계약·기본값·와이어는 불변**이고, 테스트 탐지력과 문언만 실측에 맞췄다. 결정 문언 정정은 [[../05-Decisions/0018-rate-limit-and-circuit-breaker|ADR 0018]] "리뷰 후속"에 남겼다.
