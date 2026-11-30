@@ -11,6 +11,14 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-11-30 — IPC 인스턴스 예산(`MaxInstances`)의 대기·재생성 계약을 테스트로 고정
+
+`IpcListenerOptions.MaxInstances`(문서 `Source/Communication.IPC.Stream/IpcTransportOptions.cs:79-92`: "양수를 주면 리스너가 인스턴스가 반환될 때까지 기다린다, Unix는 이름당 1개로 고정")는 Doxygen 계약만 있고 `Test/`에 그 경로를 지나는 테스트가 없었다. 특히 인스턴스가 전부 반환된 뒤 **같은 이름으로 인스턴스를 다시 만드는** 경로(`IpcListener.CreateServerInstance`가 매번 `MaxInstances`를 `maxNumberOfServerInstances`로 넘긴다)는 회귀 시 조용히 수용이 멈출 수 있는 자리다.
+
+테스트 `IpcStreamTests.MaxInstances_OneConnectionAtATime_AndTheNextIsAcceptedAfterRelease`(Windows 전용, Unix는 문서대로 1개 고정이라 early return): 상한 1로 첫 연결을 받고 → 두 번째 연결이 300ms 안에 완료되지 않는 것과 `Accepted`가 1건인 것을 확인 → 첫 연결(클라이언트+서버 채널)을 닫으면 대기하던 두 번째 연결이 성공하고 `Accepted`가 다시 1건이 된다.
+
+변이 검출: `IpcListener.cs:82` `_windows ? _listenerOptions.MaxInstances : 1` → `IpcListenerOptions.UnboundedInstances`로 바꾸면 `Assert.False() Failure`로 실패(대기 없이 즉시 수용). 원복 후 전체 403/403, Release·Debug 경고 0/오류 0.
+
 ## 2026-11-30 — 피어 id 재사용 테스트가 300ms 침묵 창에 걸려 있었다
 
 `Test/Communication.Tests/RudpLoopbackTests.cs`의 `LateDispose_AfterPeerIdReuse_DoesNotCorruptNewSession`이 8회 중 1회 `System.TimeoutException : The condition was not satisfied in time.`(line 880, `accepted.Count == 2` 대기)로 실패했다. 리스너는 `DisconnectTimeout = 300`으로 A의 침묵 피어를 빨리 만료시키는데, 그 값은 B에게도 적용된다. B의 슬롯은 `OnConnectionRequest`에서 예약되고 채널 통지는 `OnPeerConnected`에서 일어나 두 사건 사이에 폴링 간격이 있고, 그 사이 B는 아무것도 보내지 않는다 — 부하가 걸리면 그 창이 300ms를 넘겨 B가 인도되기 전에 만료됐다.

@@ -394,6 +394,43 @@ public class IpcStreamTests
     /// <c>PipeOptions.FirstPipeInstance</c>, and <see cref="IpcListener.Stop"/> releases it again.
     /// </summary>
     [Fact]
+    public async Task MaxInstances_OneConnectionAtATime_AndTheNextIsAcceptedAfterRelease()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            // The instance budget is a Windows named-pipe concept; Unix caps a name at one instance anyway.
+            return;
+        }
+
+        string pipeName = NewPipeName();
+        var accepted = new System.Collections.Concurrent.ConcurrentQueue<IByteChannel>();
+        using var listener = new IpcListener(pipeName, new IpcListenerOptions { MaxInstances = 1 });
+        listener.Accepted += accepted.Enqueue;
+        listener.Start();
+
+        var first = new IpcConnector();
+        Assert.True(await first.ConnectAsync(pipeName, new IpcTransportOptions { ConnectTimeout = 5000 }));
+        await WaitUntilAsync(() => accepted.Count == 1);
+
+        // The single instance is taken: the second client must wait, not be served.
+        var second = new IpcConnector();
+        Task<bool> secondConnect = second.ConnectAsync(pipeName, new IpcTransportOptions { ConnectTimeout = 8000 });
+        await Task.Delay(300);
+        Assert.False(secondConnect.IsCompleted);
+        Assert.Single(accepted);
+
+        // Releasing the first connection returns the instance — the waiting client then connects,
+        // which also proves an instance can be re-created for the same name after all were released.
+        first.Channel!.Dispose();
+        accepted.TryDequeue(out IByteChannel? firstServer);
+        firstServer!.Dispose();
+
+        Assert.True(await secondConnect.WaitAsync(TimeSpan.FromSeconds(5)));
+        await WaitUntilAsync(() => accepted.Count == 1);
+        second.Channel!.Dispose();
+    }
+
+    [Fact]
     public void SecondListener_OnTheSamePipeName_FailsToStart_AndTheNameIsFreeAfterStop()
     {
         string pipeName = NewPipeName();
