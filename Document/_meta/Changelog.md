@@ -10,6 +10,14 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — CONTEXT(진입 문서)가 3.2/3.3 기능을 빠뜨리고 있었다
+
+`Document/00-AI/CONTEXT.md`는 AGENTS.md가 모든 세션에 "가장 먼저 읽는다"고 지정한 진입 문서인데, 최근 추가된 **스트리밍(ADR 0017)**·**수신 레이트 리밋·서킷 브레이커(ADR 0018)**·`IdleTimeout`이 요약에서 빠져 있었다 — 이 문서만 읽고 시작하면 최신 공개 계약을 모른 채 작업하게 된다.
+
+정정 내용: ①요약에 3.2.0/3.3.0 절 추가(스트리밍 옵트인 `MessageQueueOptions.Streams`·`OpenStreamAsync`/`IStreamHandle`/`StreamOpened`·`StreamOptions` 상한 6종·`StreamAbortedException`/`StreamAbortReason`·바이트 스트림 전용, `ReceiveRateLimit`와 `ReceiveLimitPolicy.Drop` 기본, `ReconnectPolicy.CircuitBreaker`/`CircuitBreakerPolicy`(임계 5·쿨다운 30s 기본)·`ReconnectPhase.CircuitOpen`+`Reason`, `IdleTimeout`, 해제 폭탄 상한 옵션명 `MaxDecompressedFrameBytes`) ②테스트 수 363→**397**(실측) ③패키지 표의 4행 `2.7.1 배포`→`3.3.0 배포`(csproj 8개 전부 3.3.0) ④읽을 순서 ADR 목록이 0013에서 끊겨 있던 것을 0014~0018까지 연결.
+
+검증: 전체 테스트 397/397, ADR 파일 0014·0017·0018 실제 존재 확인, `CircuitBreakerPolicy.DefaultFailureThreshold = 5`·`DefaultCooldown = 30s`, `LengthPrefixFramer.StreamFlag = 0x4000_0000`, `ReceiveRateLimitOptions._policy = ReceiveLimitPolicy.Drop` 대조. 코드 변경 없음.
+
 ## 2026-11-30 — CI가 DTLS 셀프테스트를 돌린다
 
 `Sandbox/Chat.RUDP --tls-selftest`(핀닝 연결·5개 전송 방식 왕복·청킹, 실패 시 exit 1)는 `Document/04-Guides/Getting-Started.md:196`에 검증 절차로 적혀 있었지만, 워크플로는 `--selftest` 3건만 돌리고 있었다 — 가장 위험한 전송 경로(DTLS)의 실검증이 손으로만 실행되는 상태였다.
