@@ -86,7 +86,9 @@ public sealed class UdsListener : IDisposable
     /// <param name="options">Accept options — only <see cref="IpcTransportOptions.MaxConnections"/> applies to a listener.</param>
     /// <exception cref="InvalidOperationException">Already started, disposed, or the path is already in use / cannot be bound.</exception>
     /// <exception cref="IOException">The socket file permissions could not be applied (fail-closed on Unix).</exception>
-    /// <exception cref="PlatformNotSupportedException"><see cref="UdsListenerOptions.RequiredPeerUserId"/> is set on Windows.</exception>
+    /// <exception cref="PlatformNotSupportedException"><see cref="UdsListenerOptions.RequiredPeerUserId"/> is set on
+    /// Windows, or Windows without <see cref="UdsListenerOptions.AllowAnyLocalUser"/> (an AF_UNIX socket has no file
+    /// mode there, so the parent directory ACL alone decides who can connect).</exception>
     public void Start(IpcTransportOptions? options = null)
     {
         IpcTransportOptions effective = options ?? new IpcTransportOptions();
@@ -103,11 +105,25 @@ public sealed class UdsListener : IDisposable
                 throw new InvalidOperationException("The listener is already started.");
             }
 
-            if (_listenerOptions.RequiredPeerUserId.HasValue && RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
-                throw new PlatformNotSupportedException(
-                    "Peer user-id validation is not available on Windows AF_UNIX sockets. " +
-                    "Leave UdsListenerOptions.RequiredPeerUserId unset and authenticate in the application protocol.");
+                if (_listenerOptions.RequiredPeerUserId.HasValue)
+                {
+                    throw new PlatformNotSupportedException(
+                        "Peer user-id validation is not available on Windows AF_UNIX sockets. " +
+                        "Leave UdsListenerOptions.RequiredPeerUserId unset and authenticate in the application protocol.");
+                }
+
+                if (!_listenerOptions.AllowAnyLocalUser)
+                {
+                    // Fail-closed: on Windows the socket file has no mode, so whoever the parent directory ACL
+                    // lets through can connect — and the library cannot see or tighten that ACL (COM-SEC-003).
+                    throw new PlatformNotSupportedException(
+                        "Windows AF_UNIX sockets have no file permissions, so every local account the socket path's " +
+                        "parent directory ACL allows can connect. Bind under a directory restricted to this account " +
+                        "(for example %LOCALAPPDATA%) and set UdsListenerOptions.AllowAnyLocalUser = true to accept " +
+                        "that boundary, or use the named-pipe stack (IpcListenerOptions.CurrentUserOnly) instead.");
+                }
             }
 
             Socket socket = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);

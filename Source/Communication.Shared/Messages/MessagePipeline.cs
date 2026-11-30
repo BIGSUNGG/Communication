@@ -747,6 +747,7 @@ public sealed class MessagePipeline : IDisposable
                 // Inbound rate limit (COM-F09): checked after the stream branch — a stream's window already
                 // bounds its frames — and before decompression/deserialization, so a flood never reaches the
                 // converter. Dropping here leaves framing intact: the whole frame was already read.
+                int decompressionLimit = _maxDecompressedFrameBytes;
                 if (_receiveLimiter is { } limiter)
                 {
                     ReceiveLimitResult verdict = limiter.TryAcquire(frame.Length);
@@ -761,6 +762,18 @@ public sealed class MessagePipeline : IDisposable
                         }
 
                         continue;
+                    }
+
+                    if (compressed)
+                    {
+                        // Wire bytes are not the cost of a compressed frame — decompression CPU grows with
+                        // the output, and it runs before anything can be billed. Bound the work at what the
+                        // byte budget can still pay for (the wire bytes just spent included), then bill the
+                        // output size below; otherwise a stream of 100-byte frames could each spend a full
+                        // MaxDecompressedFrameBytes of CPU for 100 tokens (COM-SEC-002).
+                        decompressionLimit = (int)Math.Min(
+                            (long)decompressionLimit,
+                            (long)frame.Length + limiter.AvailableBytes);
                     }
                 }
 
@@ -779,15 +792,46 @@ public sealed class MessagePipeline : IDisposable
                             new InvalidDataException("Received a compressed frame while payload compression is disabled."));
                         return;
                     }
-                    else if (!TryDecompress(frame, out message, out bool bomb, out Exception? decompressionError))
+                    else if (!TryDecompress(frame, decompressionLimit, out message, out int decompressedLength,
+                        out bool overLimit, out Exception? decompressionError))
                     {
+                        if (overLimit && decompressionLimit < _maxDecompressedFrameBytes)
+                        {
+                            // The budget, not the configured ceiling, ended the frame: the work was bounded,
+                            // so it is a rate-limit drop, never a bomb (and no CPU was wasted on the rest).
+                            RecordRateLimited(ReceiveLimitResult.ByteLimit);
+                            if (_receiveLimiter!.Policy == ReceiveLimitPolicy.Disconnect)
+                            {
+                                RequestDisconnect(DisconnectReason.RateLimit,
+                                    new InvalidOperationException("The inbound message rate limit was exceeded."));
+                                return;
+                            }
+
+                            continue;
+                        }
+
                         // Fail closed: an over-limit or malformed frame is never partially processed.
-                        RecordDroppedMessage(bomb ? "decompression_bomb" : "decompression_error");
+                        RecordDroppedMessage(overLimit ? "decompression_bomb" : "decompression_error");
                         RequestDisconnect(DisconnectReason.Error, decompressionError);
                         return;
                     }
                     else
                     {
+                        // Bill the expanded bytes: the frame's rate-limit cost is its decompressed size.
+                        if (_receiveLimiter is { } chargeLimiter &&
+                            !chargeLimiter.TryChargeAdditionalBytes(decompressedLength - frame.Length))
+                        {
+                            RecordRateLimited(ReceiveLimitResult.ByteLimit);
+                            if (chargeLimiter.Policy == ReceiveLimitPolicy.Disconnect)
+                            {
+                                RequestDisconnect(DisconnectReason.RateLimit,
+                                    new InvalidOperationException("The inbound message rate limit was exceeded."));
+                                return;
+                            }
+
+                            continue;
+                        }
+
                         Interlocked.Increment(ref _decompressedReceiveCount);
                         CommunicationMetrics.RecordDecompressed(Transport, SessionId);
                     }
@@ -897,14 +941,21 @@ public sealed class MessagePipeline : IDisposable
     }
 
     /// <summary>
-    /// Decompresses one frame into a pooled buffer bounded by <see cref="MessageQueueOptions.MaxDecompressedFrameBytes"/>.
+    /// Decompresses one frame into a pooled buffer bounded by <paramref name="limit"/> (and therefore
+    /// by <see cref="MessageQueueOptions.MaxDecompressedFrameBytes"/>).
     /// </summary>
-    private bool TryDecompress(ReadOnlyMemory<byte> frame, out object message, out bool bomb, out Exception? error)
+    private bool TryDecompress(
+        ReadOnlyMemory<byte> frame,
+        int limit,
+        out object message,
+        out int decompressedLength,
+        out bool overLimit,
+        out Exception? error)
     {
         message = null!;
-        bomb = false;
+        decompressedLength = 0;
+        overLimit = false;
         error = null;
-        int limit = _maxDecompressedFrameBytes;
         byte[] buffer = ArrayPool<byte>.Shared.Rent(Math.Min(Math.Max(frame.Length * 2, 1024), limit));
         int written = 0;
         try
@@ -926,7 +977,7 @@ public sealed class MessagePipeline : IDisposable
                         Span<byte> probe = stackalloc byte[1];
                         if (brotli.Read(probe) > 0)
                         {
-                            bomb = true;
+                            overLimit = true;
                             error = new InvalidDataException(
                                 $"A compressed frame expands beyond the limit of {limit} bytes.");
                             return false;
@@ -954,6 +1005,7 @@ public sealed class MessagePipeline : IDisposable
 
             // The converter contract is span-in, no retention — the array goes back to the pool below.
             message = _converter.Deserialize(new ReadOnlySpan<byte>(buffer, 0, written));
+            decompressedLength = written;
             return true;
         }
         catch (Exception e)
@@ -1258,22 +1310,52 @@ public sealed class MessagePipeline : IDisposable
             return;
         }
 
-        Disconnected?.Invoke(reason, exception);
-
-        // Fail pending stream operations now rather than when the owner gets around to disposing — a
-        // blocked reader must not wait for an application teardown that may take a while.
-        _streams?.FailAll();
-
-        // Stop after notifying — even a standalone pipeline then faults later sends and its
-        // loops exit. Order matters: stopping first could re-enter this path from subscribers
-        // or let teardown suppress the notification.
-        Volatile.Write(ref _stopped, 1);
         try
         {
-            _cts.Cancel();
+            NotifyDisconnected(reason, exception);
         }
-        catch (ObjectDisposedException)
+        finally
         {
+            // Teardown must run whatever the subscribers do: a throwing handler would otherwise leave
+            // the pipeline "connected" forever — sends keep queuing into a dead channel (COM-ARCH-014).
+
+            // Fail pending stream operations now rather than when the owner gets around to disposing — a
+            // blocked reader must not wait for an application teardown that may take a while.
+            _streams?.FailAll();
+
+            // Stop after notifying — even a standalone pipeline then faults later sends and its
+            // loops exit. Order matters: stopping first could re-enter this path from subscribers
+            // or let teardown suppress the notification.
+            Volatile.Write(ref _stopped, 1);
+            try
+            {
+                _cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+    }
+
+    /// <summary>Raises <see cref="Disconnected"/>, isolating throwing subscribers so one cannot block the teardown that follows.</summary>
+    private void NotifyDisconnected(DisconnectReason reason, Exception? exception)
+    {
+        Action<DisconnectReason, Exception?>? subscribers = Disconnected;
+        if (subscribers is null)
+        {
+            return;
+        }
+
+        foreach (Delegate subscriber in subscribers.GetInvocationList())
+        {
+            try
+            {
+                ((Action<DisconnectReason, Exception?>)subscriber)(reason, exception);
+            }
+            catch (Exception e)
+            {
+                Trace.TraceError($"Disconnected subscriber exception — isolated, continuing: {e}");
+            }
         }
     }
 

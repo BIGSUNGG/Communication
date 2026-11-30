@@ -31,7 +31,13 @@ public enum ReceiveLimitPolicy
 /// <para>
 /// The limit is per pipeline, i.e. per connection. The message-channel path (RUDP) and the framed
 /// path (TCP, IPC) both apply it; stream frames (COM-F08) do not — their window already bounds them.
-/// Bytes are measured after framing: a frame's payload length, excluding the 4-byte header.
+/// Bytes are measured after framing: a frame's payload length, excluding the 4-byte header. A
+/// compressed frame is billed at its <b>decompressed</b> size (its wire size is charged before
+/// decompression, the expansion after), and the decompression work itself is capped by the byte
+/// budget still available — otherwise a stream of tiny high-ratio frames would spend CPU bounded only
+/// by <see cref="MessageQueueOptions.MaxDecompressedFrameBytes"/> (COM-SEC-002). A frame that needs
+/// more than the remaining budget is refused like any other over-limit message (drop, or disconnect
+/// under <see cref="ReceiveLimitPolicy.Disconnect"/>).
 /// </para>
 /// </remarks>
 public sealed class ReceiveRateLimitOptions

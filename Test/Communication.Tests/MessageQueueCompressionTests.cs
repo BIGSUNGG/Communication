@@ -223,6 +223,42 @@ public class MessageQueueCompressionTests
         Assert.Equal(0, pipeline.ReceivedCount);
     }
 
+    /// <summary>
+    /// COM-SEC-002: a compressed frame that expands hugely from a few wire bytes must be billed at its
+    /// decompressed size, not its wire size — otherwise the byte budget (the only thing bounding
+    /// decompression CPU) pays for a 1 KB frame 100 KB worth of work. The first frame spends most of
+    /// the burst; the identical second frame no longer fits and is refused as a rate-limit drop, not
+    /// decompressed and not a disconnect (default policy).
+    /// </summary>
+    [Fact]
+    public async Task RateLimit_BillsTheDecompressedSize_NotTheWireSize()
+    {
+        byte[] frame = Frame(Brotli(Encoding.UTF8.GetBytes(Payload(10_000))), compressed: true);
+        FakeByteChannel channel = new();
+        RecordingHandler received = new();
+        using MessagePipeline pipeline = new(
+            channel,
+            new StringConverter(),
+            received,
+            new MessageQueueOptions
+            {
+                CompressionEnabled = true,
+                ReceiveRateLimit = new ReceiveRateLimitOptions { BytesPerSecond = 1, ByteBurst = 12_000 },
+            });
+        pipeline.Start();
+
+        channel.Feed(frame);
+        await WaitForAsync(() => received.Messages.Count == 1);
+        Assert.Equal(0, pipeline.DroppedCount);
+
+        channel.Feed(frame);
+        await WaitForAsync(() => pipeline.DroppedCount == 1);
+
+        Assert.Single(received.Messages); // the second expansion was never delivered
+        Assert.Equal(1, pipeline.ReceivedCount);
+        Assert.Equal(1, pipeline.DecompressedReceiveCount);
+    }
+
     [Fact]
     public async Task CompressedFlagWithCompressionOff_IsRejectedInsteadOfMisread()
     {

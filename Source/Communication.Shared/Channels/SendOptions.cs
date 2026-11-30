@@ -5,6 +5,11 @@ namespace Communication.Shared.Channels;
 /// marker base per-stack options extend (e.g. <c>RudpSendOptions</c>). Passing <c>null</c> instead of
 /// an instance allocates nothing.
 /// </summary>
+/// <remarks>
+/// Both values are <c>init</c>-only. Stacks expose shared per-method instances (RUDP's
+/// <c>RudpSendOptions.ReliableOrdered</c>), and a settable property would let one caller retune a process-wide
+/// singleton for every session — the values are fixed when the options object is built instead (COM-ARCH-015).
+/// </remarks>
 public class SendOptions
 {
     /// <summary>
@@ -14,12 +19,12 @@ public class SendOptions
     /// validated against <c>MessageQueueOptions.PriorityLevels</c> — which defaults to <c>1</c>, so
     /// priorities only become available after the pipeline opts in.
     /// </summary>
-    public int Priority { get; set; }
+    public int Priority { get; init; }
 
     /// <summary>
     /// Category tag matched against <c>MessageQueueOptions.CategoryByteBudgets</c>. <c>null</c> (default)
     /// means uncategorized: no category budget applies and no per-category byte accounting is kept.
     /// Ignored when the options declare no category budgets.
     /// </summary>
-    public string? Category { get; set; }
+    public string? Category { get; init; }
 }

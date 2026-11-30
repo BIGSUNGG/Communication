@@ -116,16 +116,17 @@ updated: 2026-11-30
 
 | 옵션 | 설명 |
 | ---------- | ------------------------------- |
-| `Enabled` | SO_KEEPALIVE 등 OS keep-alive 적용 |
-| `IdleTime` | 연결 유휴 후 첫 probe까지 (가능한 OS만) |
-| `Interval` | probe 간격 (가능한 OS만) |
-| `RetryCount` | 응답 없는 probe 허용 횟수 (가능한 OS만) |
+| `Enabled` | `SO_KEEPALIVE` 활성 — 아래 세 값의 전제 |
+| `IdleTime` | 연결 유휴 후 첫 probe까지 (`TCP_KEEPIDLE`, macOS `TCP_KEEPALIVE`) |
+| `Interval` | probe 간격 (`TCP_KEEPINTVL`) |
+| `RetryCount` | 응답 없는 probe 허용 횟수 (`TCP_KEEPCNT`), `0` = 플랫폼 기본 |
 
 `TcpTransportOptions.KeepAlive` / `TcpIocpTransportOptions.KeepAlive`에 설정.
 
 - **기본값 변경(2026-11-10)**: `KeepAlive` 기본이 `null`(미적용) → **활성 인스턴스**(`Enabled=true`, `IdleTime=60초`, `Interval=15초`, `RetryCount=4`). 죽은 피어를 OS가 회수하는 경로를 기본으로 켠 것이며, **살아 있지만 조용한 연결에는 영향이 없다**(정상 트래픽이 있는 세션은 probe 자체가 나가지 않는다). 명시적으로 `null`을 대입하면 이전처럼 미적용.
 - half-open 감지 보조용. 앱 하트비트(ping 메시지)와 별개.
 - Windows는 `SIO_KEEPALIVE_VALS` IOControl, Unix는 원시 TCP 옵션(Linux `TCP_KEEPIDLE`=4/`TCP_KEEPINTVL`=5, macOS 유휴 `TCP_KEEPALIVE`=16)으로 적용한다. 미지원 필드는 조용히 무시된다.
+- **적용 방식 수정(2026-12-01, COM-PERF-006)**: 플랫폼별 원시 번호를 넘기지 않고 **관리 `SocketOptionName`**(`TcpKeepAliveTime`=3, `TcpKeepAliveInterval`=17, `TcpKeepAliveRetryCount`=16)으로 넘긴다. 플랫폼 매핑은 .NET 런타임이 소유한다 — Linux `TCP_KEEPIDLE`/`TCP_KEEPINTVL`/`TCP_KEEPCNT`, macOS `TCP_KEEPALIVE`/`TCP_KEEPINTVL`/`TCP_KEEPCNT`, Windows는 `setsockopt`(10 1709 이전은 `SIO_KEEPALIVE_VALS` 경유). 이전 구현은 Unix에 Windows 소켓 옵션 번호(4·5·16)를 그대로 넘겼고, 그 값들은 Unix `SOL_TCP`에서 다른 옵션(4=`TCP_KEEPIDLE` 아님)이거나 미정의여서 **Unix에서 세 값이 조용히 무시됐다**(`SO_KEEPALIVE`만 켜지고 유휴 2시간 기본값 유지). 플랫폼별 미지원 필드는 여전히 그 필드만 무시된다(나머지는 적용). 회귀 장벽: `KeepAliveApplicatorTests`가 적용 후 `GetSocketOption`으로 60/15/4를 되읽어 확인하고, CI의 Linux 레그가 원시 상수 회귀를 실제 커널 오류로 잡는다.
 
 ## RUDP (LiteNetLib)
 
@@ -188,14 +189,28 @@ updated: 2026-11-30
 
 ## UDS (Unix domain socket, 2026-11-29)
 
-`UdsListener.Start(options)` · `UdsConnector.ConnectAsync(..., options)`에 **같은 `IpcTransportOptions`**를 넘긴다(위 표의 `ConnectTimeout`·`MaxConnections`가 그대로 적용). 경로 기반 전송이라 Linux·macOS·Windows 10 1803+/Server 2019+ AF_UNIX에서 동작한다. Windows는 소켓 파일퍼미션과 피어 UID를 커널이 제공하지 않으므로 `RequiredPeerUserId`를 설정한 `Start`는 `PlatformNotSupportedException`으로 거부되고(fail-closed), 그 옵션을 비우면 Windows에서도 쓸 수 있다(인증은 앱 핸드셰이크).
+`UdsListener.Start(options)` · `UdsConnector.ConnectAsync(..., options)`에 **같은 `IpcTransportOptions`**를 넘긴다(위 표의 `ConnectTimeout`·`MaxConnections`가 그대로 적용). 경로 기반 전송이라 Linux·macOS·Windows 10 1803+/Server 2019+ AF_UNIX에서 동작한다. Windows는 소켓 파일퍼미션과 피어 UID를 커널이 제공하지 않으므로 `RequiredPeerUserId`를 설정한 `Start`는 `PlatformNotSupportedException`으로 거부되고(fail-closed), **같은 이유로 Windows에서 `UdsListenerOptions.AllowAnyLocalUser = true`를 명시하지 않은 `Start`도 `PlatformNotSupportedException`으로 거부된다**(2026-12-01, COM-SEC-003 — 아래 표와 [위협 모델](#uds-위협-모델-2026-12-01-com-sec-003)).
 
 | `UdsListenerOptions` | 설명 | 기본 |
 | ------ | ------ | ------ |
-| `SocketFilePermissions` | `Bind` 직후 소켓 파일에 적용할 `chmod` 모드. 실패하면 리스너를 기동하지 않는다(fail-closed). `0..0x1FF` 밖은 거부. Windows에서는 무시(파일 퍼미스 없음) | `0x180`(0600) |
+| `AllowAnyLocalUser` | **신규(2026-12-01, COM-SEC-003)** — Windows에서 "소켓 경로 부모 디렉터리 ACL이 허용하는 모든 로컬 계정이 접속할 수 있다"는 경계를 명시적으로 수용. `false`인 채로 Windows에서 `Start`하면 `PlatformNotSupportedException`(fail-closed). Unix에서는 의미 없음(파일 퍼미션이 경계) | `false` |
+| `SocketFilePermissions` | `Bind` 직후 소켓 파일에 적용할 `chmod` 모드. 실패하면 리스너를 기동하지 않는다(fail-closed). `0..0x1FF` 밖은 거부. Windows에는 파일 퍼미스가 없어 무시되며, 대신 `AllowAnyLocalUser` opt-in을 요구한다 | `0x180`(0600) |
 | `RequiredPeerUserId` | 피어 UID 확인(Linux `SO_PEERCRED` / macOS `getpeereid`). 불일치 연결은 `Accepted` 전에 닫고 `reason=peer_credentials`로 계상. **Windows에서 설정하면 `Start`가 `PlatformNotSupportedException`** — 커널이 UID를 주지 않는다(Named Pipe의 same-user ACL을 쓰라) | `null`(미검사) |
 
 경로 규칙: NUL·제어문자·빈 문자열 거부, 인코딩 길이 상한(Linux 107·Windows 103·macOS 103바이트). **기존 파일은 자동 삭제하지 않는다** — 이미 존재하면 `Start`가 `InvalidOperationException`으로 실패(다른 서버 소켓을 지워 하이재킹하는 사고 방지). 정상 `Stop`만 자기가 만든 소켓 파일을 지운다. 세션·파이프라인·계측은 Named Pipe와 동일(`transport=ipc`).
+
+### UDS 위협 모델 (2026-12-01, COM-SEC-003)
+
+경계가 플랫폼마다 다르고, Windows 쪽이 **문서화되지 않은 암묵적 경계**였다는 것이 문제였다.
+
+| 플랫폼 | 누가 접속할 수 있는가 | 라이브러리가 강제하는 것 |
+| ------ | ------ | ------ |
+| Linux·macOS | 소켓 파일 `chmod`(기본 0600) + 부모 디렉터리 탐색 권한. 커널 UID 대조(`RequiredPeerUserId`, `SO_PEERCRED`/`getpeereid`)까지 가능 | 퍼미션 적용 실패 시 기동 거부, UID 불일치 연결 거부 |
+| Windows | **부모 디렉터리 DACL이 허용하는 모든 로컬 계정** — 소켓 파일 자체에는 퍼미션 비트가 없고, 커널이 피어 UID를 주지 않는다 | `AllowAnyLocalUser = true` 없으면 기동 거부(명시적 opt-in) |
+
+- Windows에서 경로를 `C:\ProgramData\...`처럼 `Users`에 쓰기·탐색을 허용하는 디렉터리에 두면 **같은 머신의 다른 계정이 서버 소켓에 접속할 수 있다**(경로 선점도 가능). `%LOCALAPPDATA%`처럼 계정 전용 디렉터리에 두거나, 디렉터리 ACL을 해당 계정/서비스 SID로 조인 뒤 옵트인한다.
+- 서버 권위 경계(누가 무엇을 할 수 있는가)는 여전히 앱 핸드셰이크의 몫이다 — 라이브러리는 "어느 계정이 소켓에 닿을 수 있는가"까지만 좁힌다.
+- same-user 경계가 계약의 일부라면 Windows에서는 **Named Pipe**(`IpcListenerOptions.CurrentUserOnly = true`, 기본값)를 쓰는 편이 낫다 — 커널이 파이프 ACL을 계정 단위로 만든다.
 
 ## 재접속 (2026-11-29)
 
@@ -233,19 +248,20 @@ ClientConnection? connection = await reconnection.ConnectAsync(async ct => { /* 
 
 ## 수신 레이트 리밋 (2026-11-30, COM-F09 · 3.3.0)
 
-`MessageQueueOptions.ReceiveRateLimit`(기본 `null` = off)은 **연결별 수신** 속도를 메시지·바이트 두 토큰 버킷으로 제한한다. 검사는 프레임 리더가 프레임을 완성한 직후, **압축 해제·역직렬화 이전**에 일어나므로 한도 초과 프레임은 변환기까지 가지 않는다.
+`MessageQueueOptions.ReceiveRateLimit`(기본 `null` = off)은 **연결별 수신** 속도를 메시지·바이트 두 토큰 버킷으로 제한한다. 검사는 프레임 리더가 프레임을 완성한 직후, **압축 해제·역직렬화 이전**에 일어나므로 한도 초과 프레임은 변환기까지 가지 않는다. 압축 프레임의 바이트는 **해제 후 길이**로 청구된다(2026-12-01).
 
 | 멤버 | 설명 | 기본 |
 | ------ | ------ | ------ |
 | `MessagesPerSecond` | 초당 허용 메시지 수. `0` = 메시지 축 비활성. 0 미만·`NaN`·무한대 거부 | `0` |
 | `MessageBurst` | 메시지 버킷 용량(순간 허용). `0`이면 `max(1, ceil(MessagesPerSecond))`로 유도. 0 미만 거부 | `0`(유도) |
-| `BytesPerSecond` | 초당 허용 페이로드 바이트(4바이트 길이 접두 제외, 압축 프레임은 **압축된** 길이). `0` = 바이트 축 비활성. 0 미만 거부 | `0` |
+| `BytesPerSecond` | 초당 허용 페이로드 바이트(4바이트 길이 접두 제외, 압축 프레임은 **해제 후** 길이). `0` = 바이트 축 비활성. 0 미만 거부 | `0` |
 | `ByteBurst` | 바이트 버킷 용량. `0`이면 `max(1, BytesPerSecond)`로 유도. 0 미만 거부 | `0`(유도) |
 | `Policy` | `Drop` = 초과 프레임만 버리고 연결 유지. `Disconnect` = `DisconnectReason.RateLimit`으로 단절(원인 예외 포함) | `Drop` |
 
 - 두 축을 모두 `0`으로 둔 옵션 객체를 넣으면 파이프라인 생성이 `ArgumentException` — "리밋을 켠다"와 "아무 축도 설정하지 않음"을 조용히 같은 뜻으로 만들지 않는다.
 - 버킷은 **가득 찬 상태로 시작**하고 유휴 시간이 길어도 용량을 넘지 않는다. `MessageBurst`/`ByteBurst`가 곧 허용 버스트이며, 오래 쉰 피어가 무제한으로 몰아 보낼 수는 없다.
-- ⚠️ **`ByteBurst`(또는 `BytesPerSecond`에서 유도된 1초분)보다 큰 정상 프레임은 영원히 거부된다** — 바이트 버킷은 용량을 넘게 리필되지 않으므로 그 프레임은 `Drop` 정책에서 매번 드롭되고(세션은 유지) 절대 통과하지 못한다. 가장 큰 정상 프레임보다 크게 `ByteBurst`를 잡아라.
+- ⚠️ **`ByteBurst`(또는 `BytesPerSecond`에서 유도된 1초분)보다 큰 정상 프레임은 영원히 거부된다** — 바이트 버킷은 용량을 넘게 리필되지 않으므로 그 프레임은 `Drop` 정책에서 매번 드롭되고(세션은 유지) 절대 통과하지 못한다. 가장 큰 정상 프레임보다 크게 `ByteBurst`를 잡아라(압축을 켰다면 **해제 후** 크기 기준).
+- **압축 프레임 청구 = `max(압축 길이, 해제 후 길이)`(2026-12-01, COM-SEC-002)** — 수신 직후 압축 길이로 1차 확인(빠른 거부)하고, 해제가 끝나면 차액(`해제 후 길이 − 압축 길이`)을 추가 청구한다. 차액을 낼 예산이 없으면 그 메시지는 드롭/단절되고 `reason=bytes`로 계상된다. 해제 작업 자체도 예산 안에서만 한다 — 해제 상한을 `압축 길이 + 남은 바이트 토큰`으로 잡으므로, 예산보다 큰 출력을 내는 프레임은 **해제 도중** 중단된다(그 경우도 `reason=bytes`이며 `decompression_bomb`이 아니다 — 폭탄이 아니라 예산 초과다). 실측(98B→512KB 브로틀리 프레임 200건, `ByteBurst`=1MB): 수정 전 200건 전부 해제(출력 100MB, CPU 391ms), 수정 후 2건만 해제(출력 1MB, CPU 78ms).
 - 거부 판정에서 토큰을 **부분 소모하지 않는다** — 바이트가 모자라 거부된 프레임이 메시지 버킷을 잠식하지 않는다.
 - **스트림 프레임은 제외**된다(스트림은 `StreamOptions`의 수신 윈도우가 바이트를 제한하고, 조각 거부는 스트림 회계·순서를 깬다).
 - 계측: 거부마다 `communication.rate_limit.rejected{reason=messages|bytes, action=drop|disconnect}`와 `communication.messages.dropped{reason=rate_limit}`.

@@ -56,7 +56,7 @@ updated: 2026-11-30
 
 | ID | 기능 | 스펙 |
 | ---- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| F4-1 | TCP keep-alive | `SocketKeepAliveOptions { Enabled, IdleTime, Interval }` — 사용자 설정, 미설정은 OS 기본 ([[../03-Reference/Configuration]]) |
+| F4-1 | TCP keep-alive | `SocketKeepAliveOptions { Enabled, IdleTime, Interval, RetryCount }` — 기본 활성(60s/15s/4), `null`이면 미적용 ([[../03-Reference/Configuration]]) |
 | F4-2 | RUDP 신뢰성 선택 | 메시지별 전송 방식 선택 — `RudpSendOptions`(불변) + `RudpDeliveryMethod` 5값(레거시 `MessageSendContext`/`ReliableType` 대응). 기본 `ReliableOrdered`, 전송 방식별 공용 인스턴스로 송신 할당 0 ([[../03-Reference/Public-API]]) |
 | F4-3 | RUDP 수신 분배 | peer → 채널 등록부(`RudpNetHost`)가 `MessageReceived`로 분배(레거시 `RUDPNetworkReceiveDispatcher` 역할) |
 | F4-4 | RUDP poll | 호스트당 **전용 폴링 스레드 1개**, 간격: 이벤트 있으면 1ms · 접속 중 100사이클(≈100ms) 연속 조용하면 5ms(상한) · 무접속 15ms(옵션 아님). 스레드 수는 접속 수와 무관 — [[../05-Decisions/0007-rudp-three-way-split-and-polling]] |
@@ -106,11 +106,11 @@ updated: 2026-11-30
 | F1 IPC.Stream 연결·수락 | 구현 — `IpcConnector`·`IpcListener`(Named Pipe, Windows 다중/Unix 단일 인스턴스) + `UdsConnector`·`UdsListener`(3.0.0), loopback 테스트 11건 + UDS 13건 통과 — [[../05-Decisions/0013-ipc-stream-named-pipe | ADR 0013]] |
 | F2 세션 수명·송신 (F2-1~F2-6) | 구현 — 끊김 후 송신 faulted Task 포함. RUDP는 `RudpSession`이 peer 끊김 통지를 `Disconnected`로 이어 붙임 |
 | F3 메시지 파이프라인 (F3-1~F3-10) | 구현 — `IBufferWriter` Converter, 백프레셔 대기, 핸들러 예외 격리, 직렬화 실패 항목 격리. `IMessageChannel` 경로(F3-2 프레이밍 제외) RUDP에서 사용 |
-| F4-1 TCP keep-alive | 구현 — Windows IOControl / Unix 원시 옵션, 미지원 필드 무시 |
+| F4-1 TCP keep-alive | 구현 — 관리 `SocketOptionName`(TcpKeepAliveTime/Interval/RetryCount)으로 적용, 플랫폼 매핑은 런타임 소유·미지원 필드만 무시. 값 readback 테스트 + Linux CI 레그로 고정 (2026-12-01) |
 | F4-7·F4-12 TCP TLS·상호 TLS·회전 | 구현 — `SslStream` 핸드셰이크 선행, `RequireClientCertificate`·클라이언트 인증서·`RotateCertificate`(신규 연결부터 적용)·만료 임박 훅, 상호 인증 성공/실패·만료 거부·회전 중 기존 연결 유지 테스트 10건 통과 — [[../05-Decisions/0015-uds-transport-and-mtls-rotation|ADR 0015]] |
 | F4-2~F4-5 RUDP 전송 옵션·분배·poll·MTU 가드 | 구현 — `RudpSendOptions`/`RudpDeliveryMethod` 5방식 왕복 테스트, 폴링 스레드 1개, 분할 불가 방식 MTU 초과 `ArgumentException` 테스트 |
 | F5 플랫폼·패키지 | 구현 — netstandard2.1, TCP·RUDP 3분할 + IPC.Stream 단일 패키지, `IByteChannel`+`IMessageChannel` |
-| F6 검증 (Shared·TCP·RUDP·IPC.Stream 범위) | 충족 — `Test/Communication.Tests` **314건 통과**, `Sandbox/Chat.TCP`·`Sandbox/Chat.RUDP`·`Sandbox/Chat.IPC`(`--selftest`, exit 0) 실행 확인 |
+| F6 검증 (Shared·TCP·RUDP·IPC.Stream 범위) | 충족 — `Test/Communication.Tests` **414건 통과**, `Sandbox/Chat.TCP`·`Sandbox/Chat.RUDP`·`Sandbox/Chat.IPC`(`--selftest`, exit 0) 실행 확인 |
 | F1-3 (TCP_IOCP), F4-1의 IOCP keep-alive | 미착수 — 로드맵 6단계(보류) |
 
 ## 관련

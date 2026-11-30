@@ -3,13 +3,47 @@ project: DS_Communication
 type: overview
 status: draft
 tags: [meta, changelog]
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # Changelog
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — 최종 감사 6건: keep-alive가 Unix에서 무시되고 있었다 외 5건
+
+`C:/Projects/DS/.crew/audit/final/COM/findings.md` 6건을 3.4.0으로 반영했다. 항목별 코드·테스트·되돌림 프로브가 있다.
+
+**COM-PERF-006(P1) — Unix keep-alive 조정값이 조용히 무시됐다.** `KeepAliveApplicator`(`Source/Communication.Network.TCP.Shared/TcpTransportOptions.cs`)가 Unix에도 Windows 소켓 옵션 번호(`SIO_KEEPALIVE_VALS` 상수 4·5·16)를 raw로 넘기고 있었다. Unix `SOL_TCP`에서 4는 `TCP_KEEPIDLE`이 아니고 5·16도 다른 옵션이라 `setsockopt`가 실패했고, 그 예외는 삼켜져 `SO_KEEPALIVE`(유휴 120분 기본값)만 켜졌다. 수정: 관리 `SocketOptionName`(`TcpKeepAliveTime`/`Interval`/`RetryCount`)으로 전환해 플랫폼 매핑을 .NET 런타임에 넘긴다(.NET Unix PAL이 Linux `TCP_KEEPIDLE`/`TCP_KEEPINTVL`/`TCP_KEEPCNT`, macOS `TCP_KEEPALIVE`/… 로 번역, Windows는 `setsockopt`, 10 1709 이전은 `SIO_KEEPALIVE_VALS`). 기본값(60s/15s/4)은 그대로. 검증: `KeepAliveApplicatorTests`가 적용 후 `GetSocketOption`으로 60/15/4를 되읽고(Windows 11에서 실제 통과), 기본값 인스턴스도 고정한다. 프로브: 원시 상수로 되돌리자 `Expected: 60, Actual: 7200`으로 이 테스트가 실패. CI의 Linux 레그가 커널 경로로 같은 회귀를 잴다.
+
+**COM-PERF-007(P2) — UDS 연결 성공 시 timeout delay가 취소되지 않았다.** `UdsConnector.ConnectAsync`가 `Task.Delay(timeout, ct)`를 `WhenAny`에 넣고 성공 경로에서는 버렸다. 수정: TCP와 같은 전용 `CancellationTokenSource` + `finally { connectTimeout.Cancel(); }`, `internal LastConnectTimeoutTask` 시임(IPC.Stream에 `InternalsVisibleTo Communication.Tests` 추가). 테스트: 성공·실패 두 경로 모두에서 `IsCanceled`를 확인. 프로브: `finally` 본문을 비우자 실패.
+
+**COM-SEC-002(M) — 압축 프레임이 압축 길이로만 과금됐다.** 98B 브로틀리 프레임이 512KB로 풀리므로 레이트 리밋(=비용 제한)을 CPU 증폭으로 우회할 수 있었다. 수정: 수신 직후 압축 길이로 1차 확인 → 해제 후 차액을 추가 청구(총액 = `max(압축, 해제)`), 그리고 해제 상한을 `압축 길이 + 남은 바이트 토큰`으로 제한해 **예산을 넘는 출력은 해제 도중 중단**된다(사유는 `decompression_bomb`이 아니라 `reason=bytes` — 폭탄이 아니라 예산 초과). 실측(98B→512KB 프레임 200건, `ByteBurst`=1MB): 수정 전 CPU 391ms·해제 100MB·200건 전부 수용 → 수정 후 CPU 78ms·해제 1MB·2건만 수용/198건 드롭. 테스트 `RateLimit_BillsTheDecompressedSize_NotTheWireSize`. 프로브: 두 단계를 지우자 해당 테스트가 `System.TimeoutException`으로 실패. ADR 0018 결정 1을 개정(청구 단위가 바뀌었고, `ByteBurst`는 이제 해제 후 크기 기준으로 잡아야 한다).
+
+**COM-SEC-003(L) — Windows UDS는 신뢰 경계가 없는데 문서가 그렇게 읽히지 않았다.** Windows AF_UNIX에는 파일 퍼미션 비트도 피어 UID도 없고, 실제 경계는 **소켓 경로 부모 디렉터리의 ACL**이다. `UdsListenerOptions.AllowAnyLocalUser`(기본 `false`)를 추가하고, Windows에서 옵트인 없이 `Start`하면 `bind` 전에 `PlatformNotSupportedException`(fail-closed). 문서에 플랫폼별 위협 모델 표를 추가했고 결정은 ADR 0019. Windows UDS 호출부(테스트 헬퍼·`--uds-selftest`)는 `AllowAnyLocalUser = true`를 명시한다. 테스트: 기본값 `false` 고정 + Windows에서 opt-in 없이 기동 거부·소켓 파일 미생성 확인. 프로브: 검사 블록을 지우자 실패.
+
+**COM-ARCH-014(S2) — `Disconnected` 구독자 예외가 teardown을 막았다.** `MessagePipeline.RequestDisconnect`가 `Disconnected?.Invoke(...)`를 가드 없이 호출한 뒤 `FailAll`·`_stopped`·`_cts.Cancel`을 수행해서, 구독자 하나가 던지면 파이프라인이 "연결된 채로" 남고 이후 송신이 죽은 채널로 계속 큐잉됐다(예외는 수신 루프 태스크를 fault시킴). 수정: `try { NotifyDisconnected(...) } finally { teardown }` + 구독자별 try/catch(`Trace.TraceError`) — `StreamOpened`/`SendFailed`와 같은 격리 패턴. 테스트: 던지는 구독자 + 뒤 구독자가 **둘 다** 호출되고, 이어서 `SendAsync`가 "stopped"로 실패하는 것을 고정. 프로브: try/finally를 제거하자 5초 타임아웃으로 실패.
+
+**COM-ARCH-015(S2) — `RudpSendOptions` 공용 인스턴스가 가변이었다.** `SendOptions.Priority`/`Category`가 `set`이라 `RudpSendOptions.ReliableOrdered.Priority = 3` 같은 한 줄이 **프로세스 전 세션**의 우선도를 바꿨다(문서는 "불변"이라 주장). 수정: 두 속성을 `init` 전용으로(`IsExternalInit` 폴리필은 이미 있었고, 저장소 어디에도 생성 후 대입이 없었다). 테스트 `RudpSendOptionsTests`가 접근자에 `IsExternalInit` modreq가 있는지와 공용 인스턴스가 기본값을 유지하는지 확인. 프로브: `set`으로 되돌리면 실패.
+
+검증: 빌드 경고 0/오류 0, 전체 스위트 **414/414**, `Chat.IPC --uds-selftest` 3/3. 샌드박스·샌드박스 self-test·8개 패키지 버전(3.3.1 → **3.4.0**)·README·스킬 3종(TCP·Shared·IPC.Stream)을 같은 회차에 동기화했다. 버전 판단: 새 공개 멤버(`AllowAnyLocalUser`) + `init` 전용 전환(대입하던 소스가 컴파일 실패) + Windows UDS 동작 변경이므로 패치가 아니라 마이너.
+
+
+## 2026-12-01 — RUDP 전송 가이드가 공개 옵션 11개 중 7개만 문서화하고 있었다
+
+`RUDP.md`의 옵션 표는 실제 `RudpTransportOptions` 공개 프로퍼티 11개 중 7개만 다뤘고, 빠진 넷 중 셋이 자원·보안 상한이었다: 주소별 동시 연결 상한(`MaxConnectionsPerIp`), DTLS 동시 핸드셰이크 상한(`MaxConcurrentHandshakes`, 기본 `ProcessorCount × 2`), 신뢰성 큐 패킷 백프레셔(`MaxPendingReliablePackets`, 기본 2048), 그리고 평문 리스너가 공개 기본 키로 시작하는 것을 막는 fail-closed 스위치(`AllowInsecurePlaintextDefaults`). 넷 다 코드에 구현돼 있고 넷 중 셋은 위험 스캔이 "상한 없음"으로 잘못 계상했던 항목 계열이다.
+
+표에 네 행을 추가하며 각 기본값·거절 경로·영향 범위를 코드 주석과 대조했다 — 주소별 거절은 `source=connect` 계측 사유 `max_connections_per_ip`(`Source/Communication.Network.RUDP.Shared/RudpNetHost.cs:492`), 핸드셰이크 기본값은 `RudpTlsOptions.DefaultHandshakeTimeoutMs = 15_000`(`RudpTlsOptions.cs:40`)·`DefaultMaxConcurrentHandshakes = ProcessorCount × 2`(`RudpTransportOptions.cs:55`), 패킷 상한 기본값은 `DefaultMaxPendingReliablePackets = 2048`(`RudpTransportOptions.cs`).
+
+## 2026-12-01 — 스트리밍(3.2)이 유닛 테스트 밖에서는 한 번도 소켓 위에서 돌지 않았다
+
+ADR 0017 스트리밍은 `StreamMultiplexer` 유닛 테스트(FakeByteChannel)로만 검증됐고, 실제 소켓을 지나는 엔드투엔드 경로(라우트 열기 → 청크·윈도 너머 전송 → 하프클로즈 → 에코)는 어디에서도 실행되지 않았다. TLS·UDS·DTLS 샌드박스 스모크를 CI에 넣은 뒤 남은 마지막 옵트인 기능이었다.
+
+추가: `Sandbox/Chat.TCP --stream-selftest` — 서버는 `StreamOpened`에서 읽은 바이트를 그대로 되돌려 쓰고 EOF 뒤 `CompleteAsync`, 클라이언트는 256KB 난수를 쓰면서 **동시에** 읽어(두 방향 윈도가 독립이라 순차로 하면 서로를 막는다) 에코를 바이트 단위 비교한다. 실패는 exit 1. `ci.yml`·`nuget-publish.yml`의 `verify` 잡에 `Streaming selftest (TCP)` 스텝으로 연결.
+
+탐지력 실측(격리 사본): 에코를 같은 길이의 0바이트로 바꾸는 변이에서 `stream-selftest: echo mismatch — sent 262144 bytes, got 262144, equal=False` + exit 1, 원복 후 3/3 통과. 전체 스위트 407/407, 빌드 경고 0/오류 0.
+
+작업 중 관찰: 같은 시각 다른 프로세스가 `Source/Communication.Network.TCP.Shared/TcpTransportOptions.cs`를 편집 중이어서(빌드 오류 `CS0117 'SocketOptionName'에는 'TcpKeepAliveTime'에 대한 정의가 포함되어 있지 않습니다`) 메인 트리는 일시적으로 빌드되지 않았다. 그 변경은 건드리지 않고 `git archive HEAD` + 이번 파일만 담은 격리 사본에서 빌드·테스트·변이를 모두 수행했다.
 
 ## 2026-12-01 — 연결 폭주 테스트의 상한 확인이 1초 keepalive에 걸려 부하시 거짓 실패할 수 있었다
 

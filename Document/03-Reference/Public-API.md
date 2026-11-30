@@ -39,15 +39,15 @@ TCP / TCP_IOCP Connector·Listener 생성 시 옵션으로 전달.
 ```text
 class SocketKeepAliveOptions
 {
-    bool Enabled;
-    TimeSpan IdleTime;      // 유휴 후 첫 probe (OS 지원 범위)
-    TimeSpan Interval;      // probe 간격
-    int RetryCount;         // 무응답 probe 횟수(TCP_KEEPCNT), 0 = 플랫폼 기본 — 미지원 플랫폼은 무시
+    bool Enabled;           // 기본 true — 아래 세 값의 전제(SO_KEEPALIVE)
+    TimeSpan IdleTime;      // 유휴 후 첫 probe (TCP_KEEPIDLE, macOS TCP_KEEPALIVE), 0 = 미적용
+    TimeSpan Interval;      // probe 간격 (TCP_KEEPINTVL), 0 = 미적용
+    int RetryCount;         // 무응답 probe 횟수(TCP_KEEPCNT), 0 = 미적용(플랫폼 기본 유지)
 }
 
 class TcpTransportOptions
 {
-    SocketKeepAliveOptions? KeepAlive;  // null = OS 기본, 명시 시 적용
+    SocketKeepAliveOptions? KeepAlive;  // 기본 활성 인스턴스(60s/15s/4). null = keep-alive 미적용
     bool NoDelay;                       // TCP_NODELAY, 기본 true (라이브러리 coalesce와 중복되는 Nagle 해제)
     int? MaxConnections;                // 동시 수락 상한, null = 무제한
     int? ConnectTimeout;                // 연결 시도 상한(ms), null = OS 기본(SYN 재시도 수십 초)
@@ -91,7 +91,8 @@ sealed class TcpListener : IDisposable
 }
 ```
 
-- `Enabled = false` 또는 옵션 생략: keep-alive 변경 없음(또는 OS 기본).
+- `KeepAlive = null` 또는 `Enabled = false`: keep-alive를 켜지 않는다(`SO_KEEPALIVE` 미적용). 기본은 **활성 인스턴스**(2026-11-10: `IdleTime` 60초, `Interval` 15초, `RetryCount` 4).
+- 값은 **관리 `SocketOptionName`** 으로 넘기므로 플랫폼 매핑은 .NET 런타임이 소유한다(2026-12-01, COM-PERF-006). 적용은 필드 단위 best-effort — 한 필드가 플랫폼에 없으면 그 필드만 무시되고 나머지는 적용되며 예외를 던지지 않는다. 세부 매핑·플랫폼 차이는 [[../03-Reference/Configuration|Configuration]] `SocketKeepAliveOptions` 항.
 - Unity/netstandard2.1에서 일부 필드는 OS가 무시할 수 있음 — 문서/Configuration에 플랫폼 노트.
 - `Tls`는 하위호환 추가(기본 `null` = 평문 그대로). 서버는 `ServerCertificate`, 클라이언트는 옵션 자체로 TLS를 켠다 — 세부 계약·TLS 1.3 노트는 [[../03-Reference/Configuration|Configuration]] `TcpTlsOptions` 항.
 - `TcpTlsOptions.MinimumTlsVersion`은 **허용 집합**(하한 아님)이고 기본은 TLS 1.2 + TLS 1.3이다(2026-11-28 기본값 수정 — 이전 기본 `Tls12`는 1.3을 조용히 꺼뜨렸다). 이름은 하위호환으로 유지됐고, `DefaultMinimumTlsVersion` 상수는 내려가지 않는 하한 `Tls12`로 남는다.
@@ -126,6 +127,7 @@ long PendingBytes { get; }
 event EventHandler<DisconnectedEventArgs> Disconnected; // 세션당 1회 + 늦은 구독 즉시 재생(구독당 1회)
 // DisconnectedEventArgs.Reason: DisconnectReason { Local, Remote, Error, Timeout, FlowControl, RateLimit }
 // DisconnectedEventArgs.Exception? (Error·FlowControl·TCP 경로 Timeout일 때; RUDP 전송 기원 FlowControl은 상한 값을 담은 예외)
+// 구독자 예외는 격리된다 — 던진 핸들러는 Trace로 남고 나머지 구독자는 그대로 호출되며, teardown(스트림 실패·수신 루프 종료)은 반드시 진행된다(2026-12-01, COM-ARCH-014)
 ```
 
 **송신 거부 예외** — `SendAndFlushAsync`는 `MaxPendingBytes`·`CategoryByteBudgets` 예산을 넘는 메시지에서 `SendRejectedException`(사유 문자열 포함)을 던진다. 발사-망각 `SendAsync`는 같은 상황에서 그 메시지만 드롭하고 세션을 유지한다(`SendFailedCount`로 계측) — 어느 쪽도 세션을 끊지 않는다.
@@ -190,8 +192,8 @@ public enum StreamAbortReason { Aborted = 1, TooLarge = 2, RouteRejected = 3, To
 ```text
 class SendOptions                           // Shared — 베이스(3.1.0에서 필드 2개 추가)
 {
-    int Priority { get; set; }              // 2026-11-30, 기본 0(낮음) — 높을수록 급함, 0..PriorityLevels-1
-    string? Category { get; set; }          // 2026-11-30, 기본 null(무범주) — CategoryByteBudgets 키
+    int Priority { get; init; }             // 2026-11-30, 기본 0(낮음) — 높을수록 급함, 0..PriorityLevels-1. 2026-12-01부터 init 전용
+    string? Category { get; init; }         // 2026-11-30, 기본 null(무범주) — CategoryByteBudgets 키. 2026-12-01부터 init 전용
 }
 
 enum RudpDeliveryMethod                     // LiteNetLib DeliveryMethod와 같은 이름·같은 값
@@ -225,6 +227,7 @@ await session.SendAsync(position,    RudpSendOptions.Unreliable);
 ```
 
 - `options`가 `null`이거나 `RudpSendOptions`가 아니면 **`ReliableOrdered`**로 보낸다.
+- 공용 인스턴스(`ReliableOrdered` 등)는 **불변**이다 — `Priority`/`Category` 는 `init` 전용이라(2026-12-01, COM-ARCH-015) 생성 후 대입이 컴파일 오류다. 호출자별 우선도·범주가 필요하면 객체 초기자로 자기 인스턴스를 만든다(`new RudpSendOptions(RudpDeliveryMethod.Unreliable) { Priority = 3, Category = "bulk" }`). 한때 `set`이어서 한 호출자가 공용 인스턴스를 바꾸면 프로세스 전 세션의 우선도가 바뀌었다.
 - LiteNetLib 타입은 공개 API에 나타나지 않는다 — `RudpDeliveryMethod` → `DeliveryMethod` 매핑은 `RudpMessageChannel` 내부.
 
 ## RUDP (LiteNetLib)
@@ -365,6 +368,7 @@ sealed class UdsListener : IDisposable
 
 sealed class UdsListenerOptions
 {
+    bool AllowAnyLocalUser;                     // 신규 2026-12-01 — Windows에서 부모 디렉터리 ACL 경계를 수용. 이 값이 false인 채 Windows에서 Start하면 PlatformNotSupportedException
     int SocketFilePermissions;                  // 기본 0x180(0600, 소유자만 RW). 0..0x1FF 밖은 거부
     uint? RequiredPeerUserId;                   // 설정 시 피어 UID 불일치 연결 거부(Unix). Windows에서는 Start가 PlatformNotSupportedException
 }
@@ -383,10 +387,10 @@ readonly struct UdsPeerCredentials
 }
 ```
 
-**IPC 런타임 의미** — 전송이 같은 머신에 한정되므로 keep-alive·TLS 옵션이 없다(신뢰 경계는 OS ACL/파일 퍼미션 기본 same-user). 나머지 공개 계약(연결 실패=`false`·취소=`OperationCanceledException`, 끊긴 세션 송신=faulted Task, `Disconnected` 1회·늦은 구독 재생)은 TCP와 동일.
+**IPC 런타임 의미** — 전송이 같은 머신에 한정되므로 keep-alive·TLS 옵션이 없다(신뢰 경계는 Unix 소켓 파일 퍼미션/피어 UID, Windows는 부모 디렉터리 ACL + `AllowAnyLocalUser` opt-in). 나머지 공개 계약(연결 실패=`false`·취소=`OperationCanceledException`, 끊긴 세션 송신=faulted Task, `Disconnected` 1회·늦은 구독 재생)은 TCP와 동일.
 
 - **UDS 경로 규칙**: 절대/상대 경로 모두 허용하되 NUL·제어문자·빈 문자열은 거부(`ArgumentException`)하고, 인코딩 후 길이가 플랫폼 상한(Linux 107·Windows 103·macOS 103바이트)을 넘으면 거부한다. **기존 파일은 자동 삭제하지 않는다** — 이미 존재하면 `Start`가 `InvalidOperationException`으로 실패한다(다른 살아 있는 서버의 소켓을 지워 하이재킹하는 사고를 막는 fail-closed). 정상 종료(`Stop`)만 자기가 만든 소켓 파일을 지운다.
-- **UDS 권한**: 소켓 파일은 `Bind` 직후 `chmod`로 `SocketFilePermissions`(기본 0600)을 적용하고, 실패하면 리스너를 기동하지 않는다(fail-closed — 기본 허용 퍼미스로 서비스하는 것보다 실패가 낫다). Windows AF_UNIX 소켓 파일에는 퍼미션 비트가 없으므로 이 옵션은 무시된다(경로 전송 자체는 Windows에서도 지원 — Windows UDS의 신뢰 경계는 앱 핸드셰이크).
+- **UDS 권한**: 소켓 파일은 `Bind` 직후 `chmod`로 `SocketFilePermissions`(기본 0600)을 적용하고, 실패하면 리스너를 기동하지 않는다(fail-closed — 기본 허용 퍼미스로 서비스하는 것보다 실패가 낫다). Windows AF_UNIX 소켓 파일에는 퍼미션 비트가 없으므로 이 옵션은 무시되며, 대신 **`AllowAnyLocalUser = true`를 명시하지 않은 `Start`가 `PlatformNotSupportedException`으로 거부된다**(2026-12-01, COM-SEC-003) — 경계가 "부모 디렉터리 DACL이 허용하는 모든 로컬 계정"이라는 사실을 암묵적으로 받아들이지 않게 한다. 위협 모델: [[../03-Reference/Configuration|Configuration]] `UDS 위협 모델`.
 - **피어 자격 증명**: `UdsListenerOptions.RequiredPeerUserId`를 설정하면 Linux `SO_PEERCRED`/macOS `getpeereid`로 피어 UID를 확인하고 불일치 연결을 `Accepted` 전에 닫는다(`reason=peer_credentials`). Windows에서는 커널이 UID를 제공하지 않으므로 이 옵션을 설정한 `Start`가 `bind` 전에 `PlatformNotSupportedException`으로 거부된다(fail-closed) — Windows UDS를 쓰려면 옵션을 두지 않고 앱에서 인증하거나 Named Pipe의 same-user ACL을 쓴다. `UdsSocketByteChannel.TryGetPeerCredentials`로 앱이 직접 확인할 수도 있다.
 - **재연결**: `UdsConnector`의 `ConnectAsync`는 델리게이트 기반 `ReconnectingConnector<IByteChannel>`에 그대로 넘길 수 있다(인터페이스 불필요).
 

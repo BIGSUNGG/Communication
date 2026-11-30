@@ -64,3 +64,9 @@ jobs:
         # Loopback-only, and until now it only ever ran by hand.
         run: >
           dotnet run --project Sandbox/Chat.RUDP -c Release -- --tls-selftest
+
+      - name: Streaming selftest (TCP)
+        # Exit-coded multiplexed-stream round trip: open a route, push 256 KB
+        # across chunk and window boundaries, half-close, compare the echo.
+        run: >
+          dotnet run --project Sandbox/Chat.TCP -c Release -- --stream-selftest

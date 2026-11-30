@@ -58,7 +58,8 @@ internal static class UdsPath
     /// <summary>
     /// Applies the POSIX mode to the bound socket file. Fails closed: a mode the platform cannot
     /// apply aborts listener start instead of silently leaving the default (umask-derived) mode.
-    /// Windows AF_UNIX has no socket file permission, so the call is a no-op there.
+    /// Windows AF_UNIX has no socket file permission, so the call is a no-op there — the listener refuses to
+    /// start on Windows instead, because only the parent directory's ACL bounds who can connect (COM-SEC-003).
     /// </summary>
     public static void SetPermissions(string path, int mode)
     {

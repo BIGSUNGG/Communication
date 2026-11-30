@@ -8,6 +8,7 @@ using Communication.Shared.Channels;
 using Communication.Shared.Connection;
 using Communication.Shared.Messages;
 using Communication.Shared.Sessions;
+using Communication.Shared.Streaming;
 using Sandbox.Chat;
 
 // 사용:
@@ -15,6 +16,7 @@ using Sandbox.Chat;
 //   Chat.TCP client [port] [이름]   — 채팅 클라이언트 (기본 32000 / guest)
 //   Chat.TCP --selftest             — 프로세스 내 서버+클라이언트 자동 검증, 성공 시 exit 0
 //   Chat.TCP --tls-selftest         — 같은 검증을 TLS로(자기서명 인증서 핀닝), 성공 시 exit 0
+//   Chat.TCP --stream-selftest      — 스트리밍(ADR 0017) 왕복 검증: 라우트 열기·청킹·하프클로즈·에코, 성공 시 exit 0
 
 if (args.Length > 0 && args[0] == "--selftest")
 {
@@ -24,6 +26,10 @@ if (args.Length > 0 && args[0] == "--selftest")
 if (args.Length > 0 && args[0] == "--tls-selftest")
 {
     return await RunTlsSelfTestAsync();
+}
+if (args.Length > 0 && args[0] == "--stream-selftest")
+{
+    return await RunStreamSelfTestAsync();
 }
 
 int port = args.Length > 1 && int.TryParse(args[1], out int parsed) ? parsed : 32000;
@@ -200,6 +206,122 @@ static async Task<int> RunTlsSelfTestAsync()
     }
 
     Console.WriteLine($"tls-selftest OK — {roundTrips}/{roundTrips} messages round-tripped over TLS ({validations} validation callbacks)");
+    return 0;
+}
+
+/// <summary>
+/// 스트리밍 경로(ADR 0017)를 실제 소켓 위에서 검증한다 — 라우트 열기, 청크·윈도 너머의 바이트 흐름,
+/// 하프클로즈, 그리고 에코가 바이트 단위로 일치하는지. 메시지 경로만 재는 다른 셀프테스트와 별개다.
+/// </summary>
+static async Task<int> RunStreamSelfTestAsync()
+{
+    const int payloadSize = 256 * 1024; // 여러 청크 프레임과 다중 윈도를 넘긴다
+    MessageQueueOptions options = new() { Streams = new StreamOptions() };
+    byte[] payload = new byte[payloadSize];
+    Random.Shared.NextBytes(payload);
+
+    ConcurrentQueue<string> received = new();
+    List<TcpSession> serverSessions = new();
+    int echoed = 0;
+
+    using TcpListener listener = new(System.Net.IPAddress.Loopback, 0);
+    listener.Accepted += channel =>
+    {
+        TcpSession session = new(channel, new JsonChatConverter(), s => new SelfTestHandler(s, received), options);
+        lock (serverSessions)
+        {
+            serverSessions.Add(session);
+        }
+
+        session.StreamOpened += (_, e) =>
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    byte[] buffer = new byte[16 * 1024];
+                    int read;
+                    while ((read = await e.Stream.ReadAsync(buffer)) > 0)
+                    {
+                        await e.Stream.WriteAsync(buffer.AsMemory(0, read));
+                    }
+
+                    await e.Stream.CompleteAsync();
+                    Interlocked.Increment(ref echoed);
+                }
+                catch (Exception error)
+                {
+                    Console.Error.WriteLine($"stream-selftest: server echo failed — {error.Message}");
+                }
+            });
+        };
+    };
+    listener.Start();
+    int serverPort = ((System.Net.IPEndPoint)listener.LocalEndpoint!).Port;
+
+    TcpConnector connector = new();
+    if (!await connector.ConnectAsync("127.0.0.1", serverPort))
+    {
+        Console.Error.WriteLine("stream-selftest: connect failed");
+        return 1;
+    }
+
+    using TcpSession clientSession = new(connector.Channel!, new JsonChatConverter(), s => new SelfTestHandler(s, received), options);
+    using IStreamHandle stream = await clientSession.OpenStreamAsync("echo");
+
+    // 읽기는 쓰기와 동시에 돌려야 한다: 두 방향의 윈도가 독립이라 순차로 하면 서로를 막는다.
+    byte[] back = new byte[payload.Length];
+    int total = 0;
+    Task reader = Task.Run(async () =>
+    {
+        while (total < back.Length)
+        {
+            int read = await stream.ReadAsync(back.AsMemory(total));
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+        }
+    });
+
+    await stream.WriteAsync(payload);
+    await stream.CompleteAsync(); // 하프클로즈 — 서버의 ReadAsync가 0을 받고 에코를 마감한다
+
+    Task finished = await Task.WhenAny(reader, Task.Delay(TimeSpan.FromSeconds(20)));
+    if (finished != reader)
+    {
+        Console.Error.WriteLine($"stream-selftest: echo stalled — {total}/{payload.Length} bytes after 20s");
+        return 1;
+    }
+
+    await reader;
+    // 서버는 EOF를 본 뒤 자기 송신 방향을 마감한다 — 클라이언트가 바이트를 다 받은 시점과 같지 않으므로 잠깐 기다린다.
+    DateTime serverDeadline = DateTime.UtcNow.AddSeconds(5);
+    while (Volatile.Read(ref echoed) == 0 && DateTime.UtcNow < serverDeadline)
+    {
+        await Task.Delay(10);
+    }
+
+    bool equal = back.AsSpan(0, total).SequenceEqual(payload);
+    if (total != payload.Length || !equal || Volatile.Read(ref echoed) == 0)
+    {
+        Console.Error.WriteLine($"stream-selftest: echo mismatch — sent {payload.Length} bytes, got {total}, equal={equal}, serverCompleted={Volatile.Read(ref echoed)}");
+        return 1;
+    }
+
+    Console.WriteLine($"stream-selftest: stream {stream.StreamId} route \"{stream.Route}\" echoed {total} bytes");
+    clientSession.Disconnect();
+    lock (serverSessions)
+    {
+        foreach (TcpSession session in serverSessions)
+        {
+            session.Dispose();
+        }
+    }
+
+    Console.WriteLine($"stream-selftest OK — {payloadSize} bytes round-tripped over a multiplexed stream");
     return 0;
 }
 

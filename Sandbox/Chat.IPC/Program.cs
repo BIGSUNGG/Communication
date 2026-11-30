@@ -114,7 +114,7 @@ static async Task<int> RunUdsSelfTestAsync()
 
     ConcurrentQueue<string> received = new();
     List<IpcSession> serverSessions = new();
-    using UdsListener listener = new(socketPath);
+    using UdsListener listener = new(socketPath, new UdsListenerOptions { AllowAnyLocalUser = true });
     listener.Accepted += channel =>
     {
         IpcSession session = new(channel, new JsonChatConverter(), s => new SelfTestHandler(s, received));

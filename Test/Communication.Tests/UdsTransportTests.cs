@@ -25,6 +25,17 @@ public class UdsTransportTests
         Path.Combine(Path.GetTempPath(), "dsc-" + Guid.NewGuid().ToString("N").Substring(0, 12) + ".sock");
 
     /// <summary>
+    /// Windows AF_UNIX has no file mode, so the listener refuses to bind until the application accepts that
+    /// only the parent directory ACL bounds who can connect (COM-SEC-003). These tests are that application.
+    /// </summary>
+    private static UdsListener NewListener(string socketPath, UdsListenerOptions? options = null)
+    {
+        options ??= new UdsListenerOptions();
+        options.AllowAnyLocalUser = true;
+        return new UdsListener(socketPath, options);
+    }
+
+    /// <summary>
     /// A connection accepted with no <c>Accepted</c> subscriber is disposed so it cannot leak, and the drop
     /// leaves one throttled Trace line — the throwing-subscriber path already traced, this one was silent.
     /// </summary>
@@ -36,7 +47,7 @@ public class UdsTransportTests
         Trace.Listeners.Add(capture); // global listener — removed in finally
         try
         {
-            using var listener = new UdsListener(socketPath);
+            using var listener = NewListener(socketPath);
             listener.Start(); // no Accepted subscriber on purpose
 
             var connector = new UdsConnector();
@@ -169,7 +180,7 @@ public class UdsTransportTests
         string socketPath = NewSocketPath();
         try
         {
-            using var listener = new UdsListener(socketPath);
+            using var listener = NewListener(socketPath);
             IpcSession? serverSession = null;
             EchoHandler? serverHandler = null;
             var serverDisconnected = new TaskCompletionSource<DisconnectReason>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -217,7 +228,7 @@ public class UdsTransportTests
         string socketPath = NewSocketPath();
         try
         {
-            using var listener = new UdsListener(socketPath);
+            using var listener = NewListener(socketPath);
             listener.Accepted += channel => _ = new IpcSession(channel, new StringConverter(), session => new MirrorHandler(session));
             listener.Start(new IpcTransportOptions { MaxConnections = 2 });
 
@@ -249,11 +260,11 @@ public class UdsTransportTests
         string socketPath = NewSocketPath();
         try
         {
-            using var first = new UdsListener(socketPath);
+            using var first = NewListener(socketPath);
             first.Accepted += channel => channel.Dispose();
             first.Start();
 
-            using var second = new UdsListener(socketPath);
+            using var second = NewListener(socketPath);
             Assert.Throws<InvalidOperationException>(() => second.Start());
 
             // The failed start must not have removed or unbound the live server's path.
@@ -281,7 +292,7 @@ public class UdsTransportTests
         File.WriteAllText(socketPath, "not a socket");
         try
         {
-            using var listener = new UdsListener(socketPath);
+            using var listener = NewListener(socketPath);
             InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => listener.Start());
             Assert.Contains("already exists", error.Message);
             Assert.True(File.Exists(socketPath)); // a failed start must not delete a file it did not create
@@ -308,7 +319,7 @@ public class UdsTransportTests
         string socketPath = NewSocketPath();
         try
         {
-            using var listener = new UdsListener(socketPath, new UdsListenerOptions { SocketFilePermissions = 0 });
+            using var listener = NewListener(socketPath, new UdsListenerOptions { SocketFilePermissions = 0 });
             listener.Start();
 
             var connector = new UdsConnector();
@@ -317,6 +328,41 @@ public class UdsTransportTests
         }
         finally
         {
+            TryDelete(socketPath);
+        }
+    }
+
+    /// <summary>
+    /// COM-PERF-007: a completed connect must cancel the timeout delay, not leave its timer armed
+    /// for the whole <c>ConnectTimeout</c> (the TCP connector's COM-PERF-001 fix, applied here).
+    /// The seam is the only observable: functionally the extra timer is invisible.
+    /// </summary>
+    [Fact]
+    public async Task Uds_Connect_ReleasesItsTimeoutTask()
+    {
+        string socketPath = NewSocketPath();
+        var connector = new UdsConnector();
+        try
+        {
+            using var listener = NewListener(socketPath);
+            listener.Accepted += channel => channel.Dispose();
+            listener.Start();
+
+            Assert.True(await connector.ConnectAsync(socketPath, new IpcTransportOptions { ConnectTimeout = 60_000 }));
+            Assert.NotNull(connector.LastConnectTimeoutTask);
+            Assert.True(connector.LastConnectTimeoutTask!.IsCanceled,
+                "a successful connect left its ConnectTimeout delay armed");
+            connector.Channel!.Dispose();
+
+            // The failed path must release it too (the connect task wins this race as well).
+            Assert.False(await connector.ConnectAsync(socketPath + ".missing", new IpcTransportOptions { ConnectTimeout = 60_000 }));
+            Assert.NotNull(connector.LastConnectTimeoutTask);
+            Assert.True(connector.LastConnectTimeoutTask!.IsCanceled,
+                "a failed connect left its ConnectTimeout delay armed");
+        }
+        finally
+        {
+            connector.Channel?.Dispose();
             TryDelete(socketPath);
         }
     }
@@ -331,7 +377,7 @@ public class UdsTransportTests
             Assert.False(await connector.ConnectAsync(socketPath));
             Assert.Null(connector.Channel); // a failed attempt never leaves a stale channel behind
 
-            using var listener = new UdsListener(socketPath);
+            using var listener = NewListener(socketPath);
             listener.Accepted += channel => channel.Dispose();
             listener.Start();
 
@@ -370,7 +416,7 @@ public class UdsTransportTests
         string socketPath = NewSocketPath();
         try
         {
-            using var listener = new UdsListener(socketPath);
+            using var listener = NewListener(socketPath);
             IByteChannel? accepted = null;
             listener.Accepted += channel => accepted = channel;
             listener.Start(new IpcTransportOptions { MaxConnections = 1 });
@@ -411,7 +457,7 @@ public class UdsTransportTests
         string socketPath = NewSocketPath();
         try
         {
-            using var listener = new UdsListener(socketPath, new UdsListenerOptions { RequiredPeerUserId = effectiveUserId });
+            using var listener = NewListener(socketPath, new UdsListenerOptions { RequiredPeerUserId = effectiveUserId });
             UdsSocketByteChannel? accepted = null;
             listener.Accepted += channel => accepted = (UdsSocketByteChannel)channel;
             listener.Start();
@@ -423,7 +469,7 @@ public class UdsTransportTests
             Assert.Equal(effectiveUserId, peer.UserId);
             connector.Channel!.Dispose();
 
-            using var rejecting = new UdsListener(socketPath + ".other", new UdsListenerOptions { RequiredPeerUserId = effectiveUserId + 1 });
+            using var rejecting = NewListener(socketPath + ".other", new UdsListenerOptions { RequiredPeerUserId = effectiveUserId + 1 });
             rejecting.Start();
             var rejected = new UdsConnector();
             Assert.True(await rejected.ConnectAsync(socketPath + ".other"));
@@ -450,7 +496,7 @@ public class UdsTransportTests
         string socketPath = NewSocketPath();
         try
         {
-            using (var rejected = new UdsListener(socketPath, new UdsListenerOptions { RequiredPeerUserId = 1 }))
+            using (var rejected = NewListener(socketPath, new UdsListenerOptions { RequiredPeerUserId = 1 }))
             {
                 PlatformNotSupportedException error = Assert.Throws<PlatformNotSupportedException>(() => rejected.Start());
                 Assert.Contains("RequiredPeerUserId", error.Message);
@@ -459,7 +505,7 @@ public class UdsTransportTests
 
             // The refused option is the policy, not the path: the same path starts when it is left unset.
             // (A refusal after bind would have left the path in use and failed this Start too.)
-            using var listener = new UdsListener(socketPath);
+            using var listener = NewListener(socketPath);
             listener.Start();
             Assert.Equal(socketPath, listener.SocketPath);
         }
@@ -476,7 +522,7 @@ public class UdsTransportTests
         using IpcMetricCollector collector = new();
         try
         {
-            using var listener = new UdsListener(socketPath);
+            using var listener = NewListener(socketPath);
             listener.Accepted += channel => _ = new IpcSession(channel, new StringConverter(), session => new EchoHandler(session));
             listener.Start();
 
@@ -512,6 +558,29 @@ public class UdsTransportTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new UdsListenerOptions { SocketFilePermissions = -1 });
         Assert.Throws<ArgumentOutOfRangeException>(() => new UdsListenerOptions { SocketFilePermissions = 0x200 });
         Assert.Equal(0x180, new UdsListenerOptions().SocketFilePermissions); // 0600 default
+        Assert.False(new UdsListenerOptions().AllowAnyLocalUser); // opt-in, never on by default
+    }
+
+    /// <summary>
+    /// COM-SEC-003: on Windows the socket file has no mode, so the accounts that can connect are exactly
+    /// those the parent directory ACL grants — invisible to the library. Start must therefore be fail-closed
+    /// there until the application accepts that boundary, instead of inheriting whatever the path's ACL says.
+    /// </summary>
+    [Fact]
+    public void Uds_Start_OnWindows_RequiresExplicitLocalUserOptIn()
+    {
+        string socketPath = NewSocketPath();
+        using var listener = new UdsListener(socketPath);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Throws<PlatformNotSupportedException>(() => listener.Start());
+            Assert.False(File.Exists(socketPath)); // refused before bind — nothing to clean up
+        }
+
+        using var optedIn = NewListener(socketPath);
+        optedIn.Start(); // the acknowledged boundary, and the only path the other UDS tests use
+        Assert.True(File.Exists(socketPath));
+        TryDelete(socketPath);
     }
 
     /// <summary>Deletes a leftover socket file; a failure (open socket, Windows) must not fail the test.</summary>
