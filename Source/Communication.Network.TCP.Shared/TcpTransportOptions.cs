@@ -85,8 +85,9 @@ public sealed class TcpTransportOptions
 
 /// <summary>
 /// User settings for TCP keep-alive. An aid for detecting half-open connections, separate
-/// from app-level heartbeats. Depending on the platform (notably the Unity Player),
-/// <see cref="IdleTime"/>/<see cref="Interval"/> may be ignored.
+/// from app-level heartbeats. Values are applied through the managed socket option names, which
+/// .NET maps per platform (Windows, Linux, macOS). A platform or runtime that does not expose a
+/// field (notably some Unity Players) ignores that field only — the others still apply.
 /// </summary>
 public sealed class SocketKeepAliveOptions
 {
@@ -110,10 +111,26 @@ public sealed class SocketKeepAliveOptions
 /// Applies keep-alive socket options. Unsupported platform fields are silently ignored
 /// (documented platform note).
 /// </summary>
+/// <remarks>
+/// The detailed values use the managed <see cref="SocketOptionName"/> names, never raw platform
+/// numbers. The managed numbers (<c>TcpKeepAliveTime</c>=3, <c>TcpKeepAliveRetryCount</c>=16,
+/// <c>TcpKeepAliveInterval</c>=17) are the Winsock values; the .NET Unix socket PAL translates
+/// them to the platform constants (Linux <c>TCP_KEEPIDLE</c>/<c>TCP_KEEPCNT</c>/<c>TCP_KEEPINTVL</c>,
+/// macOS <c>TCP_KEEPALIVE</c>/<c>TCP_KEEPCNT</c>/<c>TCP_KEEPINTVL</c>) and returns <c>ENOTSUP</c> for
+/// anything else. Passing the platform numbers directly therefore failed silently on Unix (Linux
+/// <c>TCP_KEEPIDLE</c>=4 is not a managed option name) — and turned option 16 into
+/// <c>TcpKeepAliveRetryCount</c>, writing the idle seconds into the retry count (COM-PERF-006).
+/// On Windows the same names go to <c>setsockopt</c>, with the runtime falling back to
+/// <c>SIO_KEEPALIVE_VALS</c> on builds older than 10 1709.
+/// </remarks>
 internal static class KeepAliveApplicator
 {
-    // SIO_KEEPALIVE_VALS (Windows): [onoff 4B][keepalivetime ms 4B][keepaliveinterval ms 4B]
-    private const int SioKeepAliveVals = unchecked((int)0x98000004);
+    // The managed names from System.Net.Sockets on .NET 5+ (and the equivalent integer values the
+    // runtime passes to the OS PAL). They are spelled out here because this library targets
+    // netstandard2.1, whose SocketOptionName surface predates them.
+    private const SocketOptionName TcpKeepAliveTime = (SocketOptionName)3;
+    private const SocketOptionName TcpKeepAliveInterval = (SocketOptionName)17;
+    private const SocketOptionName TcpKeepAliveRetryCount = (SocketOptionName)16;
 
     public static void Apply(Socket socket, SocketKeepAliveOptions? options)
     {
@@ -131,69 +148,23 @@ internal static class KeepAliveApplicator
             return; // if keep-alive itself can't be enabled, the detailed values are moot.
         }
 
-        if (options.IdleTime <= TimeSpan.Zero && options.Interval <= TimeSpan.Zero && options.RetryCount <= 0)
-        {
-            return; // only "enable" was requested.
-        }
-
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-        {
-            ApplyWindows(socket, options);
-        }
-        else
-        {
-            ApplyUnix(socket, options);
-        }
-    }
-
-    private static void ApplyWindows(Socket socket, SocketKeepAliveOptions options)
-    {
-        // SIO_KEEPALIVE_VALS resets all three values at once. Unspecified fields get OS defaults.
-        int idleMs = options.IdleTime > TimeSpan.Zero ? (int)options.IdleTime.TotalMilliseconds : 7_200_000;
-        int intervalMs = options.Interval > TimeSpan.Zero ? (int)options.Interval.TotalMilliseconds : 1_000;
-
-        byte[] input = new byte[12];
-        BitConverter.GetBytes(1).CopyTo(input, 0);
-        BitConverter.GetBytes(idleMs).CopyTo(input, 4);
-        BitConverter.GetBytes(intervalMs).CopyTo(input, 8);
-
-        try
-        {
-            socket.IOControl(SioKeepAliveVals, input, null);
-        }
-        catch
-        {
-            // ignored — covered by the platform note.
-        }
-
-        // SIO_KEEPALIVE_VALS has no retry count, so it is set separately (TCP_KEEPCNT=16 on
-        // Windows 10 1709+; older builds reject it and keep the default).
-        TrySetRaw(socket, 16, options.RetryCount);
-    }
-
-    private static void ApplyUnix(Socket socket, SocketKeepAliveOptions options)
-    {
-        // Linux: TCP_KEEPIDLE=4, TCP_KEEPINTVL=5 / macOS idle: TCP_KEEPALIVE=16.
-        // Unsupported numbers are quietly filtered out via exceptions.
         if (options.IdleTime > TimeSpan.Zero)
         {
-            int idleSeconds = (int)options.IdleTime.TotalSeconds;
-            TrySetRaw(socket, 4, idleSeconds);
-            TrySetRaw(socket, 16, idleSeconds);
+            TrySet(socket, TcpKeepAliveTime, (int)options.IdleTime.TotalSeconds);
         }
 
         if (options.Interval > TimeSpan.Zero)
         {
-            TrySetRaw(socket, 5, (int)options.Interval.TotalSeconds);
+            TrySet(socket, TcpKeepAliveInterval, (int)options.Interval.TotalSeconds);
         }
 
-        // Retry count: Linux TCP_KEEPCNT=6 / macOS TCP_KEEPCNT=0x102. Unsupported numbers are
-        // quietly filtered out via exceptions.
-        TrySetRaw(socket, 6, options.RetryCount);
-        TrySetRaw(socket, 0x102, options.RetryCount);
+        if (options.RetryCount > 0)
+        {
+            TrySet(socket, TcpKeepAliveRetryCount, options.RetryCount);
+        }
     }
 
-    private static void TrySetRaw(Socket socket, int optionNumber, int value)
+    private static void TrySet(Socket socket, SocketOptionName optionName, int value)
     {
         if (value <= 0)
         {
@@ -202,7 +173,7 @@ internal static class KeepAliveApplicator
 
         try
         {
-            socket.SetSocketOption(SocketOptionLevel.Tcp, (SocketOptionName)optionNumber, value);
+            socket.SetSocketOption(SocketOptionLevel.Tcp, optionName, value);
         }
         catch
         {

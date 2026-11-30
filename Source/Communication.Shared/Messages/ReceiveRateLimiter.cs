@@ -63,6 +63,53 @@ internal sealed class ReceiveRateLimiter
     public ReceiveLimitPolicy Policy { get; }
 
     /// <summary>
+    /// Byte tokens still available (after refill). The pipeline bounds a compressed frame's
+    /// decompression at this budget, so the CPU spent on decompression is paid for by the same
+    /// bytes-per-second budget as the traffic itself (COM-SEC-002). <see cref="int.MaxValue"/> when
+    /// the byte dimension is off.
+    /// </summary>
+    public int AvailableBytes
+    {
+        get
+        {
+            if (_bytes is null)
+            {
+                return int.MaxValue;
+            }
+
+            lock (_gate)
+            {
+                _bytes.Refill(Stopwatch.GetTimestamp());
+                return (int)Math.Floor(_bytes.Available);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Charges the bytes a compressed frame produced beyond its wire size, so the frame is billed at
+    /// its decompressed size. Returns <c>false</c> (taking nothing) when the budget cannot pay.
+    /// </summary>
+    public bool TryChargeAdditionalBytes(int extraBytes)
+    {
+        if (extraBytes <= 0 || _bytes is null)
+        {
+            return true;
+        }
+
+        lock (_gate)
+        {
+            _bytes.Refill(Stopwatch.GetTimestamp());
+            if (!_bytes.Has(extraBytes))
+            {
+                return false;
+            }
+
+            _bytes.Take(extraBytes);
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Refills both buckets and, when the message fits, takes its tokens. A refusal takes nothing, so
     /// a dropped flood does not drain the budget a later legitimate message needs.
     /// </summary>
@@ -124,6 +171,9 @@ internal sealed class TokenBucket
     }
 
     public bool Has(double tokens) => _tokens >= tokens;
+
+    /// <summary>The tokens currently in the bucket (refill first to get the value at this instant).</summary>
+    public double Available => _tokens;
 
     public void Take(double tokens) => _tokens -= tokens;
 }

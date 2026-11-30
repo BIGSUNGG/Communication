@@ -27,6 +27,9 @@ updated: 2026-12-01
 
 패키징 제외: `Test/Communication.Tests` (xUnit), `Sandbox/Chat.TCP`, `Sandbox/Chat.RUDP`, `Sandbox/Chat.IPC`, `Sandbox/Chat.Shared`.
 
+**다음 릴리스 3.4.0(2026-12-01)** — 8개 패키지 `csproj`의 `<Version>`이 3.4.0으로 올라갔고 **아직 게시하지 않았다**. 위 표의 버전은 마지막 게시분(3.3.1)이다. 3.4.0의 사유: 새 공개 멤버(`UdsListenerOptions.AllowAnyLocalUser`) + `SendOptions.Priority`/`Category`의 `init` 전용 전환(대입하던 소스는 컴파일 실패) + Windows UDS 기동 조건 변경.
+
+
 ## 역할
 
 | 패키지 | 역할 |

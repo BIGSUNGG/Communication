@@ -187,12 +187,12 @@ Given to `TcpConnector.ConnectAsync(..., options)` and `TcpListener.Start(option
 
 | Field | Meaning |
 | --- | --- |
-| `Enabled` | apply SO_KEEPALIVE-style probing |
-| `IdleTime` | idle time before the first probe (OS-supported fields only) |
-| `Interval` | spacing between probes (OS-supported fields only) |
-| `RetryCount` | unanswered probes before the OS gives up on the connection (OS-supported fields only) |
+| `Enabled` | apply SO_KEEPALIVE-style probing (prerequisite for the three values below) |
+| `IdleTime` | idle time before the first probe (`TCP_KEEPIDLE`, macOS `TCP_KEEPALIVE`); `0` = not applied |
+| `Interval` | spacing between probes (`TCP_KEEPINTVL`); `0` = not applied |
+| `RetryCount` | unanswered probes before the OS gives up on the connection (`TCP_KEEPCNT`); `0` = not applied (platform default) |
 
-- Applied via Windows `SIO_KEEPALIVE_VALS` IOControl, Linux raw options (`TCP_KEEPIDLE`=4 / `TCP_KEEPINTVL`=5), macOS idle `TCP_KEEPALIVE`(=16). **Unsupported fields are silently ignored** — a platform note, not an error.
+- Applied through the **managed `SocketOptionName`** values (`TcpKeepAliveTime`=3, `TcpKeepAliveInterval`=17, `TcpKeepAliveRetryCount`=16) since 2026-12-01: the .NET runtime owns the platform mapping (Linux `TCP_KEEPIDLE`/`TCP_KEEPINTVL`/`TCP_KEEPCNT`, macOS `TCP_KEEPALIVE`/`TCP_KEEPINTVL`/`TCP_KEEPCNT`, Windows via `setsockopt`, with `SIO_KEEPALIVE_VALS` on pre-10-1709). Earlier builds passed Windows option numbers (4/5/16) on Unix, where they mean something else or nothing — **`IdleTime`/`Interval`/`RetryCount` were silently dropped on Linux/macOS** and only `SO_KEEPALIVE` took effect. Each field is best-effort: an unsupported one is skipped alone, the rest still apply.
 - **Default is an enabled instance** (`IdleTime` 60 s, `Interval` 15 s, `RetryCount` 4) since 2026-11-10; `null` restores the old "no keep-alive" behavior.
 - It is a half-open-detection **assist** only: OS probing cannot tell a dead peer from an idle one in every topology, and it says nothing about application health. Keep an app-level ping message (see `communication-shared` § reconnect/heartbeat). To reap *silent but alive* connections, set `MessageQueueOptions.IdleTimeout` together with that heartbeat.
 
@@ -328,7 +328,7 @@ All shared-layer throws (converter/handler/pipeline/session) apply unchanged —
 ## Advanced
 
 - **Coalescing + NoDelay**: queued frames are batched up to `CoalesceLimitBytes` (65,536) into single writes; `NoDelay = true` ships each batch immediately. This combination is why the library turns Nagle off by default.
-- **Keep-alive tuning**: keep-alive is on by default (60 s/15 s/4); `IdleTime`/`Interval`/`RetryCount` only apply where the OS supports them, so verify per target platform rather than assuming. `null` disables it.
+- **Keep-alive tuning**: keep-alive is on by default (60 s/15 s/4) and the three values are mapped by the runtime on every platform (see § `SocketKeepAliveOptions`); they still silently no-op on a platform that lacks one of the knobs, so read the value back per target if wake-up latency matters. `null` disables it.
 - **`Stop()` now stops sessions**: since 2026-11-10 a listener `Stop()`/`Dispose()` also disconnects the sessions accepted through it (`Disconnected(Local)`). Do not rely on surviving listener shutdown — close sessions first if you need a graceful send.
 - **Session-level tuning**: pass `MessageQueueOptions` as the last `TcpSession` argument —
 

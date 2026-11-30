@@ -1,6 +1,6 @@
 ---
 name: communication-ipc-stream
-description: Same-machine IPC transport manual for DS_Communication (Communication.IPC.Stream package) — Named Pipe (IpcConnector, IpcListener, IpcSession, NamedPipeByteChannel, IpcListenerOptions CurrentUserOnly/MaxInstances) and Unix domain socket (UdsConnector, UdsListener, UdsSocketByteChannel, UdsListenerOptions socket permissions/RequiredPeerUserId, UdsPeerCredentials), IpcTransportOptions (ConnectTimeout, MaxConnections), Windows multi-instance vs Unix single-instance platform notes, Stop/restart semantics, and complete same-machine client/server examples. Use when writing .NET/Unity code that talks between processes on one machine (gateway↔game server, server↔tool) against this library, choosing named pipe vs UDS, or diagnosing IPC connect failures and disconnects.
+description: Same-machine IPC transport manual for DS_Communication (Communication.IPC.Stream package) — Named Pipe (IpcConnector, IpcListener, IpcSession, NamedPipeByteChannel, IpcListenerOptions CurrentUserOnly/MaxInstances) and Unix domain socket (UdsConnector, UdsListener, UdsSocketByteChannel, UdsListenerOptions socket permissions/RequiredPeerUserId/AllowAnyLocalUser, UdsPeerCredentials), IpcTransportOptions (ConnectTimeout, MaxConnections), Windows multi-instance vs Unix single-instance and Windows UDS ACL opt-in notes, Stop/restart semantics, and complete same-machine client/server examples. Use when writing .NET/Unity code that talks between processes on one machine (gateway↔game server, server↔tool) against this library, choosing named pipe vs UDS, or diagnosing IPC connect failures, Windows UDS PlatformNotSupportedException, and disconnects.
 ---
 
 # DS_Communication — IPC.Stream (Named Pipe · UDS)
@@ -13,7 +13,7 @@ Complete manual for the same-machine inter-process transport. Written for an age
 
 - **Transport**: Named Pipe. On Windows a native named pipe with multi-instance support; on Unix a socket-backed `System.IO.Pipes` implementation with a platform limit of **one active server instance per pipe name**.
 - **Wire format**: identical to TCP — 4-byte little-endian length prefix + payload (framing handled by the shared pipeline).
-- **UDS transport (3.0.0+)**: `UdsConnector`/`UdsListener` give the same `IByteChannel` → session → pipeline contract over a Unix domain socket path, with **concurrent servers per path on Linux/macOS**. Windows 10 1803+/Server 2019+ AF_UNIX also supports a path-based socket: the transport works there, but the platform exposes neither socket file permissions nor peer UIDs — `RequiredPeerUserId` is refused at `Start` with `PlatformNotSupportedException` (fail-closed), so authenticate in the application or use named pipes there. Still not implemented: `IPC.SharedMemory`.
+- **UDS transport (3.0.0+)**: `UdsConnector`/`UdsListener` give the same `IByteChannel` → session → pipeline contract over a Unix domain socket path, with **concurrent servers per path on Linux/macOS**. Windows 10 1803+/Server 2019+ AF_UNIX also supports a path-based socket, but the platform exposes neither socket file permissions nor peer UIDs: `RequiredPeerUserId` is refused at `Start` with `PlatformNotSupportedException` (fail-closed), and so is any `Start` that has not set **`UdsListenerOptions.AllowAnyLocalUser = true`** (3.4.0) — on Windows the parent directory's ACL is the whole boundary, so opting in is explicit. Authenticate in the application or use named pipes there. Still not implemented: `IPC.SharedMemory`.
 - **No TLS / no keep-alive options**: a pipe never crosses a machine boundary — OS ACLs (default: same user) provide the trust boundary, and a dead peer breaks reads/writes immediately, so Nagle/keep-alive have no equivalent here.
 
 ### Platform matrix (important)
@@ -143,6 +143,7 @@ using var listener = new UdsListener("/tmp/my-game-gateway.sock", new UdsListene
 {
     SocketFilePermissions = 0x180,   // 0600 — owner read/write (default)
     RequiredPeerUserId = 1000,       // optional — the service account's uid (Unix only)
+    AllowAnyLocalUser = false,       // Windows only — must be true there, and only when the parent-directory ACL is your boundary
 });
 listener.Accepted += channel => _ = new IpcSession(channel, converter, sess => new ChatHandler(sess));
 listener.Start(new IpcTransportOptions { MaxConnections = 16 });
@@ -155,7 +156,8 @@ if (await connector.ConnectAsync("/tmp/my-game-gateway.sock", new IpcTransportOp
 
 | `UdsListenerOptions` | Default | Effect |
 | --- | --- | --- |
-| `SocketFilePermissions` | `0x180` (0600) | `chmod` applied right after `Bind`; **failure aborts `Start`** (fail-closed — serving on default permissive bits is worse). Range `0..0x1FF`; ignored on Windows (no file permission bits) |
+| `AllowAnyLocalUser` | `false` | **Windows only (3.4.0)** — AF_UNIX socket files carry no permission bits there and the kernel exposes no peer UID, so the only boundary is the **parent directory's ACL**: every local account that ACL lets traverse can connect. `Start` therefore throws `PlatformNotSupportedException` on Windows unless this is `true` (fail-closed). Put the socket under an account-private directory (`%LOCALAPPDATA%`, or a directory whose ACL you tightened) before opting in; use named pipes if a kernel-enforced same-user boundary is a contract requirement. No effect on Unix |
+| `SocketFilePermissions` | `0x180` (0600) | `chmod` applied right after `Bind`; **failure aborts `Start`** (fail-closed — serving on default permissive bits is worse). Range `0..0x1FF`; no meaning on Windows (that is what `AllowAnyLocalUser` gates) |
 | `RequiredPeerUserId` | `null` (no check) | on `Start`, verifies the peer UID per accept (Linux `SO_PEERCRED`, macOS `getpeereid`); mismatched connections are closed **before** `Accepted` and counted as `reason=peer_credentials`. Setting it on Windows throws `PlatformNotSupportedException` (the kernel exposes no UID — use the named-pipe same-user ACL instead) |
 
 Rules that bite:
@@ -212,7 +214,7 @@ Rules that bite:
 
 ## Advanced
 
-- **UDS security model**: socket file is `chmod`-ed (default 0600) before the listener starts accepting — a failed `chmod` aborts startup; `RequiredPeerUserId` rejects other users' connections via `SO_PEERCRED`/`getpeereid`. Paths are not auto-cleaned and path length/characters are validated. Pair it with an app-level handshake if peers must prove identity beyond the OS user.
+- **UDS security model**: socket file is `chmod`-ed (default 0600) before the listener starts accepting — a failed `chmod` aborts startup; `RequiredPeerUserId` rejects other users' connections via `SO_PEERCRED`/`getpeereid`. **On Windows neither exists**: no permission bits, no peer UID, and reachability is decided by the socket path's parent directory ACL, so `Start` throws `PlatformNotSupportedException` until you set `AllowAnyLocalUser = true` (3.4.0, fail-closed) — keep the socket in an account-private directory first, and prefer named pipes when the same-user boundary must be kernel-enforced. Paths are not auto-cleaned and path length/characters are validated. Pair it with an app-level handshake if peers must prove identity beyond the OS user.
 - **Security model**: `IpcListenerOptions.CurrentUserOnly` (default `true`, Windows) creates the server instance so only the creating account can connect; on Unix the socket file sits in a runtime temp dir with user permissions, and the flag has no effect. The library still addresses the pipe **by name only** — it applies no ACL hook and no authentication, so a shared secret / peer-account check on the first message remains app work (ADR 0013, ADR 0014).
 - **Threading**: one accept loop per listener (a dedicated task); handlers run on the pipeline's per-session dispatch queue — identical to TCP. No polling thread (that is RUDP-only).
 - **Reconnect pattern**: identical to the shared skill's canonical loop — fresh `IpcConnector` per attempt, backoff, `Disconnected`-driven. For gateway↔server pairs, both sides usually restart together, so a client-side connect retry with a longer `ConnectTimeout` (or a polling loop) is the pragmatic pattern.

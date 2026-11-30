@@ -28,6 +28,12 @@ public sealed class UdsConnector
     /// <summary>The channel, available after a successful connect. <c>null</c> on failure.</summary>
     public IByteChannel? Channel { get; private set; }
 
+    /// <summary>
+    /// Test seam: the timeout task armed by the last connect attempt. A completed connect leaves it
+    /// canceled (COM-PERF-007).
+    /// </summary>
+    internal Task? LastConnectTimeoutTask { get; private set; }
+
     /// <returns>Whether the connection succeeded. Cancellation throws <see cref="OperationCanceledException"/>.</returns>
     /// <remarks>
     /// With <paramref name="options"/> <c>null</c>, a fresh <see cref="IpcTransportOptions"/> is used — so
@@ -52,20 +58,33 @@ public sealed class UdsConnector
         Socket socket = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         try
         {
-            // netstandard2.1 has no cancellable ConnectAsync on Socket — race the connect task
-            // against the timeout/cancellation delay and dispose the socket to abort it.
-            Task connectTask = socket.ConnectAsync(new UnixDomainSocketEndPoint(socketPath));
-            Task delayTask = effective.ConnectTimeout is { } timeoutMs
-                ? Task.Delay(timeoutMs, cancellationToken)
-                : Task.Delay(Timeout.Infinite, cancellationToken);
+            // netstandard2.1 has no cancellable ConnectAsync on Socket — user cancellation disposes
+            // the socket, failing the in-flight connect immediately.
+            using CancellationTokenRegistration registration = cancellationToken.Register(() => socket.Dispose());
 
-            Task completed = await Task.WhenAny(connectTask, delayTask).ConfigureAwait(false);
-            if (completed != connectTask)
+            Task connectTask = socket.ConnectAsync(new UnixDomainSocketEndPoint(socketPath));
+
+            if (effective.ConnectTimeout is { } timeoutMs)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                socket.Dispose();
-                ObserveFault(connectTask);
-                return false;
+                // Dedicated CTS, same as TcpConnector: the delay holds a timer until it fires, so a
+                // connect that wins the race must cancel it in finally or every successful connect
+                // leaves a timer armed for the whole timeout (COM-PERF-007).
+                using CancellationTokenSource connectTimeout = new(timeoutMs);
+                Task timeoutTask = Task.Delay(Timeout.Infinite, connectTimeout.Token);
+                LastConnectTimeoutTask = timeoutTask; // test seam
+                try
+                {
+                    if (await Task.WhenAny(connectTask, timeoutTask).ConfigureAwait(false) == timeoutTask)
+                    {
+                        socket.Dispose();
+                        ObserveFault(connectTask);
+                        return false;
+                    }
+                }
+                finally
+                {
+                    connectTimeout.Cancel();
+                }
             }
 
             await connectTask.ConfigureAwait(false);

@@ -163,6 +163,46 @@ public class MessagePipelineTests
     }
 
     [Fact]
+    public async Task ThrowingDisconnectedSubscriber_DoesNotBlockTeardown()
+    {
+        var channel = new FakeByteChannel();
+        var handler = new RecordingHandler();
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler);
+
+        var notified = new List<string>();
+        pipeline.Disconnected += (_, _) =>
+        {
+            notified.Add("thrower");
+            throw new InvalidOperationException("a buggy subscriber");
+        };
+        pipeline.Disconnected += (_, _) => notified.Add("after");
+        pipeline.Start();
+
+        channel.Complete();
+
+        await WaitUntilAsync(() => notified.Count == 2);
+        Assert.Equal(new[] { "thrower", "after" }, notified);
+
+        // The teardown behind the notification must still have run — before the fix the exception skipped
+        // it and the pipeline kept accepting sends into a dead channel (COM-ARCH-014).
+        var stopped = false;
+        await WaitUntilAsync(() =>
+        {
+            try
+            {
+                pipeline.SendAsync("late").GetAwaiter().GetResult();
+                return false;
+            }
+            catch (InvalidOperationException)
+            {
+                stopped = true;
+                return true;
+            }
+        });
+        Assert.True(stopped);
+    }
+
+    [Fact]
     public async Task Receive_CorruptFrame_RaisesErrorDisconnect()
     {
         var channel = new FakeByteChannel();
