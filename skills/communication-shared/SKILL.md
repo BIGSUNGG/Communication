@@ -212,7 +212,7 @@ reader.Dispose();
 
 ## Streaming — `IStreamHandle` / `OpenStreamAsync` (3.2.0)
 
-Big payloads that should not become messages (files, logs, buffers larger than one frame). Needs `MessageQueueOptions.Streams` on **both** ends. Design: ADR 0017; guide: `Document/04-Guides/Streaming.md`.
+Big payloads that should not become messages (files, logs, buffers larger than one frame). Needs `MessageQueueOptions.Streams` on **both** ends. Design: ADR 0017; guide: `Document/04-Guides/Streaming.md`. End-to-end smoke: `dotnet run --project Sandbox/Chat.TCP -c Release -- --stream-selftest` (opens a route, pushes 256 KB across chunk/window boundaries, half-closes, byte-compares the echo).
 
 ```csharp
 MessageQueueOptions options = new()

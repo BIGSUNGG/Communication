@@ -11,6 +11,16 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-12-01 — 스트리밍(3.2)이 유닛 테스트 밖에서는 한 번도 소켓 위에서 돌지 않았다
+
+ADR 0017 스트리밍은 `StreamMultiplexer` 유닛 테스트(FakeByteChannel)로만 검증됐고, 실제 소켓을 지나는 엔드투엔드 경로(라우트 열기 → 청크·윈도 너머 전송 → 하프클로즈 → 에코)는 어디에서도 실행되지 않았다. TLS·UDS·DTLS 샌드박스 스모크를 CI에 넣은 뒤 남은 마지막 옵트인 기능이었다.
+
+추가: `Sandbox/Chat.TCP --stream-selftest` — 서버는 `StreamOpened`에서 읽은 바이트를 그대로 되돌려 쓰고 EOF 뒤 `CompleteAsync`, 클라이언트는 256KB 난수를 쓰면서 **동시에** 읽어(두 방향 윈도가 독립이라 순차로 하면 서로를 막는다) 에코를 바이트 단위 비교한다. 실패는 exit 1. `ci.yml`·`nuget-publish.yml`의 `verify` 잡에 `Streaming selftest (TCP)` 스텝으로 연결.
+
+탐지력 실측(격리 사본): 에코를 같은 길이의 0바이트로 바꾸는 변이에서 `stream-selftest: echo mismatch — sent 262144 bytes, got 262144, equal=False` + exit 1, 원복 후 3/3 통과. 전체 스위트 407/407, 빌드 경고 0/오류 0.
+
+작업 중 관찰: 같은 시각 다른 프로세스가 `Source/Communication.Network.TCP.Shared/TcpTransportOptions.cs`를 편집 중이어서(빌드 오류 `CS0117 'SocketOptionName'에는 'TcpKeepAliveTime'에 대한 정의가 포함되어 있지 않습니다`) 메인 트리는 일시적으로 빌드되지 않았다. 그 변경은 건드리지 않고 `git archive HEAD` + 이번 파일만 담은 격리 사본에서 빌드·테스트·변이를 모두 수행했다.
+
 ## 2026-12-01 — 연결 폭주 테스트의 상한 확인이 1초 keepalive에 걸려 부하시 거짓 실패할 수 있었다
 
 `ChurnSoakTests.Rudp_ConnectStorm_RejectionsAndChurn_SlotsRecover_PortRebinds`는 상한(`MaxConnections = 4`)을 증명하려고 살아 있는 연결 4개를 잡아 두고 다섯 번째를 거부받는다. 그 4개를 `DisconnectTimeout = 1000`으로 열어 두었는데, 이 테스트가 재는 것은 상한이지 연결 유지가 아니다 — 부하가 큰 호스트에서 poll 스레드가 1초 넘게 멈추면 LiteNetLib가 holder를 만료시켜 슬롯이 비고, 다섯 번째가 정상 수락되어 `Assert.False(overflowConnected)`가 거짓 실패한다.

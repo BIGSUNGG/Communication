@@ -114,6 +114,10 @@ server.StreamOpened += async (_, e) =>
 - `MessageQueueOptions.Streams`가 `null`(기본)이면 **와이어 바이트·동작이 3.1.0과 동일**하고 `OpenStreamAsync`는 `NotSupportedException`을 던진다.
 - 스트림을 끈 파이프라인이 스트림 프레임을 받으면 `stream_unexpected` + `DisconnectReason.Error`로 단절한다(바이트를 메시지로 오독하지 않는다).
 
+## 실행 가능한 검증
+
+`dotnet run --project Sandbox/Chat.TCP -c Release -- --stream-selftest`는 라우트를 열어 256KB를 청크·윈도 경계 너머로 보내고, 하프클로즈한 뒤 에코를 바이트 단위로 비교한다(CI 실행). 메시지 경로만 재는 `--selftest`와 별개다.
+
 ## 관련
 
 - [[../03-Reference/Public-API|Public-API]] — `OpenStreamAsync` / `IStreamHandle`
