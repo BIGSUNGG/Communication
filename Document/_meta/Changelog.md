@@ -11,6 +11,19 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-11-30 — Public-API 참조가 앱이 쓰는 공개 타입 4개를 빠뜨리고 있었다
+
+`Public-API.md`가 옵션 프로퍼티 대조만으로는 안 잡히는 누락을 갖고 있었다(대조: `Source/**/*.cs`의 `public class|struct|enum` 53종을 문서 본문과 비교). 앱 코드가 직접 만나는데 문서에 이름조차 없던 것:
+
+| 타입 | 쓰는 자리 | 문서에 없던 이유 |
+|---|---|---|
+| `TcpConnector` | TCP 클라이언트의 주 타입(`Source/Communication.Network.TCP.Client/TcpConnector.cs:24-42`) | 상단 "Connect / Listen" 절이 서명만 흩어 놓고 타입 블록이 없었다 |
+| `SendRejectedException` | `SendAndFlushAsync`의 예산 거부(`Source/Communication.Shared/Messages/SendRejectedException.cs:9`) | `Configuration.md` 서술에만 있고 타입 참조에는 없었다 |
+| `ReconnectPhase`·`ReconnectState` | `StateChanged` 통지(`Source/Communication.Shared/Reconnect/ReconnectState.cs:7-70`) | 단계 이름만 나열하고 타입·필드 계약이 없었다 |
+| `SendFailureEventArgs` | `MessagePipeline.SendFailed`(`Source/Communication.Shared/Messages/MessagePipeline.cs:212`, `:1456-1478`) | `MessagePipeline` 블록에 카운터만 있고 이벤트가 없었다 |
+
+네 곳을 실제 시그니처로 채우고, `Session`이 `SendFailed` 이벤트를 노출하지 않고 `SendFailedCount`만 준다는 사실(`Session.cs:25`·`:54`)과 구독자 예외 격리(`MessagePipeline.cs:1456-1478`)를 함께 적었다. 남은 미기재 타입 4종(`CommunicationMetrics`·`SignalGate`·`LengthPrefixFramer`·`StreamByteChannel`)은 앱이 직접 쓰지 않는 조립용/진단용이라 계약 참조에 넣지 않았다(코드 변경 없음).
+
 ## 2026-11-30 — Public-API 참조가 보안 관련 공개 옵션 4종을 빠뜨리고 있었다
 
 `Document/03-Reference/Public-API.md`는 타입별 공개 계약 참조인데, 코드에 있는 다음 멤버가 어디에도 없었다(대조: `Source/**/*Options.cs`의 공개 `{ get; set; }` 프로퍼티를 문서 본문과 1:1로 비교).

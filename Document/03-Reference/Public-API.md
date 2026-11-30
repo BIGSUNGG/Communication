@@ -78,6 +78,13 @@ readonly struct TcpCertificateExpiryWarning
     bool IsServerCertificate;     // true = 리스너 서버 인증서, false = 클라이언트 인증서
 }
 
+sealed class TcpConnector
+{
+    Task<bool> ConnectAsync(string host, int port, TcpTransportOptions? options = null,
+                            CancellationToken cancellationToken = default);
+    IByteChannel? Channel { get; }          // 성공 후; 실패·새 시도 시작 시 null(이전 값 제거)
+}
+
 sealed class TcpListener : IDisposable
 {
     void RotateCertificate(X509Certificate certificate);   // 실행 중 서버 인증서 교체 — 신규 연결부터 적용
@@ -120,6 +127,8 @@ event EventHandler<DisconnectedEventArgs> Disconnected; // 세션당 1회 + 늦�
 // DisconnectedEventArgs.Reason: DisconnectReason { Local, Remote, Error, Timeout, FlowControl, RateLimit }
 // DisconnectedEventArgs.Exception? (Error·FlowControl·TCP 경로 Timeout일 때; RUDP 전송 기원 FlowControl은 상한 값을 담은 예외)
 ```
+
+**송신 거부 예외** — `SendAndFlushAsync`는 `MaxPendingBytes`·`CategoryByteBudgets` 예산을 넘는 메시지에서 `SendRejectedException`(사유 문자열 포함)을 던진다. 발사-망각 `SendAsync`는 같은 상황에서 그 메시지만 드롭하고 세션을 유지한다(`SendFailedCount`로 계측) — 어느 쪽도 세션을 끊지 않는다.
 
 `Session.SessionId`(long)는 프로세스 전역 단조 증가 식별자다 — 계측 태그 `session_id`로 쓰이며, 앱 로깅 상관관계에도 쓸 수 있다.
 
@@ -480,6 +489,8 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable where T : IAsync
 }
 ```
 
+`ReconnectState`는 `readonly struct`로 `Phase`(`enum ReconnectPhase { Reconnecting, Reconnected, AttemptFailed, CircuitOpen, Stopped }`)·`Attempt`·`Reason`·`Exception?`·`NextDelay`를 담는다. `NextDelay`는 `Reconnecting`·`CircuitOpen`에서만 채워진다.
+
 계약:
 
 - **attempt 번호**: `NextDelay(0)`이 첫 재시도 지연이다 — `NextDelay(attempt)`는 `InitialDelay * Multiplier^attempt`를 상한·지터로 클램프한 값.
@@ -523,8 +534,17 @@ MessagePipeline
 
     long CompressedSendCount { get; }     // 2026-11-30 — 압축해서 내보낸 프레임 수(CompressionEnabled 시)
     long DecompressedReceiveCount { get; } // 2026-11-30 — 압축을 풀어 전달한 프레임 수
+
+    event EventHandler<SendFailureEventArgs>? SendFailed;   // 송신 큐 경로에서 메시지 1건이 실패할 때(직렬화·격리·전송 오류)
+}
+
+sealed class SendFailureEventArgs : EventArgs
+{
+    Exception Error { get; }              // 그 1건의 실패 원인 — 세션은 끊지 않는다
 }
 ```
+
+`SendFailed`는 **`MessagePipeline` 단위**이고 `Session`에는 없다 — `Session`은 `SendFailedCount`(집계)만 노출하고 `MessagePipeline` 필드는 비공개다(`Session.cs:25`·`:54`). 개별 실패의 원인 예외까지 보려면 파이프라인을 직접 구성해 구독한다. 구독자 예외는 개별 격리되므로(전파되지 않아) 송신 경로를 깨지 않는다 — 로깅·계측용 훅이다(`MessagePipeline.cs:212`·`:1460-1471`).
 
 `LengthPrefixFrameReader.LastFrameCompressed`(bool)는 방금 읽은 프레임이 압축 플래그를 갖고 있었는지 노출한다 — 커스텀 수신 경로·진단용이며 길이는 플래그를 마스킹한 값이다.
 
