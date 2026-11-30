@@ -10,6 +10,14 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — 스트림 상한 2건 계약 고정 (`MaxTotalBytes`·`MaxRouteLength`)
+
+공개 옵션을 테스트 참조와 대조한 결과, `StreamOptions.MaxTotalBytes`와 `MaxRouteLength`가 **참조 0건**이었다. 둘 다 XML 문서에서 보안 경계로 명시된 값이다 — `MaxTotalBytes`는 "피어가 윈도와 무관하게 넘을 수 없는 프로세스 메모리 상한"(`StreamOptions.cs:110-113`), `MaxRouteLength`는 라우트 길이 상한(`:124-128`). 실제로는 `StreamMultiplexer.TryReserveTotal`(`:211-222`)과 인바운드 `Open` 검사(`:243-247`)가 강제하고 있었지만, 그 강제가 사라져도 스위트는 조용했다.
+
+추가한 테스트 2건(`Test/Communication.Tests/StreamChannelTests.cs`): ①`MaxTotalBytes_UnreadBytesAcrossStreams_TripTheAggregateCeiling` — 스트림당 8KB·연결 전체 4KB 설정에서 3KB를 읽지 않은 채 다른 스트림에 2KB를 보내면 `TooLarge`로 리셋되고(형제 스트림은 생존) ②`MaxRouteLength_OverLongInboundRoute_IsResetWithoutReachingTheApplication` — 8바이트 상한에 9바이트 라우트 `Open`을 밀어 넣으면 `RouteRejected` 리셋·`StreamOpened` 미발생·연결은 계속 동작.
+
+탐지력 실측(이산 스냅샷 변이): 인바운드 길이 검사를 지우면 ②만 `TimeoutException`, `TryReserveTotal`이 항상 true면 ①만 `TimeoutException`. 게이트: build 경고 0/오류 0, 전체 **397/397**. 코드 변경 없음(테스트만).
+
 ## 2026-11-30 — IdleTimeout 계약 테스트 (문서화된 옵션의 공백 폐쇄)
 
 `MessageQueueOptions.IdleTimeout`(2026-11-10 도입, `Document/03-Reference/Configuration.md:24`)은 문서상 "절대 침묵 마감"이며 `DisconnectReason.Timeout`으로 단절하는 옵트인 기능인데, 저장소 어디에도 이 이름을 참조하는 테스트가 없었다 — 두 마감(`FrameTimeout`/`IdleTimeout`) 전환 로직은 회귀가 나도 스위트가 조용했다.

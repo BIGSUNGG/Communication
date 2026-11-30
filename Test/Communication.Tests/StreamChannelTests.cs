@@ -372,6 +372,73 @@ public class StreamChannelTests
     }
 
     [Fact]
+    public async Task MaxTotalBytes_UnreadBytesAcrossStreams_TripTheAggregateCeiling()
+    {
+        Loopback loop = new();
+        // Each stream may buffer 8KB; the connection as a whole may hold only 4KB of unread bytes.
+        MessageQueueOptions options = Streamed(new StreamOptions
+        {
+            MaxStreamBytes = 8192,
+            MaxTotalBytes = 4096,
+            InitialWindowBytes = 8192,
+        });
+        using MessagePipeline opener = new(loop.Left, new StringConverter(), new RecordingHandler(), options);
+        using MessagePipeline accepter = new(loop.Right, new StringConverter(), new RecordingHandler(), options);
+        StreamCollector collector = new(accepter);
+        accepter.Start();
+        opener.Start();
+
+        using IStreamHandle first = await opener.OpenStreamAsync("a");
+        await collector.First.WaitAsync(Timeout);
+        using IStreamHandle second = await opener.OpenStreamAsync("b");
+        await WaitForAsync(() => collector.Count == 2);
+
+        await first.WriteAsync(new byte[3000]).AsTask().WaitAsync(Timeout);   // unread, inside both ceilings
+
+        // The second stream stays far below MaxStreamBytes; it is the connection-wide bound on unread
+        // bytes — the number the docs promise a peer cannot exceed, whatever its window — that trips.
+        Task append = second.WriteAsync(new byte[2000]).AsTask();
+        await WaitForAsync(() => !second.IsOpen, TimeSpan.FromSeconds(5));
+        StreamAbortedException aborted = await Assert.ThrowsAsync<StreamAbortedException>(
+            () => second.WriteAsync(new byte[] { 1 }).AsTask().WaitAsync(Timeout));
+        Assert.Equal(StreamAbortReason.TooLarge, aborted.Reason);
+        Assert.True(first.IsOpen, "the aggregate ceiling resets the offending append, not its sibling stream");
+        await append.ContinueWith(_ => { }, TaskScheduler.Default);
+    }
+
+    [Fact]
+    public async Task MaxRouteLength_OverLongInboundRoute_IsResetWithoutReachingTheApplication()
+    {
+        FakeByteChannel channel = new();
+        MessageQueueOptions options = Streamed(new StreamOptions { MaxRouteLength = 8 });
+        RecordingHandler handler = new();
+        using MessagePipeline pipeline = new(channel, new StringConverter(), handler, options);
+        int opened = 0;
+        pipeline.StreamOpened += (_, _) => Interlocked.Increment(ref opened);
+        pipeline.Start();
+
+        // A peer that skips its own client-side route check: 9 UTF-8 bytes against a ceiling of 8.
+        channel.Feed(StreamFrame(op: 1, opener: true, streamId: 7, argument: 65536, Encoding.UTF8.GetBytes("ninebytes")));
+
+        await WaitForAsync(() => ParseFrames(channel.Writes).Any(frame => frame.Stream && frame.Payload[0] == 4));
+        (int Length, bool Stream, byte[] Payload) reset = ParseFrames(channel.Writes)
+            .First(frame => frame.Stream && frame.Payload[0] == 4);
+        Assert.Equal(7, BinaryPrimitives.ReadInt32LittleEndian(reset.Payload.AsSpan(2)));
+        Assert.Equal(3, BinaryPrimitives.ReadInt32LittleEndian(reset.Payload.AsSpan(6)));   // RouteRejected
+        // The length check runs before the route is decoded, so nothing is buffered or shown to the app.
+        Assert.Equal(0, Volatile.Read(ref opened));
+
+        // Refused per stream: the connection still carries ordinary messages.
+        byte[] text = Encoding.UTF8.GetBytes("still here");
+        byte[] message = new byte[LengthPrefixFramer.HeaderSize + text.Length];
+        BinaryPrimitives.WriteInt32LittleEndian(message, text.Length);
+        text.CopyTo(message.AsSpan(LengthPrefixFramer.HeaderSize));
+        channel.Feed(message);
+        await WaitForAsync(() => handler.Messages.Count == 1);
+        Assert.Equal("still here", handler.Messages[0]);
+    }
+
+    [Fact]
     public async Task RouteWhitelist_RejectsUnlistedRoute()
     {
         Loopback loop = new();
