@@ -874,18 +874,12 @@ public class RudpLoopbackTests
         var connectorB = new RudpConnector();
         Assert.True(await connectorB.ConnectAsync("127.0.0.1", port));
         IMessageChannel channelB = connectorB.Channel!;
-        // Slot reservation (OnConnectionRequest) and the Accepted notification (OnPeerConnected)
-        // happen at different polling moments; waiting on the count alone could run the
-        // assertion before the notification arrives — wait for both.
-        await WaitUntilAsync(() =>
-        {
-            lock (accepted) return accepted.Count == 2;
-        });
-        Assert.Equal(1, listener.ActiveConnectionCount);
 
-        // Keep B alive — the listener's DisconnectTimeout (300ms) applies to B as well; if B
-        // went silent it would time out too and the scenario wouldn't hold (the slot must
-        // remain held by B).
+        // Keepalive starts before any waiting: the listener's DisconnectTimeout (300ms) applies to
+        // B too, and B's accept is reserved at OnConnectionRequest but notified at OnPeerConnected,
+        // which are different polling moments. Under load that window exceeded 300ms, the silent B
+        // peer was dropped before it was ever handed over, and the wait below timed out (observed
+        // 1 in 8 runs).
         using var keepaliveCts = new CancellationTokenSource();
         _ = Task.Run(async () =>
         {
@@ -902,6 +896,14 @@ public class RudpLoopbackTests
                 // test ending or disconnect — ignore
             }
         });
+
+        // Waiting on the slot count alone could run the assertion before the notification arrives —
+        // wait for the hand-over itself.
+        await WaitUntilAsync(() =>
+        {
+            lock (accepted) return accepted.Count == 2;
+        });
+        Assert.Equal(1, listener.ActiveConnectionCount);
 
         // 4) A's late Dispose — this is the server-side A channel (first item in the accepted
         //    list). It must not touch B's registry entry (B inherited the same id). (The

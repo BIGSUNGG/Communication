@@ -11,6 +11,14 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-11-30 — 피어 id 재사용 테스트가 300ms 침묵 창에 걸려 있었다
+
+`Test/Communication.Tests/RudpLoopbackTests.cs`의 `LateDispose_AfterPeerIdReuse_DoesNotCorruptNewSession`이 8회 중 1회 `System.TimeoutException : The condition was not satisfied in time.`(line 880, `accepted.Count == 2` 대기)로 실패했다. 리스너는 `DisconnectTimeout = 300`으로 A의 침묵 피어를 빨리 만료시키는데, 그 값은 B에게도 적용된다. B의 슬롯은 `OnConnectionRequest`에서 예약되고 채널 통지는 `OnPeerConnected`에서 일어나 두 사건 사이에 폴링 간격이 있고, 그 사이 B는 아무것도 보내지 않는다 — 부하가 걸리면 그 창이 300ms를 넘겨 B가 인도되기 전에 만료됐다.
+
+수정: keepalive 전송을 `accepted.Count == 2` 대기 **앞**으로 옮겨 B가 침묵하지 않게 했다. 단정(상한 1이 B에 유지되고 C가 거부된다)은 그대로다 — 시나리오의 결론은 바뀌지 않고 경쟁만 제거됐다.
+
+검증: 단독 12회, `RudpLoopbackTests` 클래스 6회, 전체 402/402 2회 연속 통과.
+
 ## 2026-11-30 — 슬롯 회계 테스트가 자기 타임아웃과 경쟁하고 있었다
 
 `Test/Communication.Tests/RudpLoopbackTests.cs`의 `HostileStalledHandshake_ReturnsSlotAfterTimeout`은 두 가지를 한 테스트로 재고 있었다: (1) 반쯤 열린 핸드셰이크가 마지막 슬롯을 쥐고 있는 동안 정상 클라이언트는 거절된다, (2) 그 슬롯이 `DisconnectTimeout` 뒤에 돌아온다. 그런데 (1)의 단정은 `DisconnectTimeout = 1000` 창 안에서만 참이었다 — 전체 스위트에서 CPU가 붐비면 거절된 클라이언트의 재시도가 1초를 넘겨 슬롯이 풀린 뒤 성공해 `Assert.False()`가 실패했다(관측: `[1 s]`, `Expected: False / Actual: True`).
