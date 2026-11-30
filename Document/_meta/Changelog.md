@@ -10,6 +10,12 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — 상용 투입 판단 문서의 관측성 잔여 정정 (R11 부분)
+
+R11("관측성 Trace뿐 — 메트릭·카운터 없음")은 사실과 다르다. `Source/Communication.Shared/Observability/CommunicationMetrics.cs`가 `Meter("Communication")`으로 계측 20종(`CreateCounter|CreateUpDownCounter|CreateHistogram` 20곳)을 노출하고, 이름·태그가 계약으로 문서화돼 있다([[../03-Reference/Observability|Observability]], 도입 `60662f8 feat(COM)-F01`). 미구독이면 태그·`TagList` 할당도 없고(`Instrument.Enabled` 선검사), 코드 레벨 집계도 있다(`Session.SentCount`/`ReceivedCount`/`DroppedCount`/`PendingMessages`/`PendingBytes` → `MessagePipeline`, `Source/Communication.Shared/Sessions/Session.cs:48-63`).
+
+정정 범위: [[../01-Overview/Commercial-Risk-Scan|Commercial-Risk-Scan]] R11 행·최종 판정 줄·상태 갱신 줄·상세, [[../01-Overview/Production-Readiness-Review|Production-Readiness-Review]] 갭 #3과 앱 책임 줄. R11은 `[수용]` → `[부분]`(잔여: 앱의 OpenTelemetry/`MeterListener` 배선·대시보드·경보, Unity 서버 리스너 등록, `ActivitySource`는 아직 span 없음). 같은 파일의 깨진 단어("청urn" → "청크")도 고쳤다. 코드 변경 없음.
+
 ## 2026-11-30 — 끊김 통지·수신 큐 전달 순서 고정
 
 리뷰 검증 중 `MessageChannelPath_DisconnectPolicy_DisconnectsWithRateLimitReason`가 1회 실패했다(재검토에서는 재현 불가로 기록). 원인을 코드로 확정: `Disconnected`는 리더 루프에서 즉시 통지되고(`Source/Communication.Shared/Messages/MessagePipeline.cs:1261`), 수용된 프레임의 디스패치는 별도 `DispatchLoopAsync`에서 일어나므로 핸들러가 바쁘면 **통지가 먼저 도착**한다. 블로킹 핸들러로 결정적으로 재현(통지 시점 `Delivered == 0`)했고, 기존 테스트는 보장되지 않는 순서를 단정하고 있었다. 테스트는 전달을 기다리도록 고쳤고(단정 유지), 순서 계약을 고정하는 테스트 `DisconnectPolicy_NotificationIsNotHeldBackByAHandler_AndTheAcceptedFrameIsStillDelivered`를 추가했다 — 통지는 핸들러 작업에 지연되지 않으며, 수용된 프레임은 통지 뒤 drain에서 정확히 1회 전달된다. 탐지력: drain의 `DispatchInline` 제거 변이에서 두 테스트 모두 `TimeoutException`으로 실패. [[../02-Architecture/Pipeline|Pipeline]]에 순서 계약을 명시했다. 게이트: build 경고 0/오류 0, 전체 `392/392`, `DisconnectPolicy` 3/3 ×3회.

@@ -31,7 +31,7 @@ updated: 2026-11-30
 | R8 | 속도 | 중간 | DTLS 송신 동기 암호화(BC 순수 C#) — 대형 메시지 = 세션 송신 루프 장기 점유, Mono에서 심화 | `RudpTlsChannel.SendAsync`의 `lock(_gate)` 안 16KB 레코드 청킹 + `_dtls.Send` 동기 [수용] 앱 가이드: [RUDP 스킬](../../skills/communication-rudp/SKILL.md) |
 | R9 | 속도 | 중간 | 1ms 고정 폴링 루프 — 접속 중 상시 1000 wakeup/s/호스트, Windows 타이머 해상도 의존 | `RudpNetHost.PollLoop`/`NextPollIntervalMs` [해결] — 접속 중 100사이클 연속 무이벤트면 5ms 상한으로 감속(200 wakeup/s), 리스너 이벤트 시 즉시 1ms 복귀(REG-5 유지: 이벤트 부하 중 지연 불변 — 송신은 LiteNetLib 자체 스레드가 처리하므로 폴링 주기의 영향을 받지 않는다). 사다리·경계는 `RudpPollBackoffTests` 4건이 고정, `ponytail ceiling` 주석에 상향 조건 명시 |
 | R10 | 속도 | 중간 | 세션당 수신 버퍼 64KB 선할당 — 대규모 CCU 메모리 배수 | `LengthPrefixFrameReader.DefaultBufferSize = 64*1024` [해결] |
-| R11 | 운영 | 중간 | 관측성 Trace뿐 — 메트릭·카운터 없음, Unity 서버 기본 무출력 | 전 코드베이스 `Trace.Trace*` 만 존재 [수용] 앱 가이드: [Shared 스킬](../../skills/communication-shared/SKILL.md) |
+| R11 | 운영 | 중간 | 관측성 = **Meter 20종·태그 계약 도입**(`Observability.md`), 잔여는 앱 측 수집·대시보드 미배선과 Unity 서버 기본 무출력 | `Source/Communication.Shared/Observability/CommunicationMetrics.cs`(60662f8) [부분] 앱 가이드: [Shared 스킬](../../skills/communication-shared/SKILL.md) |
 | R12 | 보안 | 낮음 | TCP 클라이언트 `checkCertificateRevocation:false` — 폐기 검사 생략(핀닝 쓰면 무관) | `TcpConnector.ConnectAsync`의 `AuthenticateAsClientAsync(..., false)` [해결] |
 | R13 | 속도 | 낮음 | DTLS 핸드셰이크 연결마다 개인키 내보내기·`SecureRandom` 재생성(캐싱 없음), 수신 레코드당 `ToArray()` 할당 (송신 측 복사·할당은 제거됨 — `RudpTlsChannel.SendAsync`가 호출당 1회 pooled chunk 버퍼를 대여하고, `RudpDtlsTransport.Send`는 레코드마다 `RudpSendOptions`를 새로 만들지 않고 공유 인스턴스를 쓴다: 측정 632B→608B/전송, 512B 페이로드 기준) | `RudpDtlsServer` ctor, `RudpDtlsTransport` 수신 큐 [해결 — 2026-11-30 코드 재확인]. 개인키는 인증서별 1회만 로드해 캐시(`RudpDtlsHandshake.cs:47,102` `ServerKeyCache`, fade2b9). 수신 레코드는 풀에서 대여한 버퍼로 큐에 넣고 소비 후 반환하므로(`RudpDtlsTransport.cs:31,96,106`, 43f8565) pps 비례 힙 할당이 없다. `Source/Communication.Network.RUDP.Shared`에서 `ToArray(` 문자열은 주석 1건(`RudpDtlsTransport.cs:134`)뿐이고 **호출 0건**이다. 남는 비용은 연결마다 `BcTlsCrypto(new SecureRandom())` 생성 1회뿐이며 프레임 경로가 아니다 |
 | R14 | 구조 | 높음 | **`Disconnected` 늦은 구독 재생 레이스** — 통지가 예외·로그 없이 영구 유실 | `Session.cs:134`(`Interlocked.Exchange` 먼저) vs `:143`(`_finalDisconnectArgs` 대입이 그 뒤) → 그 창에 구독하면 재생 인자 null [해결] |
@@ -68,7 +68,7 @@ updated: 2026-11-30
 | R45 | 구조 | 중간 | R44 수정 부작용 — join 전 `_transport.Close()`가 close_notify를 못 보내게 만들고, `Task.CurrentId`로는 async 펌프 자기-join을 못 거른다 | `RudpTlsChannel.cs:189` [해결] — 취소 전용 `Wake()`(전송 유지) 후 바운드 join, 펌프 판별은 `AsyncLocal` 플래그 + null 안전 |
 | R46 | 구조 | 중간 | `RudpDtlsTransport.Dispose()`는 `_available` 세마포어를 해제하지만 ① `Close()`의 `Release()`가 해제 이후 경합(호스트 teardown vs 이벤트 구동 Close)에서 `ObjectDisposedException`을 호출자로 흘릴 수 있고 ② 펌프 자기-dispose와 호스트 teardown이 겹치면 반쯤 해제된 자원 쌍을 두 번 건드릴 수 있으며 ③ 이 해제를 지키는 테스트가 없었다 | `RudpDtlsTransport.cs:169,194` [해결] — `Release()`를 `ObjectDisposedException` 무시로 감싸(publish 경로와 동일 규약), `Dispose()`에 `Interlocked.Exchange(ref _disposed, 1)` 멱등 가드 추가(취소 → 해제 순서 유지 — 대기 중인 `SemaphoreSlim`을 먼저 Dispose하면 대기자가 고아가 되므로 순서가 계약), `RudpTlsTests.Dispose_DisposesWaitSemaphore_AndRepeatTeardownIsHarmless`로 고정(세마포어 실제 해제 + 2차 Dispose/Close/채널 Dispose 무해) |
 
-**최종 판정(2026-11-11, 라운드 10 기준)**: 높음 항목 R1·R3·R5~R7·R9·R10·R12·R14~R18·R20~R22·R24·R25·R32~R35·R40~R45 = `[해결]`, 높음·중간 `[수용]` = R4·R8·R11·R19·R23(각 행에 앱 책임 근거·가이드 링크), 낮음 `[수용]` = R31, 낮음 `[해결]` = R13·R26~R30.
+**최종 판정(2026-11-11, 라운드 10 기준 — R11·R13은 2026-11-30 정정)**: 높음 항목 R1·R3·R5~R7·R9·R10·R12·R14~R18·R20~R22·R24·R25·R32~R35·R40~R45 = `[해결]`, 높음·중간 `[수용]` = R4·R8·R19·R23(각 행에 앱 책임 근거·가이드 링크), `[부분]` = R11(메트릭 계약은 도입, 앱 수집·대시보드·Unity 배선이 잔여), 낮음 `[수용]` = R31, 낮음 `[해결]` = R13·R26~R30.
 
 리뷰 게이트: **충족** — 라운드 9(`7600641`)·라운드 10(`8733865`)에서 보안·속도·구조 3분야가 모두 CLEAN(2라운드 연속). 실행 id·요청 모델은 `artifacts/commercial-hardening/review-ledger.md`에 라운드별로 기록했고, 두 커밋 사이에는 `Source/`·`Test/` 변경이 없다.
 
@@ -127,7 +127,7 @@ updated: 2026-11-30
 - 속도 리뷰: `ISSUES` — 신규 높음 1건(R17), 중간 2건(R20, R21), 낮음 1건(R30).
 - 구조 리뷰: `ISSUES` — 신규 높음 3건(R14, R15, R16), 중간 4건(R22~R25), 낮음 1건(R31).
 
-기존 항목 상태 갱신: R2 `[해결]`(2.7.0 폐쇄, 코드·테스트 3종 확인), R4 **부분**(슬롯 예약·회수는 구현·테스트됨 — 남은 것은 기본값·per-IP 레이트·인증 전 역직렬화), R13 **해결**(2026-11-30 코드 재확인 — 키 캐시 `ServerKeyCache`·수신 풀 버퍼 반환·`ToArray(` 호출 0건(주석 1건), R11 **구조 원인 2분할**(메트릭 부재 + 개별 송신 실패 관측 수단 부재 → R25).
+기존 항목 상태 갱신: R2 `[해결]`(2.7.0 폐쇄, 코드·테스트 3종 확인), R4 **부분**(슬롯 예약·회수는 구현·테스트됨 — 남은 것은 기본값·per-IP 레이트·인증 전 역직렬화), R13 **해결**(2026-11-30 코드 재확인 — 키 캐시 `ServerKeyCache`·수신 풀 버퍼 반환·`ToArray(` 호출 0건(주석 1건), R11 **부분**(2026-11-30 정정 — Meter 20종·태그 계약 도입 `60662f8`, 잔여는 앱 수집·대시보드·Unity 배선), R25 `[해결]`(개별 송신 실패는 `messages.send_failed`로 계측).
 
 설계·수정 계획: [[../05-Decisions/0014-commercial-hardening-batch|ADR 0014]]. 라운드 기록: `artifacts/commercial-hardening/review-ledger.md`.
 
@@ -192,7 +192,7 @@ DTLS 미설정(기본)은 평문 UDP + 키 없는 CRC32c(`Crc32cEnabled`는 손�
 - **R7**: RUDP 수신 거부(4MB)는 파이프라인 계층에서 일어나지만, LiteNetLib 재조립 계층은 그 위에서 이미 ≈90MB까지 버퍼링 가능(`MaxFragmentsCount` 미노출·미튜닝). DTLS 봉투 재조립도 64MB 상한이 4MB 검사보다 앞선다. 완화: `MaxFragmentsCount` 옵션 노출.
 - **R8**: DTLS 송신은 채널 락 안에서 16KB 레코드로 청킹되며 각 레코드를 BC(순수 C#) AES-GCM으로 동기 암호화한다. 4MB 메시지 = 레코드 256개 — Mono에서 세션 송신 루프 장기 점유. 대형 메시지 자체를 제한하는 앱 규칙 권장.
 - **R10**: `LengthPrefixFrameReader`가 연결당 64KB 버퍼를 풀에서 빌린다 — 1만 접속 시 수신 버퍼만 ~640MB. 고CCU TCP에서 초기 버퍼 축소 옵션이 필요할 수 있다.
-- **R11**: 메트릭(접속 수·큐 깊이·끊김 원인·재시도율) 없음. `ActiveConnectionCount`만 노출. 상용 운영·용량 계획에 필수인 수치를 앱이 전부 자작해야 한다.
+- **R11**: **2026-11-30 정정 — 메트릭은 있다.** `Meter("Communication")`이 계측 20종(접속·세션 활성 수, 큐 점유 건수/바이트, `messages.dropped{reason}`, `rate_limit.rejected`, `connect.rejected{reason}`, `reconnect.blocked`/`circuit_opened`, `handshake.duration`·`send.duration` 히스토그램)을 노출하고 계측 이름·태그가 계약이다(`Document/03-Reference/Observability.md`, 도입 `60662f8 feat(COM)-F01`). 리스너가 없으면 태그·`TagList` 할당도 없다(`Instrument.Enabled` 선검사). 잔여(부분): ①앱이 OpenTelemetry/`MeterListener`로 수집·대시보드·경보를 배선해야 하고 ②Unity 전용 서버는 리스너 등록 전까지 무출력 ③`ActivitySource`는 아직 span을 만들지 않는다. 코드 레벨 집계(`ActiveConnectionCount`·`Session.ReceivedCount`/`DroppedCount`/`PendingMessages`/`PendingBytes`)도 그대로 쓸 수 있다.
 - **R13**: DTLS 서버가 연결마다 `ExportPkcs8PrivateKey`·`new SecureRandom()`을 재수행(핸드셰이크당 비용), 수신 레코드마다 `record.ToArray()`(pps 비례 GC). Unity Boehm GC 서버에서 고부하 시 관찰 필요. — **2026-11-30 재확인으로 종결**: 키 내보내기는 인증서별 캐시(`RudpDtlsHandshake.cs:47,102`, `fade2b9`), 수신 레코드는 풀 대여 버퍼를 소비 후 반환하며(`RudpDtlsTransport.cs:31,96,106`, `43f8565`) `Source/Communication.Network.RUDP.Shared`에 `ToArray(` 호출이 없다(주석 1건). 연결마다 남는 것은 `BcTlsCrypto(new SecureRandom())` 1회(핸드셰이크당, 프레임 경로 아님)뿐이다.
 - **부하·런타임 실측 부재**(기존 검토 지적 유지): 152 테스트는 정합성 중심. CCU·처리량 스펙, 24시간 소크, Unity(Mono) 전용 서버 빌드 실측 없음. `TcpListener.Start()` 백로그 인자 미지정 — Mono 구현의 기본 백로그 차이 확인 필요.
 
