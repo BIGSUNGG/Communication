@@ -300,6 +300,28 @@ public class ReceiveRateLimitTests
     }
 
     [Fact]
+    public async Task DerivedMessageBurst_OfARateJustOverAnInteger_IsRoundedUp()
+    {
+        var channel = new FakeByteChannel();
+        var handler = new RecordingHandler();
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler, Limited(new ReceiveRateLimitOptions
+        {
+            MessagesPerSecond = 3.0001, // ceil = 4: both floor and round-to-nearest admit only three
+        }));
+        pipeline.Start();
+
+        for (int i = 0; i < 5; i++)
+        {
+            FeedFrame(channel, "x");
+        }
+
+        await WaitUntilAsync(() => handler.Messages.Count + pipeline.DroppedCount >= 5);
+
+        Assert.Equal(4, handler.Messages.Count);
+        Assert.Equal(1, pipeline.DroppedCount);
+    }
+
+    [Fact]
     public async Task ByteBurst_UpToTheCapacity_IsAccepted_AndTheNextFrameIsDropped()
     {
         var channel = new FakeByteChannel();

@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <PackageId>Communication.IPC.Stream</PackageId>
-    <Version>3.3.0</Version>
+    <Version>3.3.1</Version>
     <Authors>BIGSUNGG</Authors>
     <Description>Named-pipe IPC transport for DS_Communication: IpcConnector/IpcListener expose byte channels over System.IO.Pipes (Windows multi-instance, Unix single-instance), and the application creates and owns IpcSession on top. Same-machine inter-process messaging for .NET/Unity servers. Targets .NET Standard 2.1.</Description>
     <RepositoryUrl>https://github.com/BIGSUNGG/DS_Communication.git</RepositoryUrl>

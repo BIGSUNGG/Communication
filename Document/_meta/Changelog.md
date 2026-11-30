@@ -10,6 +10,16 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — COM-F09 재검토 잔여(F5) `ceil` 계약 고정 (3.3.1)
+
+Wave 4 재검토(`.crew/reviews/lwave4-COM-rr2.md`)가 `edcfaa8` 기준으로 남긴 F5 "소수 rate의 `ceil` 미고정"은 이미 `a5f3f3e`가 2.5/s 테스트로 닫았다. 이번에 그 사실을 재측정하고, 정수 바로 위 rate까지 고정해 반올림 구현도 탐지하게 보강했다.
+
+추가 테스트 `DerivedMessageBurst_OfARateJustOverAnInteger_IsRoundedUp` — `MessagesPerSecond = 3.0001`(ceil = 4)에서 5건 중 4건 수용·1건 드롭. 기존 2.5/s 테스트는 `Math.Floor`는 잡지만 반올림(`Math.Round`/`+0.5` 절단)은 ceil과 값이 같아 구분하지 못한다. 두 테스트 합동으로 `Math.Ceiling`→`Math.Floor` **2건 실패**, `Math.Ceiling`→`Math.Round(AwayFromZero)` **1건 실패**(신규 테스트만)를 실측하고 각각 원복 후 통과를 확인했다.
+
+나머지 재검토 NOTE: F7 교차 호출 사유(§4-1)는 `57e7759`가 `_lastFailureReason`을 커넥터 필드로 올려 이미 닫았고, 이번에 `DisconnectReason.Error` 상수화 변이로 재확인했다(동일 호출·교차 호출 **2건 실패**). README의 "100-message flood"를 실제 기본-off 프로브(200건)에 맞췄다(§4-3). `Configuration.md`의 버스트 유도(`max(1, ceil(rate))`)·`ByteBurst` 유도·정책·스트림 면제·계측 문언은 코드와 일치함을 재확인했다(변경 없음).
+
+**게이트 실측.** Release build 경고 0 / 오류 0 · 전체 `396/396` 통과(직전 395 + 1) · 신규 테스트 3회 `3/3` · `git status` clean. 버전 3.3.1(8개 Source 패키지). 공개 계약·기본값·와이어 불변이라 `skills/`는 그대로다(테스트·문서만).
+
 ## 2026-11-30 — IdleTimeout 계약 테스트 (문서화된 옵션의 공백 폐쇄)
 
 `MessageQueueOptions.IdleTimeout`(2026-11-10 도입, `Document/03-Reference/Configuration.md:24`)은 문서상 "절대 침묵 마감"이며 `DisconnectReason.Timeout`으로 단절하는 옵트인 기능인데, 저장소 어디에도 이 이름을 참조하는 테스트가 없었다 — 두 마감(`FrameTimeout`/`IdleTimeout`) 전환 로직은 회귀가 나도 스위트가 조용했다.
