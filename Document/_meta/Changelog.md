@@ -11,6 +11,14 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-11-30 — R19(Named Pipe 접근제어)도 구현돼 있었다 — 위험 스캔만 "옵션 없음"이었다
+
+`Document/01-Overview/Commercial-Risk-Scan.md`의 R19 행은 "`PipeSecurity`/`CurrentUserOnly`/인스턴스 상한 옵션 없음, 커넥터는 이름만 신뢰"라며 `IpcListener.cs:111,115`를 근거로 들었는데, 그 줄들은 **ADR 0014 이전의 이름만 받는 생성자**다. 실제로는 `Source/Communication.IPC.Stream/IpcTransportOptions.cs:70-75`의 `CurrentUserOnly`(기본 `true`)가 Windows에서 인스턴스를 `PipeOptions.CurrentUserOnly`로 생성해 다른 계정 접속을 기본 차단하고(`IpcListener.cs:357-362`), `MaxInstances`(`:92`, 기본 `UnboundedInstances = -1`)가 예산 초과 연결을 조용히 대기시킨다(`IpcListener.cs:82,179,362`). 상용 투입 판단 문서가 **이미 기본값으로 켜진 보안 제어를 미구현으로** 계상하고 있던 셈이다.
+
+정정: R19 행을 `[수용]`→`[부분]`으로, 최종 판정 요약의 그룹을 옮기고, 상세 항목을 추가해 실제 잔여만 남겼다 — ①그룹/SID 스코프 `PipeSecurity` ACL 훅 없음(앱 책임으로 XML·`Security` 가이드에 명시) ②netstandard2.1에 `PipeOptions.FirstPipeInstance`가 없어 **이름 선점 불가**(같은 계정 프로세스가 이름을 먼저 만들면 거절하지 않는다) ③`IpcConnector`는 이름만 신뢰 ④이 옵션들을 지나는 테스트 없음(크로스유저 ACL은 CI 검증 불가이지만 `MaxInstances` 예산 경로는 가능).
+
+검증: 전체 400/400(문서 전용 — 코드 회귀 없음 확인). 같은 패턴(R11·R13·R19)이 세 번 나왔다: 위험 스캔은 개별 행이 코드보다 낡기 쉬우므로 나머지 행의 코드 대조가 남았다.
+
 ## 2026-11-30 — `RudpListener.Accepted`의 "늦은 구독자" 계약이 테스트 없이 코드에만 있었다
 
 `RudpListener.Accepted`는 수락마다 최신 구독자를 읽고(`RudpListener.cs:86-96`), 구독자가 없으면 그 채널을 즉시 `Dispose()`한 뒤 계속 수락한다. 그래서 `Start` **이후**에 구독해도 다음 피어는 정상 전달된다 — `Document/03-Reference/Public-API.md:31`이 그렇게 약속한다. 그런데 이 문장을 지나는 테스트가 `Test/`에 0건이었다: 구독 시점이 생성자나 첫 연결로 굳어도 어떤 테스트도 실패하지 않고, 앱은 "연결은 되는데 곧바로 끊긴다"는 증상만 본다.
