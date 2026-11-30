@@ -10,6 +10,14 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — CI가 DTLS 셀프테스트를 돌린다
+
+`Sandbox/Chat.RUDP --tls-selftest`(핀닝 연결·5개 전송 방식 왕복·청킹, 실패 시 exit 1)는 `Document/04-Guides/Getting-Started.md:196`에 검증 절차로 적혀 있었지만, 워크플로는 `--selftest` 3건만 돌리고 있었다 — 가장 위험한 전송 경로(DTLS)의 실검증이 손으로만 실행되는 상태였다.
+
+`.github/workflows/ci.yml`과 `.github/workflows/nuget-publish.yml`의 `verify` 잡에 `DTLS selftest` 스텝을 추가했다(루프백 전용·자체 서명 인증서 생성이라 외부 의존 없음, 실패는 별도 스텝으로 표시).
+
+검증: 두 워크플로를 YAML로 파싱해 스텝 이름 확인, 네 가지 샌드박스 명령(TCP·RUDP·IPC `--selftest`, RUDP `--tls-selftest`)을 실제 실행해 모두 exit 0. 탐지력 실측 — 이산 스냅샷에서 샌드박스의 `RemoteCertificateValidation`을 `der => false`로 뒤집자 `tls-selftest: 연결 실패`와 함께 **exit 1**(복원 확인). 코드 변경 없음.
+
 ## 2026-11-30 — 스트림 상한 2건 계약 고정 (`MaxTotalBytes`·`MaxRouteLength`)
 
 공개 옵션을 테스트 참조와 대조한 결과, `StreamOptions.MaxTotalBytes`와 `MaxRouteLength`가 **참조 0건**이었다. 둘 다 XML 문서에서 보안 경계로 명시된 값이다 — `MaxTotalBytes`는 "피어가 윈도와 무관하게 넘을 수 없는 프로세스 메모리 상한"(`StreamOptions.cs:110-113`), `MaxRouteLength`는 라우트 길이 상한(`:124-128`). 실제로는 `StreamMultiplexer.TryReserveTotal`(`:211-222`)과 인바운드 `Open` 검사(`:243-247`)가 강제하고 있었지만, 그 강제가 사라져도 스위트는 조용했다.
