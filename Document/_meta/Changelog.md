@@ -11,6 +11,12 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-12-01 — UDS 수락만 남아 무음으로 폐기했다 (네 전송 비대칭 해소 완료)
+
+같은 무구독 폐기 경로를 RUDP→TCP·네임드 파이프로 따라가 정리했는데, `UdsListener.HandOff`(`Source/Communication.IPC.Stream/UdsListener.cs:297-311`)가 네 번째 잔여였다 — 형제 경로(구독자 예외)는 여기서도 `Trace.TraceError`로 남기고 있었다. 이제 네 전송(RUDP·TCP·파이프·UDS)이 모두 같은 1초 스로틀 경고를 남긴다.
+
+검증: `UdsTransportTests.NoSubscriber_DisposesTheConnection_AndTracesTheDrop`(커넥터 `ConnectAsync`가 true로 끝나도 서버가 곧 폐기하므로 스레드 안전 `TraceCapture`로 경고를 확인). 경고문만 지우는 변이에서 10초 타임아웃으로 실패([1회 실행, Windows AF_UNIX]), 원복 후 통과. 스킬의 IPC "Wrong usage → symptom → fix" 행에 UDS를 명시했다.
+
 ## 2026-12-01 — TCP·IPC 수락도 구독자 없이 연결을 무음 폐기하고 있었다
 
 직전 회차에 RUDP의 `Accepted` 무구독 폐기 경로에 스로틀 경고를 넣었는데, 같은 형태의 코드가 `TcpListener.HandOff`와 `IpcListener.HandOff`에도 그대로 있었다 — 둘 다 `accepted is null`이면 `channel.Dispose()` 후 조용히 반환하고, 형제 경로(구독자 예외)는 둘 다 `Trace.TraceError`로 남긴다. 진단이 한 종류의 수락 루프에서만 가능한 비대칭이었다.

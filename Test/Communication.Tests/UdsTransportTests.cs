@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Runtime.InteropServices;
 using Communication.IPC.Stream;
@@ -22,6 +23,34 @@ public class UdsTransportTests
     private static string NewSocketPath() =>
         // Short path — sun_path is at most 108 bytes and the user temp directory is already long.
         Path.Combine(Path.GetTempPath(), "dsc-" + Guid.NewGuid().ToString("N").Substring(0, 12) + ".sock");
+
+    /// <summary>
+    /// A connection accepted with no <c>Accepted</c> subscriber is disposed so it cannot leak, and the drop
+    /// leaves one throttled Trace line — the throwing-subscriber path already traced, this one was silent.
+    /// </summary>
+    [Fact]
+    public async Task NoSubscriber_DisposesTheConnection_AndTracesTheDrop()
+    {
+        string socketPath = NewSocketPath();
+        TraceCapture capture = new();
+        Trace.Listeners.Add(capture); // global listener — removed in finally
+        try
+        {
+            using var listener = new UdsListener(socketPath);
+            listener.Start(); // no Accepted subscriber on purpose
+
+            var connector = new UdsConnector();
+            Assert.True(await connector.ConnectAsync(socketPath, new IpcTransportOptions { ConnectTimeout = 5000 }));
+
+            await WaitUntilAsync(() => capture.Messages.Any(m => m.Contains("no Accepted subscriber", StringComparison.Ordinal)));
+            Assert.Contains(capture.Messages, m => m.Contains("no Accepted subscriber", StringComparison.Ordinal));
+            connector.Channel?.Dispose();
+        }
+        finally
+        {
+            Trace.Listeners.Remove(capture);
+        }
+    }
 
     private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan? timeout = null)
     {

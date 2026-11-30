@@ -59,6 +59,9 @@ public sealed class UdsListener : IDisposable
     private bool _ownsSocketFile;
     private int _connectionCount;
 
+    // Throttle for the no-subscriber warning: the accept loop is single-threaded, so a plain field is enough.
+    private long _lastNoSubscriberWarningMs;
+
     /// <summary>Creates a listener for the given socket path. Nothing is bound until <see cref="Start"/>.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="socketPath"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">The path is empty, contains a control character, or exceeds the platform limit.</exception>
@@ -300,6 +303,13 @@ public sealed class UdsListener : IDisposable
         Action<IByteChannel>? accepted = Accepted;
         if (accepted is null)
         {
+            long now = Stopwatch.GetTimestamp() / (Stopwatch.Frequency / 1000);
+            if (now - Interlocked.Read(ref _lastNoSubscriberWarningMs) >= 1000)
+            {
+                Interlocked.Exchange(ref _lastNoSubscriberWarningMs, now);
+                Trace.TraceWarning("UDS accepted a connection but no Accepted subscriber is attached — the channel was disposed (throttled: at most one line per second).");
+            }
+
             channel.Dispose();
             return;
         }
