@@ -42,6 +42,12 @@ jobs:
           dotnet run --project Sandbox/Chat.RUDP -c Release -- --selftest
           dotnet run --project Sandbox/Chat.IPC -c Release -- --selftest
 
+      - name: UDS selftest
+        # Exit-coded UDS round trip — the socket transport had unit tests
+        # but no end-to-end smoke.
+        run: >
+          dotnet run --project Sandbox/Chat.IPC -c Release -- --uds-selftest
+
       - name: DTLS selftest
         # Exit-coded DTLS check: pinning, per-method round trips, chunking.
         # Loopback-only, and until now it only ever ran by hand.

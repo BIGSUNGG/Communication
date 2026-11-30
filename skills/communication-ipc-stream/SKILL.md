@@ -164,6 +164,7 @@ Rules that bite:
 - **Path validation**: NUL, control characters, and empty strings are refused (`ArgumentException`); the encoded length must fit the platform limit — Linux 107, Windows 103, macOS 103 bytes.
 - **Peer credentials** can also be inspected by the app: `channel.TryGetPeerCredentials(out var creds)` (`ProcessId` is 0 on macOS).
 - **Reconnect**: `UdsConnector.ConnectAsync` plugs straight into `ReconnectingConnector<IByteChannel>` (delegate-based, no interface needed), exactly like the pipe connector.
+- **Verify an install**: `dotnet run --project Sandbox/Chat.IPC -- --uds-selftest` runs a client/server round trip over a temp socket and exits non-zero on failure (the pipe equivalent is `--selftest`). CI runs both on ubuntu and windows.
 - Accepted channels are **owned by the app**, same as `IpcListener` — `Stop()` does not dispose live sessions.
 
 ## Exception & Error

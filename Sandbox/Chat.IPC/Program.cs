@@ -12,10 +12,16 @@ using Sandbox.Chat;
 //   Chat.IPC server [파이프명]          — 채팅 서버 (기본 ds-chat-ipc)
 //   Chat.IPC client [파이프명] [이름]   — 채팅 클라이언트 (기본 ds-chat-ipc / guest)
 //   Chat.IPC --selftest                 — 프로세스 내 서버+클라이언트 자동 검증, 성공 시 exit 0
+//   Chat.IPC --uds-selftest             — 같은 검증을 Unix 도메인 소켓으로, 성공 시 exit 0
 
 if (args.Length > 0 && args[0] == "--selftest")
 {
     return await RunSelfTestAsync();
+}
+
+if (args.Length > 0 && args[0] == "--uds-selftest")
+{
+    return await RunUdsSelfTestAsync();
 }
 
 string pipeName = args.Length > 1 ? args[1] : "ds-chat-ipc";
@@ -97,8 +103,72 @@ static async Task<int> RunSelfTestAsync()
     return 0;
 }
 
-static async Task RunServerAsync(string pipeName)
+/// <summary>Same round trip as <c>--selftest</c>, over a Unix domain socket (Windows 10+/Linux/macOS).</summary>
+static async Task<int> RunUdsSelfTestAsync()
 {
+    const int roundTrips = 3;
+    // Short name: AF_UNIX sun_path is 108 bytes and the temp directory is already long.
+    string socketPath = Path.Combine(
+        Path.GetTempPath(),
+        "ds-chat-uds-" + Guid.NewGuid().ToString("N").Substring(0, 12) + ".sock");
+
+    ConcurrentQueue<string> received = new();
+    List<IpcSession> serverSessions = new();
+    using UdsListener listener = new(socketPath);
+    listener.Accepted += channel =>
+    {
+        IpcSession session = new(channel, new JsonChatConverter(), s => new SelfTestHandler(s, received));
+        lock (serverSessions)
+        {
+            serverSessions.Add(session);
+        }
+    };
+    listener.Start();
+
+    UdsConnector connector = new();
+    if (!await connector.ConnectAsync(socketPath, new IpcTransportOptions { ConnectTimeout = 5000 }))
+    {
+        Console.Error.WriteLine("uds-selftest: connect failed");
+        return 1;
+    }
+
+    using IpcSession clientSession = new(connector.Channel!, new JsonChatConverter(), s => new SelfTestHandler(s, received));
+
+    for (int i = 0; i < roundTrips; i++)
+    {
+        string text = $"uds-roundtrip-{i}";
+        await clientSession.SendAndFlushAsync(new ChatMessage { Sender = "selftest", Text = text });
+
+        int expected = i + 1;
+        DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+        while (received.Count < expected && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        if (received.Count < expected)
+        {
+            Console.Error.WriteLine($"uds-selftest: {text} not received");
+            return 1;
+        }
+
+        Console.WriteLine($"uds-selftest: round-trip {i + 1}/{roundTrips} OK");
+    }
+
+    clientSession.Disconnect();
+    lock (serverSessions)
+    {
+        foreach (IpcSession session in serverSessions)
+        {
+            session.Dispose();
+        }
+    }
+
+    Console.WriteLine($"uds-selftest OK — {roundTrips}/{roundTrips} messages round-tripped over '{socketPath}'");
+    return 0;
+}
+
+static async Task RunServerAsync(string pipeName){
     using IpcListener listener = new(pipeName);
 
     listener.Accepted += channel =>

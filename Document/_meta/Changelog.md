@@ -11,6 +11,12 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-12-01 — UDS는 엔드투엔드 스모크 없이 CI를 통과하고 있었다
+
+`Sandbox/Chat.IPC`에는 네임드 파이프 왕복(`--selftest`)만 있었고, 3.0.0+ 전송인 UDS는 유닛 테스트로만 검증됐다 — `--tls-selftest`가 DTLS에 대해 메우던 것과 같은 구멍이 소켓 경로에 남아 있었다.
+
+추가: `--uds-selftest`(임시 소켓 경로에 서버+클라이언트를 띄워 3회 왕복, 실패 시 exit 1)와 CI·릴리스 `verify` 스텝. 검증: 로컬 Windows AF_UNIX에서 3/3 왕복 exit 0, 파이프 `--selftest`도 여전히 exit 0. 탐지력 실측 — UDS 서버 핸들러가 다른 큐에 기록하도록 변이하자 `uds-selftest: uds-roundtrip-0 not received` + **exit 1**, 원복 후 exit 0. README 샌드박스 표·IPC 스킬·Home 명령 목록 동기화(테스트 수 407로 갱신).
+
 ## 2026-12-01 — UDS 수락만 남아 무음으로 폐기했다 (네 전송 비대칭 해소 완료)
 
 같은 무구독 폐기 경로를 RUDP→TCP·네임드 파이프로 따라가 정리했는데, `UdsListener.HandOff`(`Source/Communication.IPC.Stream/UdsListener.cs:297-311`)가 네 번째 잔여였다 — 형제 경로(구독자 예외)는 여기서도 `Trace.TraceError`로 남기고 있었다. 이제 네 전송(RUDP·TCP·파이프·UDS)이 모두 같은 1초 스로틀 경고를 남긴다.

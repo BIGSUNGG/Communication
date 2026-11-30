@@ -251,7 +251,7 @@ Details: [Document/04-Guides/Security.md](Document/04-Guides/Security.md) · TCP
 | `Test/Communication.Tests` | xUnit tests (`dotnet test`) |
 | `Sandbox/Chat.TCP` | TCP chat sample (`--selftest` for in-process verification) |
 | `Sandbox/Chat.RUDP` | RUDP chat sample (`--selftest`, `--tls-selftest`, `--bench`) |
-| `Sandbox/Chat.IPC` | IPC.Stream chat sample (`--selftest` in-process round-trip) |
+| `Sandbox/Chat.IPC` | IPC.Stream chat sample (`--selftest` pipe, `--uds-selftest` Unix socket round-trip) |
 | `Document/` | Documentation vault — entry point [Document/01-Overview/Home.md](Document/01-Overview/Home.md) |
 | `Legacy/` | Archive of the previous stack; not maintained |
 
