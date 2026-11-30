@@ -10,6 +10,10 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — 끊김 통지·수신 큐 전달 순서 고정
+
+리뷰 검증 중 `MessageChannelPath_DisconnectPolicy_DisconnectsWithRateLimitReason`가 1회 실패했다(재검토에서는 재현 불가로 기록). 원인을 코드로 확정: `Disconnected`는 리더 루프에서 즉시 통지되고(`Source/Communication.Shared/Messages/MessagePipeline.cs:1261`), 수용된 프레임의 디스패치는 별도 `DispatchLoopAsync`에서 일어나므로 핸들러가 바쁘면 **통지가 먼저 도착**한다. 블로킹 핸들러로 결정적으로 재현(통지 시점 `Delivered == 0`)했고, 기존 테스트는 보장되지 않는 순서를 단정하고 있었다. 테스트는 전달을 기다리도록 고쳤고(단정 유지), 순서 계약을 고정하는 테스트 `DisconnectPolicy_NotificationIsNotHeldBackByAHandler_AndTheAcceptedFrameIsStillDelivered`를 추가했다 — 통지는 핸들러 작업에 지연되지 않으며, 수용된 프레임은 통지 뒤 drain에서 정확히 1회 전달된다. 탐지력: drain의 `DispatchInline` 제거 변이에서 두 테스트 모두 `TimeoutException`으로 실패. [[../02-Architecture/Pipeline|Pipeline]]에 순서 계약을 명시했다. 게이트: build 경고 0/오류 0, 전체 `392/392`, `DisconnectPolicy` 3/3 ×3회.
+
 ## 2026-11-30 — 상용 리스크 R13 종결 (문서 정정)
 
 [[../01-Overview/Commercial-Risk-Scan|Commercial-Risk-Scan]]의 R13(DTLS 핸드셰이크 키 내보내기·수신 레코드 할당)이 코드와 어긋나 있었다. 실측: 서버 개인키는 인증서별 1회 로드로 캐시되고(`Source/Communication.Network.RUDP.Shared/RudpDtlsHandshake.cs:47,102`, `fade2b9`), 수신 레코드는 풀 대여 버퍼를 소비 후 반환하며(`Source/Communication.Network.RUDP.Shared/RudpDtlsTransport.cs:31,96,106`, `43f8565`), `Source/Communication.Network.RUDP.Shared`의 `ToArray(` 호출은 0건(주석 1건)이다. 표 상태 셀·최종 판정 요약·상태 갱신 줄·상세 R13 항목을 `[해결]`로 정정했다. 남는 비용은 연결마다 `BcTlsCrypto(new SecureRandom())` 1회(프레임 경로 아님)뿐이다. 코드·테스트·공개 API 변경 없음.

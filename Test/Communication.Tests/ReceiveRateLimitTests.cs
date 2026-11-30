@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Communication.Shared.Connection;
 using Communication.Shared.Messages;
@@ -480,9 +481,62 @@ public class ReceiveRateLimitTests
         Assert.Equal(DisconnectReason.RateLimit, disconnect);
         Assert.NotNull(exception);
         Assert.Equal(1, pipeline.DroppedCount);
+
+        // The notification is raised on the read loop while the accepted frame is dispatched on the
+        // dispatch loop, so the message can still be in flight here; the drain delivers it either way.
+        await WaitUntilAsync(() => handler.Messages.Count == 1);
+
         Assert.Single(handler.Messages);
         Assert.True(tap.Any("communication.rate_limit.rejected", transport, "reason", "messages"));
         Assert.True(tap.Any("communication.rate_limit.rejected", transport, "action", "disconnect"));
+    }
+
+    /// <summary>Handler that holds every message at the gate before counting it as delivered.</summary>
+    private sealed class GatedHandler : IMessageHandler
+    {
+        private readonly ManualResetEventSlim _gate;
+
+        public GatedHandler(ManualResetEventSlim gate) => _gate = gate;
+
+        public int Delivered;
+
+        public void HandleMessage(object message)
+        {
+            _gate.Wait(TimeSpan.FromSeconds(10));
+            Interlocked.Increment(ref Delivered);
+        }
+    }
+
+    [Fact]
+    public async Task DisconnectPolicy_NotificationIsNotHeldBackByAHandler_AndTheAcceptedFrameIsStillDelivered()
+    {
+        var channel = new FakeMessageChannel();
+        using var gate = new ManualResetEventSlim(false);
+        var handler = new GatedHandler(gate);
+        DisconnectReason? disconnect = null;
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler, Limited(new ReceiveRateLimitOptions
+        {
+            MessagesPerSecond = 0.001,
+            MessageBurst = 1,
+            Policy = ReceiveLimitPolicy.Disconnect,
+        }));
+        pipeline.Disconnected += (reason, _) => disconnect = reason;
+        pipeline.Start();
+
+        channel.RaiseReceived(Encoding.UTF8.GetBytes("hello")); // accepted, the dispatch loop blocks in the handler
+        channel.RaiseReceived(Encoding.UTF8.GetBytes("again")); // over the burst: the connection is dropped
+
+        await WaitUntilAsync(() => disconnect is not null);
+
+        // Connection loss must not wait for application handler work, even though that leaves the
+        // accepted frame in flight; the dispatch drain still delivers it after the notification.
+        Assert.Equal(DisconnectReason.RateLimit, disconnect);
+        Assert.Equal(0, Volatile.Read(ref handler.Delivered));
+
+        gate.Set();
+
+        await WaitUntilAsync(() => Volatile.Read(ref handler.Delivered) == 1);
+        Assert.Equal(1, handler.Delivered);
     }
 
     [Fact]
