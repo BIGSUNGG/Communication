@@ -11,6 +11,12 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-12-01 — RUDP 전송 가이드가 공개 옵션 11개 중 7개만 문서화하고 있었다
+
+`RUDP.md`의 옵션 표는 실제 `RudpTransportOptions` 공개 프로퍼티 11개 중 7개만 다뤘고, 빠진 넷 중 셋이 자원·보안 상한이었다: 주소별 동시 연결 상한(`MaxConnectionsPerIp`), DTLS 동시 핸드셰이크 상한(`MaxConcurrentHandshakes`, 기본 `ProcessorCount × 2`), 신뢰성 큐 패킷 백프레셔(`MaxPendingReliablePackets`, 기본 2048), 그리고 평문 리스너가 공개 기본 키로 시작하는 것을 막는 fail-closed 스위치(`AllowInsecurePlaintextDefaults`). 넷 다 코드에 구현돼 있고 넷 중 셋은 위험 스캔이 "상한 없음"으로 잘못 계상했던 항목 계열이다.
+
+표에 네 행을 추가하며 각 기본값·거절 경로·영향 범위를 코드 주석과 대조했다 — 주소별 거절은 `source=connect` 계측 사유 `max_connections_per_ip`(`Source/Communication.Network.RUDP.Shared/RudpNetHost.cs:492`), 핸드셰이크 기본값은 `RudpTlsOptions.DefaultHandshakeTimeoutMs = 15_000`(`RudpTlsOptions.cs:40`)·`DefaultMaxConcurrentHandshakes = ProcessorCount × 2`(`RudpTransportOptions.cs:55`), 패킷 상한 기본값은 `DefaultMaxPendingReliablePackets = 2048`(`RudpTransportOptions.cs`).
+
 ## 2026-12-01 — 스트리밍(3.2)이 유닛 테스트 밖에서는 한 번도 소켓 위에서 돌지 않았다
 
 ADR 0017 스트리밍은 `StreamMultiplexer` 유닛 테스트(FakeByteChannel)로만 검증됐고, 실제 소켓을 지나는 엔드투엔드 경로(라우트 열기 → 청크·윈도 너머 전송 → 하프클로즈 → 에코)는 어디에서도 실행되지 않았다. TLS·UDS·DTLS 샌드박스 스모크를 CI에 넣은 뒤 남은 마지막 옵트인 기능이었다.
