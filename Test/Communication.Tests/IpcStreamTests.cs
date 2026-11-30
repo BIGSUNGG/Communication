@@ -387,6 +387,32 @@ public class IpcStreamTests
         Assert.Throws<ArgumentOutOfRangeException>(() => options.MaxInstances = -2);
     }
 
+    /// <summary>
+    /// Two listeners must not serve one pipe name — the OS hands each client to any instance, so
+    /// a client could not tell which server answered (R19, round-2 review). The claim is a per-user
+    /// lock file (<c>FileShare.None</c>), so it also holds on Unix where netstandard2.1 has no
+    /// <c>PipeOptions.FirstPipeInstance</c>, and <see cref="IpcListener.Stop"/> releases it again.
+    /// </summary>
+    [Fact]
+    public void SecondListener_OnTheSamePipeName_FailsToStart_AndTheNameIsFreeAfterStop()
+    {
+        string pipeName = NewPipeName();
+        using var first = new IpcListener(pipeName);
+        first.Start();
+
+        using (var second = new IpcListener(pipeName))
+        {
+            InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => second.Start());
+            Assert.Contains("already served by another listener", error.Message);
+        }
+
+        first.Stop();
+
+        using var reused = new IpcListener(pipeName);
+        reused.Start();
+        Assert.Equal(pipeName, reused.PipeName);
+    }
+
     /// <summary>Starting twice fails loudly (same contract as the TCP listener).</summary>
     [Fact]
     public void StartTwice_ThrowsInvalidOperationException()

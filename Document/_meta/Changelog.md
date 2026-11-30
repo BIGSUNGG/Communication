@@ -11,6 +11,16 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-11-30 — R19 수정이 절반만 맞았다 — 라이브러리끼리의 이름 공유는 잠금 파일로 막고 있었다
+
+전 회차에 R19 잔여를 "이름 선점(anti-squat) 불가"로 적었는데, ADR 0014의 `PipeOptions.FirstPipeInstance` 이야기를 코드보다 먼저 믿은 탓이다. 실제로는 `IpcListener.ClaimPipeName`(`IpcListener.cs:99` 호출)이 사용자별 임시 디렉터리(`%TEMP%/ds-communication-ipc/<user>`)의 `<pipe>.lock`을 `FileShare.None`으로 열어 **크로스프로세스 배타**를 걸고, 이미 열려 있으면 `Start`가 `InvalidOperationException`("already served by another listener")을 던지며 `Stop`이 놓아준다. Named Mutex가 아닌 이유는 스레드 친화성 때문에 시작/정지 스레드가 다를 때 해제가 불가능하기 때문이다(라운드 2 NEW#4).
+
+진짜 잔여는 다르다: **라이브러리 밖 스쿼터가 이름을 먼저 만들어도 서버 인스턴스 생성은 성공**하므로 탐지하지 못한다 — 그 위협의 경계는 여전히 앱 핸드셰이크다.
+
+추가: `Test/Communication.Tests/IpcStreamTests.SecondListener_OnTheSamePipeName_FailsToStart_AndTheNameIsFreeAfterStop` — 같은 이름의 두 번째 리스너가 거부되고, `Stop` 후에는 그 이름을 다시 쓸 수 있는지 고정(134ms). 잠금 파일 기반이라 Unix CI에서도 동작한다(`CurrentUserOnly`·`MaxInstances`와 달리). 변이: `ClaimPipeName()` 호출 삭제 → `Assert.Throws() Failure: No exception was thrown`, `claim?.Dispose()` 생략 → 재사용 절반이 같은 예외로 실패.
+
+검증: 전체 401/401(2회), `IpcStreamTests` 14/14 ×5. 같은 회에 전체 스위트 1회가 1건 실패를 보고했으나 내 출력 절단 때문에 테스트 이름을 잃어버렸고 이후 3회에서 재현되지 않았다 — 설명하지 않고 미해결로 남긴다.
+
 ## 2026-11-30 — R19(Named Pipe 접근제어)도 구현돼 있었다 — 위험 스캔만 "옵션 없음"이었다
 
 `Document/01-Overview/Commercial-Risk-Scan.md`의 R19 행은 "`PipeSecurity`/`CurrentUserOnly`/인스턴스 상한 옵션 없음, 커넥터는 이름만 신뢰"라며 `IpcListener.cs:111,115`를 근거로 들었는데, 그 줄들은 **ADR 0014 이전의 이름만 받는 생성자**다. 실제로는 `Source/Communication.IPC.Stream/IpcTransportOptions.cs:70-75`의 `CurrentUserOnly`(기본 `true`)가 Windows에서 인스턴스를 `PipeOptions.CurrentUserOnly`로 생성해 다른 계정 접속을 기본 차단하고(`IpcListener.cs:357-362`), `MaxInstances`(`:92`, 기본 `UnboundedInstances = -1`)가 예산 초과 연결을 조용히 대기시킨다(`IpcListener.cs:82,179,362`). 상용 투입 판단 문서가 **이미 기본값으로 켜진 보안 제어를 미구현으로** 계상하고 있던 셈이다.
