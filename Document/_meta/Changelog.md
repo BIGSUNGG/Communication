@@ -10,6 +10,18 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — COM L 웨이브3 리뷰 BLOCK 해소 (F1·F2) + NOTE 정정
+
+리뷰 `.crew/reviews/lwave3-COM.md`가 3.2.0 스트리밍 채널에서 잡은 BLOCK 2건을 **코드를 ADR 계약에 맞추는 방식**으로 닫았다. 둘 다 "문서·ADR이 약속한 fail-closed·회계가 코드에서는 조용히 실패하던" 경우다.
+
+**F1 — fail-closed 리셋이 상대에게 도착하지 않았다.** `StreamMultiplexer.OnData`가 받은 프레임의 오프너 플래그를 그대로 리셋에 되돌려 쓰고 있었다. 리셋의 플래그는 **그 리셋을 보낸 쪽**이 스트림을 열었는지를 뜻하므로, 되돌려 쓰면 상대는 자기 사전(`_local`)이 아니라 빈 사전(`_remote`)을 뒤져 리셋을 버린다. 결과: 수신 상한(`MaxStreamBytes`)·화이트리스트 위반처럼 수신 측이 리셋을 보낸 경우 수신 스트림만 닫히고, **송신자의 `WriteAsync`는 예외 없이 매달렸다**(프로브: 2KB write, 완료 안 됨·오류 없음·수신 측 스트림은 닫힘). 좌표 오용(`ProtocolError`) 리셋도 같은 이유로 도달하지 못했다. 이제 `OnData`는 **발신자 기준 플래그**(`!opener`)로, 상한 위반 경로는 핸들 기준 내부 오버로드(`SendResetAsync(handle, reason)`)로 보낸다 — `OnOpen` 거절 경로가 이미 쓰던 형태다. `OnLocallyAborted`도 같은 오버로드로 합쳤다.
+
+**F2 — 취소된 write가 크레딧을 태웠다.** `WriteAsync`는 크레딧을 예약하고 `_sentBytes`를 올린 뒤 전송을 시작하는데, 스트림 프레임의 **와이어 게이트 대기**는 호출자 토큰으로 한다. 그 대기에서 취소되면 프레임은 와이어에 나가지 않았는데 크레딧과 누적 바이트만 소모되어 **창이 영구히 줄고** 같은 스트림의 다음 write가 영원히 대기했다(프로브: 취소 후 재시도 write 미완료, 스트림 재사용 불가). 이제 취소 예외에서 그 조각의 크레딧·누적 바이트를 반납한다(`StreamHandle.RefundSend`) — 실제 채널 write는 전송 토큰으로만 일어나므로 호출자 취소는 "대기만 깬" 상태이고, 반납이 회계 불변식("크레딧 = 실제 와이어에 나간 바이트")을 복원한다. 취소는 종전처럼 즉시 끝난다.
+
+**NOTE 정정.** (F3) 스트림별 재정의로 실제 적용되는 값은 `MaxStreamBytes`·`InitialWindowBytes`·`MaxChunkBytes` 셋뿐임을 Configuration·Public-API·스킬에 명시했다 — `MaxTotalBytes`·`MaxConcurrentStreams`·`AllowedRoutes`·`MaxRouteLength`는 **수신 측·파이프라인 전역 정책**이라 여는 쪽이 넘겨도 무시된다. 계약을 새로 만들지 않으려고 예외를 던지도록 바꾸지는 않았다(리뷰가 허용한 문서화 경로). (F4) 압축+스트림 플래그를 동시에 세운 프레임이 `frame_too_large`로 잘못 계상되던 것을 `stream_protocol`로 바로잡고, Observability 드롭 사유 목록에 `stream_unexpected`·`stream_protocol`을 채웠다. (F5) 이 문서 3.2.0 항목의 검증 수치와 되돌림 서술을 실제 측정으로 정정했다(아래 3.2.0 항목). (F6) 쓰이지 않던 `StreamFrame.MaxBodyBytes`를 지웠다. (F7) half-close 직후 항목 제거와 `_totalBuffered` 회계의 관계를 주석으로 남겼다. `04-Guides/Streaming.md`의 `ProtocolError`·취소·백프레셔 서술, ADR 0017 결정 3·6, README 스트리밍 절도 코드와 맞췄다.
+
+**검증.** build 경고 0·오류 0, 전체 `dotnet test` **361건 실패 0**(직전 358 + F1 1 + F2 1 + F4 1), `--filter StreamChannelTests` **17건 3회 연속 실패 0**, `git status` clean. 되돌림 프로브 2건: (1) F1을 되돌리면 `ReceiverLimit_ResetsTheOpenerWriteFailClosed`가 `TimeoutException`(매달림)으로, `IdMisuse_DataForUnknownStreamIsReset`가 리셋 플래그 검사에서 실패한다 — 2건이 잡는다. (2) F2의 반납을 지우면 `CancelledWrite_KeepsTheCreditAndStaysWritable`이 재시도 write 타임아웃으로 실패한다 — 1건이 잡는다. 복원 후 전부 재통과.
+
 ## 2026-11-30 — COM-F08 스트리밍 채널 (3.2.0)
 
 COM L 웨이브3 요구를 **옵트인**으로 넣었다. `MessageQueueOptions.Streams`가 `null`(기본)이면 스트림 코드 경로·와이어 게이트·버퍼가 아예 없고 **와이어 바이트가 3.1.0과 동일**하며 `OpenStreamAsync`가 `NotSupportedException`을 낸다 — 켠 앱만 동작이 바뀐다. 결정·기각 대안·되돌림 근거: [[../05-Decisions/0017-streaming-channel|ADR 0017]].
@@ -24,7 +36,7 @@ COM L 웨이브3 요구를 **옵트인**으로 넣었다. `MessageQueueOptions.S
 
 **전송.** TCP·IPC(바이트 채널)에서 동작하고, 스스로 프레이밍하는 `IMessageChannel`(RUDP) 파이프라인은 옵션을 켜면 생성 시 `ArgumentException`으로 **명시적으로 거부**한다. 스트림 프레임 쓰기는 메시지 배치와 **같은 와이어 게이트**(`SemaphoreSlim(1,1)`)를 공유해 배치 중간에 끼어들지 않으며, 게이트는 스트림을 켤 때만 할당된다.
 
-**검증.** build 경고 0·오류 0, `dotnet test Communication.sln -c Release --no-build` **357건 전부 통과**(직전 343 + 스트림 15, 3회 연속 스트림 필터 15/15), `git status` clean. 되돌림 프로브 2건: (1) `MessagePipeline`의 스트림 분기를 지우면 스트림 프레임이 메시지로 디시리얼라이즈되어 `RoundTrip_OpensReadsAndHalfCloses`·`MessageChannelPipeline_RejectsStreamingConfig` 등 15건 중 다수가 실패하고, (2) `LengthPrefixFrameReader`의 플래그 마스킹을 `~CompressedFlag`로 되돌리면 스트림 프레임 길이가 1GB대로 읽혀 전 케이스가 단절된다 — 복원 후 전부 재통과. 문서: ADR 0017, `04-Guides/Streaming.md`, Configuration(`Streams` 행 + `StreamOptions` 절), Public-API(스트리밍 절), README, `skills/communication-shared`·`communication-tcp`·`communication-ipc-stream`, 버전 3.2.0.
+**검증.** build 경고 0·오류 0, `dotnet test Communication.sln -c Release --no-build` **358건 전부 통과**(직전 343 + 스트림 15, 3회 연속 스트림 필터 15/15), `git status` clean. 되돌림 프로브 2건(스트림 15건 기준, 2026-11-30 리뷰에서 실측 정정): (1) `MessagePipeline`의 스트림 분기를 지우면 **11건**이 잡는다 — 8건 실패, 3건은 스트림 프레임이 메시지로 디시리얼라이즈되며 교착해 스위트가 끝나지 않았다(890초 중단). `MessageChannelPipeline_RejectsStreamingConfig`는 이 되돌림에서도 통과한다(옵션 거부는 프레임 수신 경로와 무관). (2) `LengthPrefixFrameReader`의 플래그 마스킹을 `~CompressedFlag`로 되돌리면 **10건**이 잡는다 — 8건 실패, 2건 교착(스트림 프레임 길이가 1GB대로 읽힌다). 복원 후 전부 재통과. 문서: ADR 0017, `04-Guides/Streaming.md`, Configuration(`Streams` 행 + `StreamOptions` 절), Public-API(스트리밍 절), README, `skills/communication-shared`·`communication-tcp`·`communication-ipc-stream`, 버전 3.2.0.
 
 ## 2026-11-30 — COM L 웨이브2 리뷰 BLOCK 해소 (F1·F2)
 

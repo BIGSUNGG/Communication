@@ -45,7 +45,7 @@ updated: 2026-11-30
 | `MaxTotalBytes` | **모든 스트림의 미소비 버퍼 합** 상한(인터락 회계). 초과 시 그 스트림을 `TooLarge`로 리셋 — 동시 다수 스트림이 메모리를 무제한으로 먹지 못한다 | `64MB` |
 | `MaxRouteLength` | 라우트 UTF-8 바이트 상한. 초과 라우트는 여는 쪽에서 `ArgumentException`, 수신 측에서는 `RouteRejected` | `256` |
 
-**스트림별 재정의** — `OpenStreamAsync(route, options)`의 `options`는 **파이프라인 정책을 조일 수만 있다**(더 큰 `MaxStreamBytes`·`InitialWindowBytes`·`MaxChunkBytes` 요구는 `ArgumentOutOfRangeException`). 조용히 넓히지 않는다.
+**스트림별 재정의** — `OpenStreamAsync(route, options)`의 `options`는 **파이프라인 정책을 조일 수만 있다**(더 큰 `MaxStreamBytes`·`InitialWindowBytes`·`MaxChunkBytes` 요구는 `ArgumentOutOfRangeException`). 조용히 넓히지 않는다. 실제로 스트림별로 적용되는 값은 이 **세 가지뿐**이다 — `MaxTotalBytes`·`MaxConcurrentStreams`·`AllowedRoutes`·`MaxRouteLength`는 **수신 측·파이프라인 전역 정책**이므로 여는 쪽이 넘겨도 상대(또는 내 파이프라인)의 값이 그대로 적용되고 무시된다.
 
 **검증** — 모든 값은 `init`에서 0 이하를 `ArgumentOutOfRangeException`으로 거부한다(라우트 목록만 `null` 허용). 잘못된 설정은 첫 스트림이 아니라 **옵션 구성 시점**에 드러난다.
 

@@ -790,9 +790,13 @@ public sealed class MessagePipeline : IDisposable
         }
         catch (InvalidDataException e)
         {
-            // Frame rejected by the length-prefix reader (zero/negative length or over MaxFrameLength) —
-            // counted with the same reason the message-channel path uses for over-limit payloads.
-            RecordDroppedMessage("frame_too_large");
+            // The reader rejects two different things: a bad length (zero/negative or over MaxFrameLength),
+            // and a header claiming the frame is both compressed and a stream frame. Only the first is a
+            // size problem — counting the second as frame_too_large sent operators after a limit that was
+            // never reached. The flags are reported by the header that threw, so they tell the two apart.
+            RecordDroppedMessage(_frameReader!.LastFrameIsStream && _frameReader.LastFrameCompressed
+                ? "stream_protocol"
+                : "frame_too_large");
             RequestDisconnect(DisconnectReason.Error, e);
         }
         catch (TimeoutException e)

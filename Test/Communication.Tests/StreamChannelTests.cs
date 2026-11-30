@@ -415,6 +415,9 @@ public class StreamChannelTests
             .First(frame => frame.Stream && frame.Payload[0] == 4);
         Assert.Equal(5, BinaryPrimitives.ReadInt32LittleEndian(reset.Payload.AsSpan(6)));   // ProtocolError
         Assert.Equal(999, BinaryPrimitives.ReadInt32LittleEndian(reset.Payload.AsSpan(2)));
+        // The flag describes this reset's sender (us), who did not open stream 999 — mirroring the received
+        // frame's flag filed the answer under the wrong side, so the peer never learned it was reset.
+        Assert.Equal(0, reset.Payload[1]);
 
         // The real stream keeps working: misuse resets the offending coordinates, not the connection.
         await outgoing.WriteAsync(Encoding.UTF8.GetBytes("still alive"));
@@ -551,5 +554,102 @@ public class StreamChannelTests
         await client.SendAndFlushAsync("ping");
         await WaitForAsync(() => serverMessages.Messages.Count == 1);
         Assert.Equal("ping", serverMessages.Messages[0]);
+    }
+
+    [Fact]
+    public async Task ReceiverLimit_ResetsTheOpenerWriteFailClosed()
+    {
+        Loopback loop = new();
+        // The opener's own cap is the pipeline default, far above what it writes, so its accounting lets the
+        // write through: only the peer's ceiling can stop it. That is the shape the review found stalling
+        // silently — a fail-closed reset the opener never filed.
+        MessageQueueOptions openerOptions = Streamed(new StreamOptions { MaxChunkBytes = 16 });
+        MessageQueueOptions accepterOptions = Streamed(new StreamOptions { InitialWindowBytes = 64, MaxStreamBytes = 32 });
+        using MessagePipeline opener = new(loop.Left, new StringConverter(), new RecordingHandler(), openerOptions);
+        RecordingHandler accepterMessages = new();
+        using MessagePipeline accepter = new(loop.Right, new StringConverter(), accepterMessages, accepterOptions);
+        StreamCollector collector = new(accepter);
+        accepter.Start();
+        opener.Start();
+
+        using IStreamHandle outgoing = await opener.OpenStreamAsync("bulk");
+        await collector.First.WaitAsync(Timeout);
+        IStreamHandle incoming = collector.Single();
+
+        // Drain, so the window never trips before the size ceiling does.
+        Task draining = Task.Run(async () =>
+        {
+            byte[] scratch = new byte[256];
+            try
+            {
+                while (await incoming.ReadAsync(scratch) > 0)
+                {
+                }
+            }
+            catch (StreamAbortedException)
+            {
+            }
+        });
+
+        // Credit is only what the peer grants — 64 up front plus what it reads — and it stops granting once
+        // the ceiling trips, so 256 bytes can never leave. The reset is what has to break the write.
+        StreamAbortedException error = await Assert.ThrowsAsync<StreamAbortedException>(
+            () => outgoing.WriteAsync(new byte[256]).AsTask().WaitAsync(Timeout));
+        Assert.Equal(StreamAbortReason.TooLarge, error.Reason);
+        Assert.False(outgoing.IsOpen);
+
+        // The receiving application's stream is dead too — the reset was not a local bookkeeping event.
+        await draining.WaitAsync(Timeout);
+        Assert.False(incoming.IsOpen);
+
+        // The stream died and the connection did not: the peer still answers messages.
+        await opener.SendAndFlushAsync("ping");
+        await WaitForAsync(() => accepterMessages.Messages.Count == 1);
+        Assert.Equal("ping", accepterMessages.Messages[0]);
+    }
+
+    [Fact]
+    public async Task CancelledWrite_KeepsTheCreditAndStaysWritable()
+    {
+        Loopback loop = new();
+        // A 16-byte window makes one chunk equal to the whole allowance, so a write that burns credit without
+        // putting bytes on the wire wedges the stream for good — exactly what the review measured.
+        MessageQueueOptions options = Streamed(new StreamOptions { InitialWindowBytes = 16 });
+        RecordingHandler accepterMessages = new();
+        using MessagePipeline opener = new(loop.Left, new StringConverter(), new RecordingHandler(), options);
+        using MessagePipeline accepter = new(loop.Right, new StringConverter(), accepterMessages, options);
+        StreamCollector collector = new(accepter);
+        accepter.Start();
+        opener.Start();
+
+        using IStreamHandle outgoing = await opener.OpenStreamAsync("bulk");
+        await collector.First.WaitAsync(Timeout);
+        IStreamHandle incoming = collector.Single();
+
+        // Hold the shared wire gate: a message batch parks inside the channel write, so the stream frame can
+        // only reach the gate and wait there.
+        loop.Left.BlockWrites();
+        await opener.SendAsync("occupy");
+        await loop.Left.BlockedWriteEntered.WaitAsync(Timeout);
+
+        byte[] payload = Encoding.UTF8.GetBytes("0123456789abcdef");
+        using (CancellationTokenSource cancelled = new())
+        {
+            ValueTask writing = outgoing.WriteAsync(payload, cancelled.Token);
+            await Task.Delay(200);
+            cancelled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writing.AsTask());
+        }
+
+        Assert.True(outgoing.IsOpen);
+        loop.Left.ReleaseWrites();
+        await WaitForAsync(() => accepterMessages.Messages.Count == 1);
+
+        // Without the refund the window is gone (16 of 16 burned by the cancelled chunk) and this never returns.
+        await outgoing.WriteAsync(payload).AsTask().WaitAsync(Timeout);
+
+        byte[] scratch = new byte[payload.Length];
+        Assert.Equal(payload.Length, await incoming.ReadAsync(scratch).AsTask().WaitAsync(Timeout));
+        Assert.Equal(payload, scratch);
     }
 }

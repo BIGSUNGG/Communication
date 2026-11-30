@@ -154,8 +154,8 @@ public enum StreamAbortReason { Aborted = 1, TooLarge = 2, RouteRejected = 3, To
 | --- | --- |
 | 기본값 | `MessageQueueOptions.Streams`가 `null`이면 스트림 경로 없음, **와이어 바이트 3.1.0과 동일**, `OpenStreamAsync`는 `NotSupportedException` |
 | 전송 | TCP · IPC(Named Pipe/UDS) 지원. **RUDP는 미지원** — `IMessageChannel` 파이프라인 생성 시 `ArgumentException`(명시적 실패) |
-| 흐름 제어 | 수신 윈도우(`InitialWindowBytes`)만큼만 버퍼링하고 소비분을 크레딧으로 돌려줌 → 창이 비면 `WriteAsync`가 **대기**(백프레셔) |
-| 상한 | 스트림별 총 바이트(`MaxStreamBytes`), 전체 미소비 버퍼 합(`MaxTotalBytes`), 동시 수락 스트림(`MaxConcurrentStreams`) — 초과는 **부분 적용 없이** 리셋 |
+| 흐름 제어 | 수신 윈도우(`InitialWindowBytes`)만큼만 버퍼링하고 소비분을 크레딧으로 돌려줌 → 창이 비면 `WriteAsync`가 **대기**(백프레셔). 취소 토큰으로 끊은 호출은 아무 바이트도 내보내지 않았으므로 그 조각의 크레딧을 **반납**한다(스트림은 계속 쓸 수 있다) |
+| 상한 | 스트림별 총 바이트(`MaxStreamBytes`), 전체 미소비 버퍼 합(`MaxTotalBytes`), 동시 수락 스트림(`MaxConcurrentStreams`) — 초과는 **부분 적용 없이** 리셋하고, 그 리셋이 **송신자의 `WriteAsync`를 `StreamAbortedException`으로 실패**시킨다(연결은 유지) |
 | 보안 | `AllowedRoutes` 화이트리스트(기본 `null`=전부 허용, 수신 측 강제), 라우트 길이 상한, 없는 스트림 id로 온 `Data`는 좌표 오용으로 **리셋**(연결은 유지) |
 | 동시성 | 방향별 대기 1건 — 동시 2회는 `InvalidOperationException` |
 | 반쪽 닫힘 | `CompleteAsync` 후에도 반대 방향 읽기 계속. `ReadAsync`가 0이면 상대 정상 종료 + 버퍼 소진 |

@@ -7,6 +7,7 @@ using System.Diagnostics.Metrics;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using Communication.Shared.Framing;
 using Communication.Shared.Messages;
 using Communication.Shared.Observability;
 using Xunit;
@@ -245,6 +246,26 @@ public class CommunicationMetricsTests
         channel.Feed(header);
 
         await WaitForAsync(() => collector.Any("communication.messages.dropped", transport, "reason", "frame_too_large"));
+        Assert.Equal(1, pipeline.DroppedCount);
+    }
+
+    [Fact]
+    public async Task ByteChannel_FlagsConflictFrame_RecordsStreamProtocolReason()
+    {
+        string transport = NewLabel();
+        using var collector = new MetricCollector();
+        var channel = new FakeByteChannel();
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), new RecordingHandler()) { Transport = transport };
+        pipeline.Start();
+
+        // Both flags at once is a framing ambiguity, not a size problem — counting it as frame_too_large sent
+        // operators hunting a limit that was never reached.
+        byte[] header = new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(header, LengthPrefixFramer.CompressedFlag | LengthPrefixFramer.StreamFlag | 1);
+        channel.Feed(header);
+
+        await WaitForAsync(() => collector.Any("communication.messages.dropped", transport, "reason", "stream_protocol"));
+        Assert.False(collector.Any("communication.messages.dropped", transport, "reason", "frame_too_large"));
         Assert.Equal(1, pipeline.DroppedCount);
     }
 

@@ -23,7 +23,7 @@ updated: 2026-11-30
 | `communication.messages.sent` | Counter&lt;long&gt; | `{message}` | transport, session_id | 송신 완료(채널 write 성공 기준 — 큐 적재 아님) |
 | `communication.messages.received` | Counter&lt;long&gt; | `{message}` | transport, session_id | 수신 디스패치 성공(역직렬화까지 성공) |
 | `communication.messages.send_failed` | Counter&lt;long&gt; | `{message}` | transport, session_id | 송신 격리(직렬화 실패·프레임 위반·전송 거절·예산 거절) |
-| `communication.messages.dropped` | Counter&lt;long&gt; | `{message}` | transport, session_id, reason | 수신/송신 드롭. `reason` 값: `frame_too_large`, `flow_control`, `deserialize`, `budget`, `category_budget`(2026-11-30, 범주 바이트 예산), `compression_unexpected`(압축을 끈 파이프라인이 플래그 프레임 수신), `decompression_bomb`(해제 한도 초과), `decompression_error`(손상된 압축 스트림) |
+| `communication.messages.dropped` | Counter&lt;long&gt; | `{message}` | transport, session_id, reason | 수신/송신 드롭. `reason` 값: `frame_too_large`, `flow_control`, `deserialize`, `budget`, `category_budget`(2026-11-30, 범주 바이트 예산), `compression_unexpected`(압축을 끈 파이프라인이 플래그 프레임 수신), `decompression_bomb`(해제 한도 초과), `decompression_error`(손상된 압축 스트림), `stream_unexpected`(스트림을 끈 파이프라인이 스트림 프레임 수신), `stream_protocol`(스트림 헤더 위반 — 압축·스트림 플래그 동시 사용) |
 | `communication.payload.bytes_sent` | Counter&lt;long&gt; | `By` | transport, session_id | 채널로 나간 페이로드 바이트(프리픽스 제외) |
 | `communication.payload.bytes_received` | Counter&lt;long&gt; | `By` | transport, session_id | 채널에서 들어온 페이로드 바이트(프리픽스 제외) |
 | `communication.connect.attempts` | Counter&lt;long&gt; | `{attempt}` | transport | `ConnectAsync` 호출 1건당 1회(성공·실패 무관) |
@@ -38,7 +38,7 @@ updated: 2026-11-30
 | `communication.compression.received` | Counter&lt;long&gt; | `{message}` | transport, session_id | **신규(2026-11-30)** — 압축을 풀어 역직렬화까지 성공한 프레임 수 |
 | `communication.compression.bytes_saved` | Counter&lt;long&gt; | `By` | transport, session_id | **신규(2026-11-30)** — 압축으로 줄어든 바이트(원본 − 압축 길이, 프레임당 1회) |
 
-`communication.messages.dropped{reason=frame_too_large}`는 **프레임 길이 거절 전부**를 뜻한다 — 길이 접두가 0·음수인 경우와 `MaxFrameLength` 초과가 같은 값으로 계상된다(바이트 스트림·메시지 채널 경로 동일, `reason` 값 집합 불변).
+`communication.messages.dropped{reason=frame_too_large}`는 **프레임 길이 거절 전부**를 뜻한다 — 길이 접두가 0·음수인 경우와 `MaxFrameLength` 초과가 같은 값으로 계상된다(바이트 스트림·메시지 채널 경로 동일). 스트림 헤더 위반(압축·스트림 플래그 동시 사용)은 길이 거절이 아니라 `stream_protocol`로 계상된다(2026-11-30 정정 — 종전에는 위반 프레임이 `frame_too_large`로 잘못 집계됐다).
 
 `client_certificate`·`server_certificate`는 **앱 검증 콜백이 거부를 결정한 경우에만** 나온다(서버 `ClientCertificateValidation`, 클라이언트 `RemoteCertificateValidation`). 콜백을 두지 않은 기본 구성에서 OS 신뢰 저장소·체인이 거부하면 `tls_handshake`(시간 초과면 `timeout`)로 계상된다 — 두 인증서 사유만으로 mTLS 실패 전체를 집계하지 말고 `tls_handshake`와 함께 본다.
 

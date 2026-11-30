@@ -83,7 +83,20 @@ internal sealed class StreamHandle : IStreamHandle
                 int chunk = await AcquireCreditAsync(Math.Min(buffer.Length - offset, _options.MaxChunkBytes), cancellationToken)
                     .ConfigureAwait(false);
                 ReserveSend(chunk);
-                await _owner.SendDataAsync(this, buffer.Slice(offset, chunk), cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await _owner.SendDataAsync(this, buffer.Slice(offset, chunk), cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // The caller's token can only break the wait for the shared wire gate — the write itself is
+                    // scoped to the transport token — so a cancellation here means the frame never left. Give the
+                    // credit and the size back: credit pays for bytes on the wire, and burning it on a cancelled
+                    // chunk would shrink the window for good and stall the stream after a few cancellations.
+                    RefundSend(chunk);
+                    throw;
+                }
+
                 offset += chunk;
             }
 
@@ -388,6 +401,17 @@ internal sealed class StreamHandle : IStreamHandle
         AbortLocally(StreamAbortReason.TooLarge, detail);
         _owner.OnLocallyAborted(this, StreamAbortReason.TooLarge);
         throw new StreamAbortedException(StreamAbortReason.TooLarge, detail);
+    }
+
+    private void RefundSend(int bytes)
+    {
+        lock (_gate)
+        {
+            _sendCredit += bytes;
+            _sentBytes -= bytes;
+        }
+
+        _creditChanged.Signal();
     }
 
     private void ThrowIfUnwritableLocked()

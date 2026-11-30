@@ -19,6 +19,7 @@ internal sealed class FakeByteChannel : IByteChannel
     private readonly object _writeLock = new();
     private readonly List<byte[]> _writes = new();
     private readonly TaskCompletionSource<bool> _writeEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> _blockedWriteEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TaskCompletionSource<bool>? _writeGate;
     private volatile bool _connected = true;
     private volatile bool _eof;
@@ -40,6 +41,10 @@ internal sealed class FakeByteChannel : IByteChannel
 
     /// <summary>Signal completed when the first write enters the channel.</summary>
     public Task WriteEntered => _writeEntered.Task;
+
+    /// <summary>Signal completed when a write reaches an active <see cref="BlockWrites"/> gate — i.e. the
+    /// channel is provably holding somebody.</summary>
+    public Task BlockedWriteEntered => _blockedWriteEntered.Task;
 
     /// <summary>Hook invoked right after a write is recorded (test use).</summary>
     public Action? OnWrite { get; set; }
@@ -119,6 +124,7 @@ internal sealed class FakeByteChannel : IByteChannel
 
         if (gate != null)
         {
+            _blockedWriteEntered.TrySetResult(true);
             await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 

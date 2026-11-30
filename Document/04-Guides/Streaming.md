@@ -92,7 +92,7 @@ server.StreamOpened += async (_, e) =>
 | 중단 | `Abort()`(=`Dispose()` 중 미완료 스트림)는 양방향 리셋. 양쪽 대기·이후 호출이 `StreamAbortedException` |
 | 정리 | `CompleteAsync` 후의 `Dispose()`는 프레임을 보내지 않는 로컬 정리다(상대는 이미 앎) |
 | 동시성 | 방향별로 대기 1건 — 동시에 두 번 호출하면 `InvalidOperationException`(바이트 순서를 조용히 섞지 않는다) |
-| 백프레셔 | 상대 창이 비면 `WriteAsync`가 기다린다. 취소 토큰으로 대기를 깨면 그때까지 나간 바이트는 유효하다 |
+| 백프레셔 | 상대 창이 비면 `WriteAsync`가 기다린다. 취소 토큰으로 깨면 이번 호출은 **아무 바이트도 내보내지 않고** 그 조각의 크레딧도 그대로 남는다(스트림은 계속 쓸 수 있다) |
 | 취소 | `Reset` 프레임의 사유를 `StreamAbortedException.Reason`으로 받는다 |
 
 ### 리셋 사유
@@ -100,12 +100,14 @@ server.StreamOpened += async (_, e) =>
 | Reason | 의미 |
 | --- | --- |
 | `Aborted` | 상대(또는 내가) `Abort()` 했다 |
-| `TooLarge` | 스트림 총 바이트 또는 미소비 버퍼 합 상한 초과 — **부분 적용 없이** 끊는다 |
+| `TooLarge` | 스트림 총 바이트 또는 미소비 버퍼 합 상한 초과 — **부분 적용 없이** 끊고, 그 리셋이 **송신자에게 도착해** `WriteAsync`가 `StreamAbortedException`으로 즉시 실패한다(조용히 매달리지 않는다) |
 | `RouteRejected` | 라우트 화이트리스트에 없거나 라우트가 너무 길다 |
 | `TooManyStreams` | 수신 측 동시 수락 상한 초과 |
-| `ProtocolError` | 좌표 오용(없는 스트림 id로 `Data`)·헤더 불일치·동시에 압축+스트림 플래그 |
+| `ProtocolError` | 좌표 오용 — 없는 스트림 id로 온 `Data`. 헤더 불일치·압축+스트림 플래그 동시 사용은 리셋이 아니라 **단절**(`stream_protocol`)이다 |
 | `WindowExceeded` | 창을 넘겨 보냈다(수신 버퍼 상한 위반) |
 | `Disconnected` | 연결이 끊겨 모든 스트림이 실패했다 |
+
+리셋 프레임의 **오프너 플래그는 그 프레임을 보낸 쪽**이 스트림을 열었는지를 뜻한다(내가 연 스트림에 대한 리셋은 `opener=false`). 그래서 상한 초과·화이트리스트 거절 같은 fail-closed 리셋도 상대가 자기 사전에서 스트림을 찾아 `Reason`을 읽을 수 있다.
 
 ## 스트림을 켜지 않으면
 

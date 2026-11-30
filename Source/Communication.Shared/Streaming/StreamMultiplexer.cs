@@ -183,7 +183,7 @@ internal sealed class StreamMultiplexer
         Remove(handle);
         if (Volatile.Read(ref _disposed) == 0)
         {
-            FireAndForget(SendFrameAsync(StreamFrameOp.Reset, handle, (int)reason, null, CancellationToken.None));
+            FireAndForget(SendResetAsync(handle, reason));
         }
     }
 
@@ -194,6 +194,8 @@ internal sealed class StreamMultiplexer
             return;
         }
 
+        // The wire path is finished, so the id is free again, but the handle lives on for the application:
+        // bytes it still holds keep counting against MaxTotalBytes until the application disposes it.
         Remove(handle);
     }
 
@@ -295,10 +297,12 @@ internal sealed class StreamMultiplexer
         {
             // A payload addressed to a stream id that does not exist in the sender's space is a coordinate
             // misuse (e.g. guessing an id in the peer's space). Fail closed on that stream: answer with a
-            // reset so the sender learns, instead of silently absorbing bytes into nowhere.
+            // reset so the sender learns, instead of silently absorbing bytes into nowhere. The flag is
+            // inverted because it describes the sender of *this* frame (us), not the frame we answered —
+            // mirroring it would file the answer under the wrong side and the peer would drop it unseen.
             if (Volatile.Read(ref _disposed) == 0)
             {
-                FireAndForget(SendResetAsync(streamId, opener, StreamAbortReason.ProtocolError));
+                FireAndForget(SendResetAsync(streamId, !opener, StreamAbortReason.ProtocolError));
             }
 
             return;
@@ -309,7 +313,7 @@ internal sealed class StreamMultiplexer
         {
             handle.AbortLocally(reason, $"The stream was reset ({reason}).");
             Remove(handle);
-            FireAndForget(SendResetAsync(streamId, opener, reason));
+            FireAndForget(SendResetAsync(handle, reason));
         }
     }
 
@@ -388,9 +392,14 @@ internal sealed class StreamMultiplexer
 
     private ValueTask SendResetAsync(int streamId, bool opener, StreamAbortReason reason)
     {
-        // A rejected open has no handle on this side, so the frame is built from the id alone.
+        // A rejected open has no handle on this side, so the frame is built from the id alone. The flag must
+        // describe the sender of this frame, not the frame that triggered it: the peer files a reset under
+        // its own streams when the flag is set and under ours when it is clear.
         return SendFrameAsync(StreamFrameOp.Reset, streamId, opener, (int)reason, null, CancellationToken.None);
     }
+
+    private ValueTask SendResetAsync(StreamHandle handle, StreamAbortReason reason)
+        => SendFrameAsync(StreamFrameOp.Reset, handle, (int)reason, null, CancellationToken.None);
 
     private async ValueTask SendFrameAsync(
         StreamFrameOp op,

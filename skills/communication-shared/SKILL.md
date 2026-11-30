@@ -247,14 +247,14 @@ session.StreamOpened += (_, e) => _ = Task.Run(async () =>   // fires on the rec
 | Abort | `Abort()`, or `Dispose()` of an unfinished stream, resets both directions; pending and later calls throw `StreamAbortedException` with `Reason` |
 | Dispose after complete | local cleanup only — sends **no** Reset frame (the peer already knows) |
 | Concurrency | one pending read and one pending write per stream; a concurrent second call throws `InvalidOperationException` (byte order is never silently interleaved) |
-| Backpressure | a full receive window makes `WriteAsync` **wait**; cancelling that wait leaves the bytes already written valid |
+| Backpressure | a full receive window makes `WriteAsync` **wait**; a cancelled call sends nothing and **returns its credit**, so the stream stays writable |
 | Read semantics | reads return **whatever is buffered** (not a frame, not a full buffer); `0` only at clean remote completion |
 | `IsOpen` | false after either direction completed? **No** — false only once aborted or both directions closed |
 | Failure | a disconnect fails every live stream with `StreamAbortReason.Disconnected` |
-| Bounds | `MaxStreamBytes` / `MaxTotalBytes` / `MaxConcurrentStreams` / window overrun abort with `TooLarge` / `TooManyStreams` / `WindowExceeded` — never truncated, never partially applied |
+| Bounds | `MaxStreamBytes` / `MaxTotalBytes` / `MaxConcurrentStreams` / window overrun abort with `TooLarge` / `TooManyStreams` / `WindowExceeded` — never truncated, never partially applied; the reset reaches the opener, whose pending `WriteAsync` throws with that reason (connection stays up) |
 | Route check | receiver-enforced whitelist: an unlisted (or over-long) route is reset with `RouteRejected` and never reaches `StreamOpened` |
 | ID misuse | `Data` for an unknown stream id is answered with `ProtocolError` reset; **the connection stays up** |
-| Per-open options | `OpenStreamAsync(route, options)` may only **tighten** the pipeline policy — asking for a larger `MaxStreamBytes`/`InitialWindowBytes`/`MaxChunkBytes` throws `ArgumentOutOfRangeException` |
+| Per-open options | `OpenStreamAsync(route, options)` may only **tighten** the pipeline policy — asking for a larger `MaxStreamBytes`/`InitialWindowBytes`/`MaxChunkBytes` throws `ArgumentOutOfRangeException`. Those three are the only per-open values that take effect; `MaxTotalBytes`/`MaxConcurrentStreams`/`AllowedRoutes`/`MaxRouteLength` are receiver-side, pipeline-wide, and ignored if passed per stream |
 | Scope of the receiver cap | `MaxConcurrentStreams` bounds streams the **peer** opened; streams you open are the application's own resource decision |
 
 ## Exception & Error

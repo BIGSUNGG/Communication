@@ -32,9 +32,6 @@ internal static class StreamFrame
     internal const int HeaderSize = 10;
     internal const byte OpenerFlag = 0x01;
 
-    /// <summary>Header plus the largest body the frame may carry for a given frame limit.</summary>
-    internal static int MaxBodyBytes => Communication.Shared.Framing.LengthPrefixFramer.MaxFrameLength - HeaderSize;
-
     internal static int Write(
         Span<byte> destination,
         StreamFrameOp op,
