@@ -24,7 +24,7 @@ updated: 2026-11-30
 | R1 | 보안 | 높음 | TCP 침묵 연결이 슬롯을 **영구 점유** (기본값 배포 시) | `FrameTimeout`은 부분 프레임 도착 후에만 개시(`LengthPrefixFrameReader.ReadFrameAsync`의 `_end-_offset>0` 조건), `KeepAlive` 기본 null, idle 타임아웃 부재 [해결] |
 | R2 | 보안 | 높음 → **[해결]** 2.7.0 | RUDP TLS `TargetHost` 검증은 **이름만 비교** — 체인·유효기간 미검사 → 자체서명 인증서로 MITM 가능. **→ 2.7.0: 옵트인제+만료검사로 폐쇄(핀닝 권장은 유지)** | `RudpDtlsHandshake.MatchesHost` (SAN/CN 일치 검사만 존재) |
 | R3 | 보안 | 높음 | RUDP 기본 평문 + **공개 기본 연결 키** — 키는 연결 요청에 평문 송신 | `RudpTransportOptions.DefaultConnectionKey = "DS_Communication.RUDP"`(공개 상수), LiteNetLib 와이어 프로토콜 [해결] |
-| R4 | 보안 | 높음 | **인증 전 자원 소모** — 클라이언트 인증 전 ECDHE 핸드셰이크 CPU·역직렬화 CPU, per-IP/레이트 제한 없음, `MaxConnections` 기본 null | TCP `clientCertificateRequired:false`, DTLS `GetClientCredentials()=>null!`, `OnConnectionRequest` 무제한 수용(옵션 미설정 시) [수용] 앱 가이드: [Security 가이드](../04-Guides/Security.md) |
+| R4 | 보안 | 높음 | **인증 전 자원 소모** — 클라이언트 인증 전 ECDHE 핸드셰이크 CPU·역직렬화 CPU, 연결 **시도 레이트**(초당) 제한 없음, 전역 `MaxConnections`·주소별 `MaxConnectionsPerIp` 모두 기본 null(상한 자체는 구현) | TCP `clientCertificateRequired:false`, DTLS `GetClientCredentials()=>null!`, 상한 초과는 `RudpNetHost.cs:483-500`에서 `max_connections_per_ip`·`max_connections` 사유로 거부 [수용] 앱 가이드: [Security 가이드](../04-Guides/Security.md) |
 | R5 | 속도 | 높음 | RUDP 송신 **바이트 기반 백프레셔 부재** — 느린 피어에 GB급 누적 가능 | `SendLoopMessageAsync`가 `_peer.Send`(LiteNetLib 내부 큐 즉시 삽입) 후 슬롯 반환; LiteNetLib 내부 송신 큐는 바이트 상한 없음 [해결] |
 | R6 | 속도 | 높음 | 평문 RUDP **역직렬화가 공유 폴링 스레드에서 실행** — 단일 코어 수신 한계, 전 세션 지연 전파 | `MessagePipeline.OnMessageChannelReceived`(폴링 스레드에서 `_converter.Deserialize`) [해결] |
 | R7 | 보안 | 중간 | RUDP 수신 **메모리 증폭이 파이프라인 검사 아래 계층**에서 이미 발생 | LiteNetLib 재조립 상한(≈90MB, `MaxFragmentsCount` 미튜닝·미노출) > `MaxFrameLength` 4MB; DTLS 봉투 재조립도 64MB(`RudpTlsChannel.MaxMessageLength`) 1차 조립 후 4MB 검사 [해결] |
@@ -127,7 +127,7 @@ updated: 2026-11-30
 - 속도 리뷰: `ISSUES` — 신규 높음 1건(R17), 중간 2건(R20, R21), 낮음 1건(R30).
 - 구조 리뷰: `ISSUES` — 신규 높음 3건(R14, R15, R16), 중간 4건(R22~R25), 낮음 1건(R31).
 
-기존 항목 상태 갱신: R2 `[해결]`(2.7.0 폐쇄, 코드·테스트 3종 확인), R4 **부분**(슬롯 예약·회수는 구현·테스트됨 — 남은 것은 기본값·per-IP 레이트·인증 전 역직렬화), R13 **해결**(2026-11-30 코드 재확인 — 키 캐시 `ServerKeyCache`·수신 풀 버퍼 반환·`ToArray(` 호출 0건(주석 1건), R11 **부분**(2026-11-30 정정 — Meter 20종·태그 계약 도입 `60662f8`, 잔여는 앱 수집·대시보드·Unity 배선), R25 `[해결]`(개별 송신 실패는 `messages.send_failed`로 계측).
+기존 항목 상태 갱신: R2 `[해결]`(2.7.0 폐쇄, 코드·테스트 3종 확인), R4 **부분**(슬롯 예약·회수·주소별 동시 연결 상한은 구현·테스트됨(`RudpTransportOptions.cs:84`, `RudpNetHost.cs:483-500`, 회귀 `RudpPerIpCapTests`, 2026-11-30 확인) — 남은 것은 기본값·연결 시도 레이트·인증 전 역직렬화), R13 **해결**(2026-11-30 코드 재확인 — 키 캐시 `ServerKeyCache`·수신 풀 버퍼 반환·`ToArray(` 호출 0건(주석 1건), R11 **부분**(2026-11-30 정정 — Meter 20종·태그 계약 도입 `60662f8`, 잔여는 앱 수집·대시보드·Unity 배선), R25 `[해결]`(개별 송신 실패는 `messages.send_failed`로 계측).
 
 설계·수정 계획: [[../05-Decisions/0014-commercial-hardening-batch|ADR 0014]]. 라운드 기록: `artifacts/commercial-hardening/review-ledger.md`.
 

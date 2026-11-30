@@ -1,0 +1,85 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
+using System.Net;
+using Communication.Network.RUDP;
+using Xunit;
+
+namespace Communication.Tests;
+
+/// <summary>
+/// Per-address connection ceiling (<c>RudpTransportOptions.MaxConnectionsPerIp</c>, R4): one host
+/// cannot fill the global budget, the refusal is attributed to the per-address cap (not the global
+/// one), and the booking is released when its peer leaves — otherwise a single address would stay
+/// locked out for the host's lifetime.
+/// Runs sequentially with the other network classes in one collection.
+/// </summary>
+[Collection("network-loopback")]
+public class RudpPerIpCapTests
+{
+    private const string Loopback = "127.0.0.1";
+
+    private static RudpTransportOptions PlainOptions()
+        => new() { AllowInsecurePlaintextDefaults = true, DisconnectTimeout = 1000 };
+
+    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 15000)
+    {
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!condition() && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+    }
+
+    [Fact]
+    public async Task PerAddressCap_RefusesASecondPeerFromTheSameAddress_AndFreesTheSlotOnDisconnect()
+    {
+        ConcurrentBag<string> rejectReasons = new();
+        using MeterListener meter = new();
+        meter.InstrumentPublished = (instrument, l) =>
+        {
+            if (instrument.Name == "communication.connect.rejected") l.EnableMeasurementEvents(instrument);
+        };
+        meter.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+        {
+            foreach (KeyValuePair<string, object?> tag in tags)
+            {
+                if (tag.Key == "reason") rejectReasons.Add(tag.Value?.ToString() ?? "?");
+            }
+        });
+        meter.Start();
+
+        using RudpListener listener = new(IPAddress.Loopback, 0);
+        // The accepted channels are held for the test's duration: an unclaimed channel is disposed
+        // by the listener, which would drop the peer and free the booking mid-test.
+        ConcurrentQueue<Communication.Shared.Channels.IMessageChannel> accepted = new();
+        listener.Accepted += accepted.Enqueue;
+        listener.Start(new RudpTransportOptions { MaxConnectionsPerIp = 1, AllowInsecurePlaintextDefaults = true });
+        int port = listener.LocalPort;
+
+        RudpConnector first = new();
+        Assert.True(await first.ConnectAsync(Loopback, port, PlainOptions()));
+        await WaitUntilAsync(() => listener.ActiveConnectionCount == 1, 5000);
+
+        RudpConnector second = new();
+        bool secondConnected = await second.ConnectAsync(Loopback, port, PlainOptions());
+        second.Channel?.Dispose();
+        Assert.False(secondConnected, $"a second peer from the same address must be refused while the first holds its booking (active={listener.ActiveConnectionCount})");
+        Assert.Contains("max_connections_per_ip", rejectReasons);
+
+        // Releasing the booking is the risky half: a leak here would lock this address out for good.
+        first.Channel?.Dispose();
+        await WaitUntilAsync(() => listener.ActiveConnectionCount == 0, 15000);
+        while (accepted.TryDequeue(out Communication.Shared.Channels.IMessageChannel? stale))
+        {
+            stale.Dispose();
+        }
+
+        RudpConnector third = new();
+        Assert.True(await third.ConnectAsync(Loopback, port, PlainOptions()), "the address must be usable again after its peer disconnects");
+        third.Channel?.Dispose();
+        while (accepted.TryDequeue(out Communication.Shared.Channels.IMessageChannel? done))
+        {
+            done.Dispose();
+        }
+    }
+}
