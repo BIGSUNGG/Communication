@@ -48,6 +48,11 @@ jobs:
           dotnet run --project Sandbox/Chat.RUDP -c Release -- --selftest
           dotnet run --project Sandbox/Chat.IPC -c Release -- --selftest
 
+      - name: TCP TLS selftest
+        # Exit-coded SslStream round trip with a pinned self-signed certificate.
+        run: >
+          dotnet run --project Sandbox/Chat.TCP -c Release -- --tls-selftest
+
       - name: UDS selftest
         # Exit-coded UDS round trip — the socket transport had unit tests
         # but no end-to-end smoke.

@@ -11,6 +11,14 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-12-01 — TCP TLS 경로도 엔드투엔드 스모크 없이 CI를 통과하고 있었다
+
+`Sandbox/Chat.TCP`는 평문 왕복(`--selftest`)만 있었고, `TcpTlsOptions`로 서버 인증서를 걸었을 때 실제 SslStream 핸드셰이크가 성립하는지는 유닛 테스트 밖에서 한 번도 실행되지 않았다(RUDP는 `--tls-selftest`가 있고, UDS는 직전 회차에 채웠다).
+
+추가: `--tls-selftest` — 자기서명 인증서를 만들고 클라이언트 `RemoteCertificateValidation`에서 **지문을 핀닝**해 TLS 왕복 3회, 검증 콜백이 0회면 "TLS was bypassed"로 exit 1. CI·릴리스 `verify` 스텝 추가.
+
+검증: 로컬 Windows에서 3/3 왕복 + 검증 콜백 1회, exit 0. 탐지력 실측 — 핀닝을 다른 지문으로 바꾸면 `tls-selftest: connect failed` + **exit 1**, 원복 후 exit 0. 구현 중 발견한 플랫폼 함정: `CertificateRequest.CreateSelfSigned`의 메모리 키는 Windows SChannel이 서버 인증에 거부한다("the platform does not support ephemeral keys") — 기존 TLS 테스트와 같이 PKCS#12 재임포트(`UserKeySet|PersistKeySet|Exportable`)으로 해결했고, 이 이유를 코드 주석에 남겼다.
+
 ## 2026-12-01 — UDS는 엔드투엔드 스모크 없이 CI를 통과하고 있었다
 
 `Sandbox/Chat.IPC`에는 네임드 파이프 왕복(`--selftest`)만 있었고, 3.0.0+ 전송인 UDS는 유닛 테스트로만 검증됐다 — `--tls-selftest`가 DTLS에 대해 메우던 것과 같은 구멍이 소켓 경로에 남아 있었다.

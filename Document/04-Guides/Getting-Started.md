@@ -215,6 +215,7 @@ bool ok = await connector.ConnectAsync("game.example.com", 32000, new TcpTranspo
 - 핸드셰이크 실패(인증서 거부·프로토콜 위반)와 `HandshakeTimeout`(기본 15초) 초과는 — 클라이언트는 **연결 실패(`false`)**, 서버는 **연결 폐기 후 수락 계속**(상한 슬롯도 회수). 세션·프레이밍은 그대로.
 - 개발용 자체 서명 인증서는 `RemoteCertificateValidation` 콜백에서 수용(지문 검사 권장) — **무조건 통과 콜백 금지(중간자 공격)**.
 - TLS 1.3 주의: 클라이언트가 인증서를 거부해도 서버 쪽 핸드셰이크는 완료돼 `Accepted`가 발생할 수 있다 — 수용 핸들러는 언제나처럼 채널(세션)을 소유·정리.
+- 실행 검증: `dotnet run --project Sandbox/Chat.TCP -- --tls-selftest`(자기서명 인증서를 지문으로 핀닝한 TLS 왕복 3회, 실패 시 exit 1), 평문 경로는 `--selftest`.
 - 상세 계약: [[../05-Decisions/0008-tcp-tls-sslstream|ADR 0008]] · [[Security|Security & Production Checklist]]
 
 ### RUDP 패킷 무결성 (CRC32c)
