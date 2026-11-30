@@ -10,9 +10,11 @@ public sealed class RudpTransportOptions
 {
     /// <summary>
     /// Transport TLS (DTLS 1.2) options. When set, the handshake completes over the reliable
-    /// channel after the connection is established, before the channel is delivered. The
-    /// server enables TLS when <see cref="RudpTlsOptions.ServerCertificate"/> is set; the
-    /// client when the options object itself is set. The default (<c>null</c>) is plaintext —
+    /// channel after the connection is established, before the channel is delivered. The client
+    /// enables TLS by setting the options object; the server does too, and
+    /// <c>RudpListener.Start</c> requires a usable <see cref="RudpTlsOptions.ServerCertificate"/>
+    /// (non-null, with its private key, unexpired) — a certificate-less TLS option is refused at
+    /// startup (fail-closed) instead of failing every connection later. The default (<c>null</c>) is plaintext —
     /// unchanged behavior. **Both ends must use the same setting** (wire-incompatible).
     /// Adds the BouncyCastle.Cryptography dependency; BC types never appear on the public surface.
     /// </summary>

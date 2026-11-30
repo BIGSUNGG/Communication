@@ -145,10 +145,11 @@ updated: 2026-11-30
 | `ConnectionKey` | 접속 요청 검증 키. 서버는 이 키와 일치하는 요청만 수락(`AcceptIfKey`), 클라이언트는 이 키로 접속. `null`·빈 문자열 거부. **기본 값은 공개 상수** — 2026-11-10부터 `Tls` 없이 이 기본 키로 시작하면 `RudpListener.Start()`가 거부한다(키 값은 예외 메시지에도 미노출) | `"DS_Communication.RUDP"` |
 | `IPv6` | IPv6 소켓도 함께 바인딩 | `false` |
 | `Crc32cEnabled` | 패킷 무결성 검사(CRC32c 레이어). 송신마다 체크섬(4바이트)을 붙이고 수신은 **위반 패킷을 프로토콜 처리 전 폐기** — IPv4 UDP 체크섬이 0일 수 있어 손상 패킷이 앱까지 스며드는 것을 막는다. 위변조 **검출**뿐 방지 아님(키 없는 CRC). **양단 같은 설정 필요**(와이어 비호환). 기밀성은 없음(평문 유지) | `false` |
-| `Tls` | 전송 TLS(DTLS 1.2, BouncyCastle). 설정 시 연결 확립 후 신뢰 채널 위에서 핸드셰이크 선행 완료 — 실패·`HandshakeTimeout`(기본 15초) 초과는 채널 폐기 + 슬롯 회수(수락 계속). 서버는 `ServerCertificate`(개인 키 포함 `X509Certificate2`), 클라는 `RemoteCertificateValidation`(핀닝, 권장) 또는 `TargetHost`(이름 일치 — 2.7.0부터 `AllowNameOnlyCertificateMatch=true` 옵트인 필요, 옵트인해도 유효기간 검사 강제) **필수** — 검증 수단이 없거나 옵트인 없는 이름 일치는 기본 거부(fail-closed). 16,381바이트 초과 메시지는 `ReliableOrdered`만 가능(내부 청킹·재조립, 상한 64MB), 그 외 방식 초과는 `ArgumentException`. **양단 같은 설정 필요**(와이어 비호환) — [[../05-Decisions/0009-rudp-tls-dtls | ADR 0009]] | `null`(평문) |
+| `Tls` | 전송 TLS(DTLS 1.2, BouncyCastle). 설정 시 연결 확립 후 신뢰 채널 위에서 핸드셰이크 선행 완료 — 실패·`HandshakeTimeout`(기본 15초) 초과는 채널 폐기 + 슬롯 회수(수락 계속). 서버는 `ServerCertificate`(개인 키 포함 `X509Certificate2`), 클라는 `RemoteCertificateValidation`(핀닝, 권장) 또는 `TargetHost`(이름 일치 — 2.7.0부터 `AllowNameOnlyCertificateMatch=true` 옵트인 필요, 옵트인해도 유효기간 검사 강제) **필수** — 검증 수단이 없거나 옵트인 없는 이름 일치는 기본 거부(fail-closed). **서버는 `Start`에서 인증서를 실제로 검증한다(2026-12-01, COM-ARCH-019)** — `ServerCertificate`가 `null`·개인 키 없음·만료면 `RudpListener.Start()`가 `InvalidOperationException`으로 거부하고 소켓을 열지 않는다(TCP `TcpListener.Start`·`RotateCertificate`와 같은 계약). 16,381바이트 초과 메시지는 `ReliableOrdered`만 가능(내부 청킹·재조립, 상한 64MB), 그 외 방식 초과는 `ArgumentException`. **양단 같은 설정 필요**(와이어 비호환) — [[../05-Decisions/0009-rudp-tls-dtls | ADR 0009]] | `null`(평문) |
 
 - **poll 간격은 옵션이 아니다** — 호스트당 전용 폴링 스레드 1개가 `PollEvents()`를 드레인한다(리스너 이벤트가 있으면 1ms, 접속이 있는 채로 100사이클≈100ms 연속 조용하면 5ms 상한, 접속이 하나도 없으면 15ms). 어떤 이벤트든 즉시 1ms로 복귀하며, 송신은 LiteNetLib 자체 업데이트/송신 스레드가 처리하므로 이 주기의 영향을 받지 않는다. 스레드 수는 접속 수와 무관하게 고정 — [[../05-Decisions/0007-rudp-three-way-split-and-polling|ADR 0007]].
 - **불안전 기본값 거부(2026-11-10, 공개 동작 변화)** — `RudpListener.Start()`는 **`Tls == null` 이고 `ConnectionKey`가 공개 기본값이며 `AllowInsecurePlaintextDefaults`가 `false`**일 때 `InvalidOperationException`으로 시작을 거부한다. 예외 메시지에 세 가지 탈출구(TLS 설정 / `ConnectionKey` 교체 / 플래그 설정)를 모두 명시한다. 기본 키로 시작하던 기존 코드는 업그레이드 즉시 실패한다(의도된 fail-closed).
+- **TLS는 Start에서 결정된다(2026-12-01, COM-ARCH-019)** — `Tls` 객체의 존재만으로는 TLS가 동작하지 않는다. 이전에는 `Tls`만 설정하면 `ServerCertificate`가 없어도 포트가 열렸고, 모든 피어가 연결별 핸드셰이크 태스크 안에서 조용히 끊겼다(운영자는 암호화 포트로 오인). 이제 인증서 `null`·개인 키 없음·만료는 `RudpListener.Start()`의 `InvalidOperationException`이고, 검사는 호스트·UDP 소켓 생성 **전에** 끝나므로 포트는 비어 있으며 같은 리스너 인스턴스로 올바른 설정 재기동이 가능하다.
 - **재조립 상한은 DTLS보다 앞선 계층에도 있다** — `MaxFragmentsCount`는 LiteNetLib 재조립, `MaxFrameLength`는 파이프라인 검사다. DTLS 봉투 재조립 상한은 `RudpTlsOptions.MaxReassembledMessageLength`(기본 4MB, 최대 64MB)로 공개되어 있고, 초과 시 fail-closed로 끊긴다 — `MaxFrameLength`를 올리면 이 값도 함께 올려야 한다.
 - `UnsyncedEvents`는 노출하지 않는다(기본 `false` 유지) — `true`면 수신 콜백이 소켓 스레드에서 실행되어 앱 코드가 한 번만 블럭해도 전체 접속의 수신이 멈춘다.
 - LiteNetLib 자체 keep-alive(`DisconnectTimeout`)와 앱 하트비트(ping 메시지)는 별개 — 앱이 조율. 라이브러리 하트비트 없음 ([[0003-connection-lifecycle-options]]).
@@ -175,6 +176,8 @@ updated: 2026-11-30
 | `MaxConnections` | 리스너 동시 수락 상한. 초과 수락 연결은 즉시 닫고 `Accepted` 통지 없이 수락 계속. 채널 Dispose 시 슬롯 회수. Windows 인스턴스 다중 수락 / Unix는 플랫폼이 파이프명당 1개로 제한(상한 강제의 주된 무대는 Windows). `0`·음수 거부 | `null` |
 
 플랫폼 노트: Unix에서 활성 연결이 파이프명을 점유하는 동안 리스너는 다음 인스턴스 생성을 50ms 백오프로 재시기한다(활성 연결 종료 시 자동 재개). `IpcListener.Stop()`은 수락 루프 종료까지 bounded(2초) 대기 후 반환한다.
+
+**이름 선점 잠금(2026-12-01, COM-SEC-004)** — `IpcListener.Start()`는 `%TEMP%` 아래 `ds-communication-ipc/<user-token>/<pipe-token>.lock`을 `FileShare.None`으로 잡아 같은 이름의 두 서버를 막는다. Unix에서는 공유 `/tmp`(1777)에서 다른 계정이 잠금 파일을 미리 만들어 두고 `Start`를 영구히 실패시키는 로컬 DoS를 막기 위해 **디렉터리 0700·잠금 파일 0600**을 적용하고, 적용에 실패하면(다른 계정 소유·불변) `InvalidOperationException`으로 기동을 거부한다(fail-closed). 이미 선점된 이름은 "already served by another listener" 예외로 드러난다. Windows `%TEMP%`는 사용자별이라 동작 변화가 없다. 이 잠금은 이름 독점만 보장하며 인증이 아니다 — 신뢰 경계는 여전히 앱 핸드셰이크다([[../04-Guides/Security|Security]]).
 
 ## IpcListenerOptions (IPC, 신규 2026-11-10)
 

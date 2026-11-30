@@ -557,7 +557,11 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         RudpMessageChannel channel = new(this, peer, ownsHost: !_isServer);
         _channels[peer.Id] = channel;
 
-        if (_tls is not null)
+        // A Tls object alone is not "TLS on": the server path needs an actual certificate, or the
+        // channel would be delivered in plaintext while the operator believes it is encrypted
+        // (COM-ARCH-019). RudpListener.Start rejects that configuration before binding; this check
+        // keeps the accept path itself from treating a certificate-less server as TLS-enabled.
+        if (_tls is not null && (!_isServer || _tls.ServerCertificate is not null))
         {
             StartTlsHandshake(channel); // running the handshake on the polling thread would stall the whole event drain — dedicated task
             return;

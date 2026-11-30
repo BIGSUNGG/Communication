@@ -61,7 +61,14 @@ internal static class UdsPath
     /// Windows AF_UNIX has no socket file permission, so the call is a no-op there — the listener refuses to
     /// start on Windows instead, because only the parent directory's ACL bounds who can connect (COM-SEC-003).
     /// </summary>
-    public static void SetPermissions(string path, int mode)
+    public static void SetPermissions(string path, int mode) => SetMode(path, mode);
+
+    /// <summary>
+    /// Applies a POSIX mode to a file or directory (Unix only; no-op on Windows). Fails closed: when
+    /// the mode cannot be applied the caller must not silently keep the umask-derived default.
+    /// </summary>
+    /// <exception cref="IOException">The <c>chmod</c> call failed (message carries errno).</exception>
+    public static void SetMode(string path, int mode)
     {
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
@@ -72,7 +79,7 @@ internal static class UdsPath
         {
             int errno = Marshal.GetLastWin32Error();
             throw new IOException(
-                $"chmod of the unix-domain socket '{path}' to mode 0{Convert.ToString(mode, 8)} failed (errno {errno}).");
+                $"chmod of '{path}' to mode 0{Convert.ToString(mode, 8)} failed (errno {errno}).");
         }
     }
 

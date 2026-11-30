@@ -29,6 +29,8 @@ updated: 2026-12-01
 
 **다음 릴리스 3.4.0(2026-12-01)** — 8개 패키지 `csproj`의 `<Version>`이 3.4.0으로 올라갔고 **아직 게시하지 않았다**. 위 표의 버전은 마지막 게시분(3.3.1)이다. 3.4.0의 사유: 새 공개 멤버(`UdsListenerOptions.AllowAnyLocalUser`) + `SendOptions.Priority`/`Category`의 `init` 전용 전환(대입하던 소스는 컴파일 실패) + Windows UDS 기동 조건 변경.
 
+**3.4.1(2026-12-01, 미게시)** — 최종2 감사 2건. `RudpListener.Start`가 서버 인증서를 실제로 검증(null·개인 키 없음·만료 → `InvalidOperationException`, 소켓 생성 전)하고, Unix에서 `IpcListener`의 이름 잠금 디렉터리·파일을 0700/0600으로 제한한다(적용 실패 시 기동 거부). 공개 API 시그니처는 그대로이므로 패치 — 다만 기동 거부 조건이 늘어나 `Tls`에 인증서를 빠뜨린 서버는 이제 시작하지 않는다.
+
 
 ## 역할
 

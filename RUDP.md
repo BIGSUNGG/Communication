@@ -166,7 +166,7 @@ await connector.ConnectAsync(host, port, options);
 | `Crc32cEnabled` | `false` | CRC32c checksum (4 bytes) per packet; violating packets are discarded before protocol processing. **Both ends must use the same setting** (wire-incompatible). Detection only — an unkeyed CRC is not protection against an active attacker. |
 | `ConnectTimeout` | `null` | Client-side ceiling (ms) on the connect attempt (LiteNetLib's own retry budget is ~5 s fixed). `null` keeps that default. No effect on the server. |
 | `MaxConcurrentHandshakes` | `null` (`ProcessorCount × 2`) | Cap on DTLS handshakes running at the same time. Each blocks for up to `RudpTlsOptions.HandshakeTimeout` (15 s by default), so an uncapped connect flood starves every other session. A handshake finding no free permit is rejected immediately — the peer is disconnected, no queue forms, and the client sees `ConnectAsync` fail; admitted handshakes still get the timeout. Only meaningful with `Tls`; `0`/negative rejected. |
-| `Tls` | `null` | DTLS 1.2 options (`RudpTlsOptions`). Handshake runs after the LiteNetLib key handshake, before the channel is delivered. **Both ends must use the same setting.** |
+| `Tls` | `null` | DTLS 1.2 options (`RudpTlsOptions`). Handshake runs after the LiteNetLib key handshake, before the channel is delivered. **Both ends must use the same setting.** On the server, `RudpListener.Start` validates the certificate before the UDP socket is bound (3.4.1). |
 
 ## Security: CRC32c, connection key, and DTLS
 
@@ -199,7 +199,7 @@ await connector.ConnectAsync(host, port, new RudpTransportOptions
 
 | Option | Default | Side | Semantics |
 | --- | --- | --- | --- |
-| `ServerCertificate` | `null` | listener | `X509Certificate2?` with private key required. Handshake failures/timeouts dispose the channel and reclaim the slot; accepting continues. |
+| `ServerCertificate` | `null` | listener | `X509Certificate2?` with private key required. `RudpListener.Start` throws `InvalidOperationException` for a null certificate, one without its private key, or one past `NotAfter` — checked before the host/socket exists, so a refused start leaves the port free and can be retried (3.4.1, COM-ARCH-019). Handshake failures/timeouts dispose the channel and reclaim the slot; accepting continues. |
 | `TargetHost` | `null` | client | SAN(dNSName)/CN case-insensitive name match. Empty string throws `ArgumentException`. **2.7.0+**: accepted only with `AllowNameOnlyCertificateMatch = true` (name-only matching cannot stop a self-signed MITM); the certificate validity period is enforced either way. |
 | `AllowNameOnlyCertificateMatch` | `false` | client | Opt-in to accept `TargetHost` name-only matching. `false` = rejected by default (fail-closed). Validity period (NotBefore/NotAfter) is still enforced when opted in. Prefer pinning in production. |
 | `RemoteCertificateValidation` | `null` | client | `RudpRemoteCertificateValidation?` receives the server certificate DER and returns `true` to continue. **Fail-closed**: with neither this nor `TargetHost` set, the server certificate is rejected by default. Never return `true` unconditionally. |

@@ -69,7 +69,7 @@ await session.SendAsync(position, RudpSendOptions.Unreliable);      // frequent 
 | Member | Contract |
 | --- | --- |
 | `RudpListener(IPAddress address, int port)` | bind target; port 0 = OS-assigned |
-| `Start(RudpTransportOptions? options = null)` | starts the internal host + its polling thread; `InvalidOperationException` if already started; **bind failure** (port in use) → `InvalidOperationException`; **insecure defaults refused** (2026-11-10): `Tls == null` + default `ConnectionKey` + `AllowInsecurePlaintextDefaults == false` → `InvalidOperationException` naming the three escape hatches |
+| `Start(RudpTransportOptions? options = null)` | starts the internal host + its polling thread; `InvalidOperationException` if already started; **bind failure** (port in use) → `InvalidOperationException`; **insecure defaults refused** (2026-11-10): `Tls == null` + default `ConnectionKey` + `AllowInsecurePlaintextDefaults == false` → `InvalidOperationException` naming the three escape hatches; **unusable TLS certificate refused** (3.4.1): `Tls` set but `ServerCertificate` is null, has no private key, or is past `NotAfter` → `InvalidOperationException` **before** the UDP socket exists (the port stays free and the same listener can be retried) |
 | `event Accepted` → `Action<IMessageChannel>?` | fires per accepted peer. Latest-subscriber semantics like TCP. **Create the `RudpSession` synchronously in the callback** |
 | `LocalPort` → `int` | real port (0 until started) |
 | `ActiveConnectionCount` → `int` | current connections (basis for `MaxConnections`) |
@@ -139,7 +139,7 @@ Handshake runs over the established UDP channel before the `IMessageChannel` is 
 
 | Option | Effect |
 | --- | --- |
-| `ServerCertificate` | server-only; `X509Certificate2` **with private key**, RSA-2048+ or ECDSA P-256. A non-RSA/ECDSA key fails every handshake (internal `NotSupportedException`) |
+| `ServerCertificate` | server-only; `X509Certificate2` **with private key**, RSA-2048+ or ECDSA P-256. A non-RSA/ECDSA key fails every handshake (internal `NotSupportedException`). Since 3.4.1 `RudpListener.Start` checks it first: null → `InvalidOperationException`, no private key → `InvalidOperationException`, expired (`NotAfter` in the past) → `InvalidOperationException` |
 | `RemoteCertificateValidation` | client-only; `delegate bool RudpRemoteCertificateValidation(byte[] serverCertificateDer)`. **Unset with no `TargetHost` validation → every connection refused (fail-closed)**; set either this (pinning, recommended) or `TargetHost` name matching. Pinning helper: `RudpTlsOptions.GetSha256Fingerprint(der)` (hex, colon-separated) compared to a known value |
 | `TargetHost` | client-only; SAN/CN name match. Name-only matching requires `AllowNameOnlyCertificateMatch = true` (opt-in since 2.7.0; certificate expiry checks stay enforced even when opted in) |
 | `HandshakeTimeout` | default 15000 ms — slowloris defense |
@@ -218,7 +218,7 @@ session.Disconnected += (_, e) =>
 | `ArgumentException` | option setters | empty `ConnectionKey` |
 | `SendRejectedException` | `SendAsync` on a saturated peer | `RudpTransportOptions.MaxPendingReliablePackets` reached — that message is isolated (`SendFailed`), **the session stays connected**; catch it per message |
 | `ArgumentOutOfRangeException` | option setters | non-positive `DisconnectTimeout`; `MaxConnections`/`MaxConnectionsPerIp`/`MaxPendingReliablePackets`/`MaxFragmentsCount`/`MaxConcurrentHandshakes` at `0` or below |
-| `InvalidOperationException` | `RudpListener.Start` | already started; **bind failure** (port in use); **insecure plaintext defaults** (no `Tls` + default `ConnectionKey` + `AllowInsecurePlaintextDefaults = false`) |
+| `InvalidOperationException` | `RudpListener.Start` | already started; **bind failure** (port in use); **insecure plaintext defaults** (no `Tls` + default `ConnectionKey` + `AllowInsecurePlaintextDefaults = false`); **unusable TLS certificate** (`ServerCertificate` null / no private key / expired — 3.4.1, thrown before binding) |
 
 (Shared-layer throws apply unchanged — see `communication-shared`.)
 
