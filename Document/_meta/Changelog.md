@@ -11,6 +11,12 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-12-01 — 패키지 참조 페이지가 3.0.0에서 멈춰 있었다
+
+`Document/03-Reference/Packages.md`의 상태 열은 8개 행 모두 "**3.0.0**(2.9.4까지 배포)"였고 열 이름은 "TFM (목표)"였다. 실제 `Source/*/*.csproj`의 `<Version>`은 8개 전부 **3.3.1**(2026-12-01 확인)이고, 저장소 태그도 `v3.3.1`·`tcp/v3.3.1`·`rudp/v3.3.1`까지 있다. IPC.Stream 행은 "3.0.0 · 게시 보류"라 적혀 있었으나 최신 `ipc/*` 태그는 `ipc/v2.8.0`이다. 이 페이지를 보는 사람은 3.1~3.3의 QoS·압축·스트리밍·레이트 리밋/브레이커가 게시됐는지 알 수 없었다.
+
+정정: 열을 "버전 · 게시"로 바꿔 8행을 3.3.1로 맞추고, 게시 여부는 태그 근거로 적었다(`v3.3.1`/`tcp/v3.3.1`/`rudp/v3.3.1` 게시됨, IPC.Stream은 최신 태그가 `ipc/v2.8.0`이라 3.x 미게시). "TFM (목표)"를 "TFM"으로 고쳤다 — `Source/Directory.Build.props:3`이 실제 `netstandard2.1`이다. 표 아래에 버전·게시 열의 근거(8개 csproj·`git tag`)를 한 줄로 남겼다. 셀 안의 위키링크 별칭(`|`)이 표 열을 깨던 것도 링크 형식을 바꿔 정리했다.
+
 ## 2026-12-01 — 코드 구조 지도에 최근 한 달에 생긴 폴더가 없었다
 
 `Document/02-Architecture/Code-Structure.md`의 "Shared 내부 (실제)" 트리는 `Sessions`·`Messages`·`Channels`·`Framing`·`Connection`·`Threading`까지만 나열하고 있었고(`updated: 2026-10-01`), 2026-11-29~30에 추가된 `Reconnect/`(`ReconnectPolicy`·`ReconnectingConnector`·`ReconnectState`·`CircuitBreakerPolicy`·`CircuitBreaker`)·`Streaming/`(`StreamOptions`·`StreamFrame`·`StreamMultiplexer`·`StreamHandle`·`IStreamHandle`·`StreamAbortReason`)·`Observability/`(`CommunicationMetrics`)와 `Messages/`의 신규 파일(`ReceiveRateLimitOptions`·`ReceiveRateLimiter`·`SendRejectedException`·`SendFailureEventArgs`)이 빠져 있었다. 코드를 처음 보는 사람·에이전트가 재접속·스트리밍·계측 구현의 위치를 이 지도에서 찾을 수 없는 상태였다.

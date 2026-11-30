@@ -3,23 +3,25 @@ project: DS_Communication
 type: reference
 status: draft
 tags: [reference, packages]
-updated: 2026-11-29
+updated: 2026-12-01
 ---
 
 # Packages
 
-| 패키지 | TFM (목표) | 의존 | 상태 |
+| 패키지 | TFM | 의존 | 버전 · 게시 |
 | -------- | ------------ | ------ | ------ |
-| `Communication.Shared` | netstandard2.1 | (없음) | 구현 완료 — 테스트 포함, **3.0.0**(2.9.4까지 배포) |
-| `Communication.Network.TCP.Shared` | netstandard2.1 | Shared | 구현 완료 — **3.0.0**(2.9.4까지 배포) — 상호 TLS·인증서 회전 추가 |
-| `Communication.Network.TCP.Server` | netstandard2.1 | TCP.Shared | 구현 완료 — **3.0.0**(2.9.4까지 배포) — `RotateCertificate`·`RequireClientCertificate` |
-| `Communication.Network.TCP.Client` | netstandard2.1 | TCP.Shared | 구현 완료 — **3.0.0**(2.9.4까지 배포) — 클라이언트 인증서 제시 |
-| `Communication.Network.RUDP.Shared` | netstandard2.1 | Shared + **LiteNetLib 2.1.4** + **BouncyCastle.Cryptography 2.7.0**(TLS 옵션) | 구현 완료 — 테스트 포함, **3.0.0**(2.9.4까지 배포) |
-| `Communication.Network.RUDP.Server` | netstandard2.1 | RUDP.Shared | 구현 완료 — **3.0.0**(2.9.4까지 배포) |
-| `Communication.Network.RUDP.Client` | netstandard2.1 | RUDP.Shared | 구현 완료 — **3.0.0**(2.9.4까지 배포) |
+| `Communication.Shared` | netstandard2.1 | (없음) | 3.3.1 — 게시됨(`v3.3.1`), 테스트 포함 |
+| `Communication.Network.TCP.Shared` | netstandard2.1 | Shared | 3.3.1 — 게시됨(`tcp/v3.3.1`) · 상호 TLS·인증서 회전(3.0.0+) |
+| `Communication.Network.TCP.Server` | netstandard2.1 | TCP.Shared | 3.3.1 — 게시됨(`tcp/v3.3.1`) · `RotateCertificate`·`RequireClientCertificate` |
+| `Communication.Network.TCP.Client` | netstandard2.1 | TCP.Shared | 3.3.1 — 게시됨(`tcp/v3.3.1`) · 클라이언트 인증서 제시 |
+| `Communication.Network.RUDP.Shared` | netstandard2.1 | Shared + **LiteNetLib 2.1.4** + **BouncyCastle.Cryptography 2.7.0**(TLS 옵션) | 3.3.1 — 게시됨(`rudp/v3.3.1`), 테스트 포함 |
+| `Communication.Network.RUDP.Server` | netstandard2.1 | RUDP.Shared | 3.3.1 — 게시됨(`rudp/v3.3.1`) |
+| `Communication.Network.RUDP.Client` | netstandard2.1 | RUDP.Shared | 3.3.1 — 게시됨(`rudp/v3.3.1`) |
 | `Communication.Network.TCP_IOCP` | netstandard2.1 | Shared | 미착수 |
-| `Communication.IPC.Stream` | netstandard2.1 | Shared | 구현 완료 — 테스트 포함, **3.0.0 · 게시 보류**(nuget.org 키 스코프 이슈 — 좌표사 별도 처리, `ipc/v*` 태그로 배포. Named Pipe + **UDS**(3.0.0): [[../05-Decisions/0013-ipc-stream-named-pipe | ADR 0013]], [[../05-Decisions/0015-uds-transport-and-mtls-rotation | ADR 0015]]) |
+| `Communication.IPC.Stream` | netstandard2.1 | Shared | 3.3.1 — **nuget.org 미게시**(최신 태그 `ipc/v2.8.0`, 키 스코프 이슈) · Named Pipe + UDS: [[../05-Decisions/0013-ipc-stream-named-pipe]] (ADR 0013), [[../05-Decisions/0015-uds-transport-and-mtls-rotation]] (ADR 0015) |
 | `Communication.IPC.SharedMemory` | netstandard2.1 | Shared | 후속 |
+
+버전 열은 8개 `Source/*/*.csproj`의 `<Version>`(2026-12-01 확인), 게시 열은 저장소 태그 기준이다(태그 존재 = `nuget-publish.yml` 게시 관문 통과). 게시 버전을 확인하려면 `git tag --list 'v*' 'tcp/*' 'rudp/*' 'ipc/*'`로 본다.
 
 구현 순서: [[../02-Architecture/Implementation-Roadmap|Implementation-Roadmap]]. RUDP 인터림: [[0005-rudp-litenetlib-interim]], RUDP 구성·스레딩: [[0007-rudp-three-way-split-and-polling]].
 
