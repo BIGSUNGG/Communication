@@ -33,11 +33,13 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 `RudpListener.Accepted`는 수락마다 최신 구독자를 읽고(`RudpListener.cs:86-96`), 구독자가 없으면 그 채널을 즉시 `Dispose()`한 뒤 계속 수락한다. 그래서 `Start` **이후**에 구독해도 다음 피어는 정상 전달된다 — `Document/03-Reference/Public-API.md:31`이 그렇게 약속한다. 그런데 이 문장을 지나는 테스트가 `Test/`에 0건이었다: 구독 시점이 생성자나 첫 연결로 굳어도 어떤 테스트도 실패하지 않고, 앱은 "연결은 되는데 곧바로 끊긴다"는 증상만 본다.
 
-추가: `Test/Communication.Tests/RudpAcceptedSubscriberTests.cs` — 구독자 없이 수락된 피어 뒤에 `Accepted`를 구독하고, 다음 피어가 그 구독자에게 전달되는지 고정. 변이(`Action<IMessageChannel>? accepted = Accepted;` → `= null`)에서 `Assert.Equal(1, accepted.Count)`가 실패하는 것을 확인했다.
+추가: `Test/Communication.Tests/RudpAcceptedSubscriberTests.cs` — `Start` 이후에 `Accepted`를 구독하고, 그 다음에 연결한 피어가 그 구독자에게 전달되는지 고정. 변이(`Action<IMessageChannel>? accepted = Accepted;` → `= null`)에서 단정이 `accepted=0, listenerActive=0, clientConnected=True`로 실패하는 것을 확인했다.
 
 폐기한 설계: "구독자 없는 수락이 연결 슬롯을 잡지 않는다"를 `ActiveConnectionCount == 0`으로 재려던 첫 테스트는 채널 dispose를 지우는 변이에서도 통과했다 — 보호하려는 동작이 아니라 부수 현상(다른 경로로 곧 끊김)을 재고 있었으므로 버리고, 실제 계약만 남겼다. 구독자 없는 수락의 즉시 폐기 자체는 코드 근거(위 두 줄)이며 별도 변이로 측정하지는 않았다.
 
-검증: 전체 400/400, 새 테스트 246ms, 변이 1종 검출.
+두 번째로 폐기한 설계: "구독 전에 도착한 피어"를 먼저 만들어 두고 구독 후 다음 피어만 받는지 보려 했으나, 클라이언트의 `ConnectAsync`는 리스너의 accept 콜백(`RudpListener.cs:86-96`)보다 **먼저** 반환한다 — 서버가 그 피어를 처리하는 시점을 테스트가 정할 수 없어 선행 피어가 늦게 구독한 핸들러로 전달됐고, 전체 스위트에서 `accepted=2`로 간헐 실패했다. 외부에서 관측 가능한 계약만 남기고 선행 피어 단계를 제거했다.
+
+검증: 전체 401/401(3회 중 2회 연속, 나머지 1회는 무관한 기존 테스트 `RudpLoopbackTests.HostileStalledHandshake_ReturnsSlotAfterTimeout` 실패), 새 테스트 228ms, 변이 1종 검출.
 
 ## 2026-11-30 — 주소별 연결 상한(R4)이 무방비였다 — 문서도 "없다"고 적혀 있었다
 
