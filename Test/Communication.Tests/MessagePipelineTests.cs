@@ -691,6 +691,32 @@ public class MessagePipelineTests
     }
 
     [Fact]
+    public async Task IdleTimeout_SilentConnection_DisconnectsWithTimeoutReason()
+    {
+        // Opt-in silent-connection reaping: the public contract is a Timeout disconnect the app
+        // observes through the single Disconnected event, not a silent stall.
+        var channel = new FakeByteChannel();
+        var handler = new RecordingHandler();
+        var options = new MessageQueueOptions { IdleTimeout = TimeSpan.FromMilliseconds(150) };
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler, options);
+
+        DisconnectReason? reason = null;
+        Exception? error = null;
+        pipeline.Disconnected += (r, e) =>
+        {
+            reason = r;
+            error = e;
+        };
+        pipeline.Start();
+
+        await WaitUntilAsync(() => reason != null, TimeSpan.FromSeconds(3));
+
+        Assert.Equal(DisconnectReason.Timeout, reason);
+        Assert.NotNull(error);
+        Assert.Empty(handler.Messages);
+    }
+
+    [Fact]
     public async Task DripFeed_SlowBytes_DisconnectsWithTimeoutReason()
     {
         // Even a drip feed (bytes trickling in forever) disconnects if the frame does not

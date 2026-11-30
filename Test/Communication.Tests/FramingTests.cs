@@ -257,6 +257,45 @@ public class FramingTests
     }
 
     [Fact]
+    public async Task IdleTimeout_SilentConnection_ThrowsTimeout()
+    {
+        // The idle deadline reaps a connection that never sends a byte — the counterpart of
+        // FrameTimeout, which only measures a frame already in progress.
+        var channel = new FakeByteChannel();
+        using var reader = new LengthPrefixFrameReader(
+            channel,
+            frameTimeout: TimeSpan.FromSeconds(30),
+            idleTimeout: TimeSpan.FromMilliseconds(150));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => reader.ReadFrameAsync().AsTask());
+    }
+
+    [Fact]
+    public async Task IdleTimeout_PartialFrame_KeepsTheFrameDeadline()
+    {
+        // Once a frame is in progress the strict idle deadline must step aside; otherwise a
+        // legitimately slow sender inside its frame budget is dropped by the wrong deadline.
+        var channel = new FakeByteChannel();
+        byte[] header = new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(header, 5);
+        channel.Feed(header);
+        channel.Feed(new byte[] { (byte)'h' });
+
+        using var reader = new LengthPrefixFrameReader(
+            channel,
+            frameTimeout: TimeSpan.FromSeconds(30),
+            idleTimeout: TimeSpan.FromMilliseconds(150));
+        Task<ReadOnlyMemory<byte>> pending = reader.ReadFrameAsync().AsTask();
+
+        await Task.Delay(400); // well past the idle deadline
+        Assert.False(pending.IsCompleted);
+
+        channel.Feed("ello"u8.ToArray());
+        ReadOnlyMemory<byte> frame = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("hello"u8.ToArray(), frame.ToArray());
+    }
+
+    [Fact]
     public async Task FrameTimeoutDisabled_PartialFrame_EndsOnlyOnStreamClose()
     {
         // Disabled (null) — a partial frame is held indefinitely; ending happens only via stream close.

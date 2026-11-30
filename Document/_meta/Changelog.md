@@ -10,6 +10,14 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — IdleTimeout 계약 테스트 (문서화된 옵션의 공백 폐쇄)
+
+`MessageQueueOptions.IdleTimeout`(2026-11-10 도입, `Document/03-Reference/Configuration.md:24`)은 문서상 "절대 침묵 마감"이며 `DisconnectReason.Timeout`으로 단절하는 옵트인 기능인데, 저장소 어디에도 이 이름을 참조하는 테스트가 없었다 — 두 마감(`FrameTimeout`/`IdleTimeout`) 전환 로직은 회귀가 나도 스위트가 조용했다.
+
+추가한 테스트 3건: ①`FramingTests.IdleTimeout_SilentConnection_ThrowsTimeout` — 무음 연결이 `TimeoutException`으로 끝난다 ②`FramingTests.IdleTimeout_PartialFrame_KeepsTheFrameDeadline` — 프레임 진행 중에는 엄격한 유휴 마감이 물러나고 프레임 예산이 적용된다(정당하게 느린 송신자를 잘못된 마감으로 끊지 않는다) ③`MessagePipelineTests.IdleTimeout_SilentConnection_DisconnectsWithTimeoutReason` — 앱이 보는 계약은 `Disconnected(Timeout)` + non-null 예외이며 메시지는 전달되지 않는다.
+
+탐지력 실측(이산 스냅샷 변이): 마감 선택을 `_idleTimeout ?? _frameTimeout`로 뒤집으면 ②만 `Assert.False` 실패, 파이프라인의 `TimeoutException` 매핑을 `Error`로 바꾸면 ③만 값 불일치 실패. 게이트: build 경고 0/오류 0, 전체 `395/395`, `IdleTimeout` 필터 3/3, 실측 `--tls-selftest`(DTLS·핀닝·전 방식 왕복) 통과. 코드 변경 없음(테스트만).
+
 ## 2026-11-30 — 상용 투입 판단 문서의 관측성 잔여 정정 (R11 부분)
 
 R11("관측성 Trace뿐 — 메트릭·카운터 없음")은 사실과 다르다. `Source/Communication.Shared/Observability/CommunicationMetrics.cs`가 `Meter("Communication")`으로 계측 20종(`CreateCounter|CreateUpDownCounter|CreateHistogram` 20곳)을 노출하고, 이름·태그가 계약으로 문서화돼 있다([[../03-Reference/Observability|Observability]], 도입 `60662f8 feat(COM)-F01`). 미구독이면 태그·`TagList` 할당도 없고(`Instrument.Enabled` 선검사), 코드 레벨 집계도 있다(`Session.SentCount`/`ReceivedCount`/`DroppedCount`/`PendingMessages`/`PendingBytes` → `MessagePipeline`, `Source/Communication.Shared/Sessions/Session.cs:48-63`).
