@@ -8,6 +8,15 @@ public sealed class MessageQueueOptions
     /// <summary>Default <see cref="MaxFrameLength"/> (4MB) — also the basis for transport-level reassembly bounds.</summary>
     public const int DefaultMaxFrameLength = 4 * 1024 * 1024;
 
+    /// <summary>
+    /// Largest value <see cref="FrameTimeout"/> and <see cref="IdleTimeout"/> accept (≈49.7 days).
+    /// Both are armed through <see cref="System.Threading.CancellationTokenSource.CancelAfter(TimeSpan)"/>,
+    /// whose timer takes a <see cref="uint"/> millisecond count — anything above
+    /// <c>uint.MaxValue - 1</c> ms throws <see cref="ArgumentOutOfRangeException"/> on the first frame
+    /// and drops every connection.
+    /// </summary>
+    public static TimeSpan MaxTimeoutLimit { get; } = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
     private int _maxPendingMessages = 10_000;
     private int _coalesceLimitBytes = 64 * 1024;
     private TimeSpan? _frameTimeout = TimeSpan.FromSeconds(30);
@@ -92,14 +101,21 @@ public sealed class MessageQueueOptions
     /// first byte of a frame arrives**; if the frame does not complete within this time, the
     /// session is disconnected (<c>DisconnectReason.Timeout</c>). A fully idle connection that
     /// receives no bytes at all is not subject to it (keep-alive is the app's responsibility).
-    /// <c>null</c> or <see cref="TimeSpan.Zero"/> disables it. Default: 30 seconds.
+    /// <c>null</c> or <see cref="TimeSpan.Zero"/> disables it. Default: 30 seconds. Cannot exceed
+    /// <see cref="MaxTimeoutLimit"/> (≈49.7 days).
     /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is negative or above <see cref="MaxTimeoutLimit"/>.</exception>
     public TimeSpan? FrameTimeout
     {
         get => _frameTimeout;
         set
         {
-            if (value < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(value));
+            if (value < TimeSpan.Zero || value > MaxTimeoutLimit)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(value), value, $"The frame timeout must be between zero and MaxTimeoutLimit ({MaxTimeoutLimit}).");
+            }
+
             _frameTimeout = value;
         }
     }
@@ -132,13 +148,20 @@ public sealed class MessageQueueOptions
     /// without application heartbeats. <c>null</c> or <see cref="TimeSpan.Zero"/> disables it.
     /// Default: <c>null</c> (opt-in) because a legitimately idle session (login screen, paused client)
     /// must not be dropped by the library — enable it together with an application heartbeat.
+    /// Cannot exceed <see cref="MaxTimeoutLimit"/> (≈49.7 days).
     /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is negative or above <see cref="MaxTimeoutLimit"/>.</exception>
     public TimeSpan? IdleTimeout
     {
         get => _idleTimeout;
         set
         {
-            if (value < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(value));
+            if (value < TimeSpan.Zero || value > MaxTimeoutLimit)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(value), value, $"The idle timeout must be between zero and MaxTimeoutLimit ({MaxTimeoutLimit}).");
+            }
+
             _idleTimeout = value;
         }
     }

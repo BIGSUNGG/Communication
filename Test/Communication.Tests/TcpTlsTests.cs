@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Security;
+using System.Reflection;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
@@ -365,6 +366,62 @@ public class TcpTlsTests
 
         await Task.Delay(500); // slack to observe a late Accepted
         Assert.Equal(0, acceptedCount); // before the fix, a late HandOff would make this 1
+    }
+
+    /// <summary>
+    /// Stop() clears the active certificate before it closes the OS listener, so an accept loop that
+    /// already captured the TLS options must not fall through to the plaintext branch in that window
+    /// (COM-SEC-005). The state is reproduced deterministically: the field Stop() nulls is cleared
+    /// while the listener keeps running, then a plain TCP client connects. Before the fix this raised
+    /// Accepted with a plaintext channel; now the client is closed without a hand-off.
+    /// </summary>
+    [Fact]
+    public async Task Tls_ActiveCertificateMissing_ClosesInsteadOfPlaintextHandOff()
+    {
+        using X509Certificate2 certificate = CreateTestCertificate();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        int acceptedCount = 0;
+        IByteChannel? accepted = null;
+        listener.Accepted += channel =>
+        {
+            acceptedCount++;
+            accepted = channel;
+        };
+        listener.Start(new TcpTransportOptions
+        {
+            Tls = new TcpTlsOptions { ServerCertificate = certificate },
+        });
+        int port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+
+        FieldInfo? activeCertificate = typeof(TcpListener).GetField(
+            "_activeServerCertificate", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(activeCertificate);
+        activeCertificate!.SetValue(listener, null); // the exact state Stop() publishes
+
+        try
+        {
+            using RawTcpClient raw = new();
+            await raw.ConnectAsync(IPAddress.Loopback, port);
+
+            // The server must close the connection. A plaintext hand-off keeps it open for the
+            // subscriber, so this read would time out instead of completing.
+            int bytesRead;
+            try
+            {
+                bytesRead = await raw.GetStream().ReadAsync(new byte[1], 0, 1).WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (IOException)
+            {
+                bytesRead = 0; // a reset instead of a FIN is still a close
+            }
+
+            Assert.Equal(0, bytesRead);
+            Assert.Equal(0, acceptedCount); // before the fix, the plaintext channel reached Accepted (1)
+        }
+        finally
+        {
+            accepted?.Dispose();
+        }
     }
 
     /// <summary>

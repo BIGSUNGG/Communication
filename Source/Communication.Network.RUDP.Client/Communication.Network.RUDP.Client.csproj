@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <PackageId>Communication.Network.RUDP.Client</PackageId>
-    <Version>3.4.1</Version>
+    <Version>3.4.2</Version>
     <Authors>BIGSUNGG</Authors>
     <Description>Reliable-UDP client for DS_Communication: RudpConnector connects to a server and exposes a channel for application-owned sessions. Pairs with Communication.Network.RUDP.Shared/Server. Targets .NET Standard 2.1 — runs on modern .NET and Unity.</Description>
     <RepositoryUrl>https://github.com/BIGSUNGG/DS_Communication.git</RepositoryUrl>

@@ -114,6 +114,25 @@ public class OptionsValidationTests
         => Assert.Throws<ArgumentOutOfRangeException>(
             () => new MessageQueueOptions { FrameTimeout = TimeSpan.FromTicks(ticks) });
 
+    /// <summary>
+    /// CancelAfter (and Timer) take a uint millisecond count: a timeout above ~49.7 days throws on the
+    /// first frame and drops every connection, so it is rejected at set time instead (COM-ARCH-024).
+    /// </summary>
+    [Fact]
+    public void MessageQueueOptions_Timeouts_RejectAboveTheTimerLimit()
+    {
+        Assert.Equal(
+            MessageQueueOptions.MaxTimeoutLimit,
+            new MessageQueueOptions { FrameTimeout = MessageQueueOptions.MaxTimeoutLimit }.FrameTimeout);
+        Assert.Equal(
+            MessageQueueOptions.MaxTimeoutLimit,
+            new MessageQueueOptions { IdleTimeout = MessageQueueOptions.MaxTimeoutLimit }.IdleTimeout);
+
+        TimeSpan above = MessageQueueOptions.MaxTimeoutLimit + TimeSpan.FromMilliseconds(1);
+        Assert.Throws<ArgumentOutOfRangeException>(() => new MessageQueueOptions { FrameTimeout = above });
+        Assert.Throws<ArgumentOutOfRangeException>(() => new MessageQueueOptions { IdleTimeout = above });
+    }
+
     [Fact]
     public void MessageQueueOptions_MaxFrameLength_RejectsOutOfRange()
     {

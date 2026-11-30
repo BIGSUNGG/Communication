@@ -130,6 +130,33 @@ public class MessageQueueCompressionTests
         Assert.NotEqual(0, BinaryPrimitives.ReadInt32LittleEndian(loop.Left.Writes[0]) & LengthPrefixFramer.CompressedFlag);
     }
 
+    /// <summary>
+    /// A "practically unlimited" byte budget (above int.MaxValue) must not wrap AvailableBytes negative:
+    /// the decompression cap then refuses every compressed frame as a rate-limit drop (COM-ARCH-025).
+    /// </summary>
+    [Fact]
+    public async Task HugeByteBurst_StillDecompressesFrames()
+    {
+        Loopback loop = new();
+        MessageQueueOptions options = new()
+        {
+            CompressionEnabled = true,
+            ReceiveRateLimit = new ReceiveRateLimitOptions { BytesPerSecond = long.MaxValue, ByteBurst = long.MaxValue },
+        };
+        RecordingHandler received = new();
+        using MessagePipeline sender = new(loop.Left, new StringConverter(), new RecordingHandler(), options);
+        using MessagePipeline receiver = new(loop.Right, new StringConverter(), received, options);
+        receiver.Start();
+        sender.Start();
+
+        await sender.SendAsync(Payload(4096));
+        await WaitForAsync(() => received.Messages.Count == 1);
+
+        Assert.Equal(Payload(4096), received.Messages[0]); // before the fix the negative budget dropped it
+        Assert.Equal(0, receiver.DroppedCount);
+        Assert.Equal(1, receiver.DecompressedReceiveCount);
+    }
+
     [Fact]
     public async Task BelowThreshold_IsSentUncompressed()
     {

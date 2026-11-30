@@ -429,7 +429,7 @@ public sealed class ReceiveRateLimitOptions
     double MessagesPerSecond { get; set; }   // 0 = off; <0/NaN/∞ 거부
     int    MessageBurst { get; set; }        // 0 = ceil(MessagesPerSecond)에서 유도, >= 1
     long   BytesPerSecond { get; set; }      // 0 = off; <0 거부 (페이로드 바이트, 접두 제외)
-    long   ByteBurst { get; set; }           // 0 = BytesPerSecond에서 유도, >= 1
+    long   ByteBurst { get; set; }           // 0 = BytesPerSecond에서 유도, >= 1 · int.MaxValue로 클램프
     ReceiveLimitPolicy Policy { get; set; }  // Drop = 프레임만 버림 · Disconnect = RateLimit 단절
 }
 ```
@@ -441,6 +441,7 @@ public sealed class ReceiveRateLimitOptions
 - `Drop`은 그 프레임만 버리고 연결을 유지한다 — `DroppedCount`와 `communication.messages.dropped{reason=rate_limit}`, `communication.rate_limit.rejected{action=drop}`. `Disconnect`는 `DisconnectReason.RateLimit` + `InvalidOperationException`으로 단절하고 `action=disconnect`를 남긴다.
 - 두 축 모두 `0`인 옵션을 넘기면 파이프라인 생성이 `ArgumentException` — 켤 거면 최소 한 축을 정해야 한다.
 - **스트림 프레임은 리밋 대상이 아니다**(`StreamOptions`의 수신 윈도우가 바이트를 제한하고, 조각 거부는 스트림 회계를 깬다).
+- **바이트 예산은 `int.MaxValue`에서 포화된다**(2026-12-01, COM-ARCH-025) — `AvailableBytes`는 `int`이고 버킷 용량도 `int.MaxValue`로 클램프된다. 이전에는 초과 예산이 래핑 변환 런타임(Mono·.NET Framework)에서 음수가 되어 압축 해제 한도(`프레임 길이 + AvailableBytes`)를 무너뜨리고 압축 프레임을 전량 드롭했다. 최대 프레임(64MB)보다 큰 값이라 정상 트래픽에는 영향이 없다.
 - 기본 off에서 동작·와이어는 3.2.2와 동일하다. 배경·기각 대안: [[../05-Decisions/0018-rate-limit-and-circuit-breaker|ADR 0018]].
 
 ```csharp
