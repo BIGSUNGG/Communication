@@ -127,7 +127,7 @@ async Task RunClientAsync(CancellationToken ct)
 | `event Accepted` → `Action<IByteChannel>?` | fires per accepted connection. The **latest** subscriber is read on every accept — subscribing after `Start` still receives channels. An accepted connection with no subscriber is disposed immediately (no leak) and accepting continues |
 | `LocalEndpoint` → `EndPoint?` | bound endpoint (null before start) |
 | `ActiveConnectionCount` → `int` | current accepted-connection count (basis for `MaxConnections`) |
-| `Stop()` / `Dispose()` | stop accepting **and stop the sessions accepted through this listener** — each running session receives `Disconnected(Local)` and its channel is closed (symmetric with `RudpListener.Stop()`, 2026-11-10). Sessions the app created over channels from *another* listener/connector are untouched |
+| `Stop()` / `Dispose()` | stop accepting **and stop the sessions accepted through this listener** — each running session receives `Disconnected(Local)` and its channel is closed (symmetric with `RudpListener.Stop()`, 2026-11-10). Sessions the app created over channels from *another* listener/connector are untouched. With `Tls` set, a connection accepted while `Stop()` is clearing the certificate is closed instead of being handed to `Accepted` as a plaintext channel (3.4.2) |
 
 Session creation is always the app's job — do it synchronously inside `Accepted` (TCP's stream buffering makes later creation safe for data, but the callback pattern keeps ownership unambiguous). If the `TcpSession` constructor fails (e.g. `handlerFactory` throws), the session disposes the channel and rethrows — the socket and the `MaxConnections` slot are returned, not leaked.
 

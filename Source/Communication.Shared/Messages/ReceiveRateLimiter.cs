@@ -55,8 +55,11 @@ internal sealed class ReceiveRateLimiter
 
         if (options.BytesPerSecond > 0)
         {
+            // The budget is exposed as int (the decompression cap consumes it): saturate the bucket
+            // instead of the cast, so a "practically unlimited" value above int.MaxValue cannot wrap
+            // negative and nullify the cap (COM-ARCH-025).
             long burst = options.ByteBurst > 0 ? options.ByteBurst : options.BytesPerSecond;
-            _bytes = new TokenBucket(options.BytesPerSecond, burst, now);
+            _bytes = new TokenBucket(options.BytesPerSecond, Math.Min(burst, int.MaxValue), now);
         }
     }
 
@@ -80,7 +83,7 @@ internal sealed class ReceiveRateLimiter
             lock (_gate)
             {
                 _bytes.Refill(Stopwatch.GetTimestamp());
-                return (int)Math.Floor(_bytes.Available);
+                return (int)Math.Min(int.MaxValue, Math.Floor(_bytes.Available));
             }
         }
     }

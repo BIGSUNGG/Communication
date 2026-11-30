@@ -31,6 +31,8 @@ updated: 2026-12-01
 
 **3.4.1(2026-12-01, 미게시)** — 최종2 감사 2건. `RudpListener.Start`가 서버 인증서를 실제로 검증(null·개인 키 없음·만료 → `InvalidOperationException`, 소켓 생성 전)하고, Unix에서 `IpcListener`의 이름 잠금 디렉터리·파일을 0700/0600으로 제한한다(적용 실패 시 기동 거부). 공개 API 시그니처는 그대로이므로 패치 — 다만 기동 거부 조건이 늘어나 `Tls`에 인증서를 빠뜨린 서버는 이제 시작하지 않는다.
 
+**3.4.2(2026-12-01, 미게시)** — 최종3 감사 3건. TLS 리스너가 `Stop()` 경합으로 인증서를 잃은 accept를 **평문으로 넘기지 않고 닫는다**. `MessageQueueOptions.FrameTimeout`/`IdleTimeout`에 `MaxTimeoutLimit`(≈49.7일) 상한 검증을 추가해 `CancelAfter`의 런타임 예외로 전 연결이 끊기던 경로를 막는다. 수신 레이트 리밋의 바이트 예산(`ByteBurst`/`BytesPerSecond`)을 `int.MaxValue`로 포화해 압축 해제 한도가 음수로 돌아 압축 프레임이 전량 드롭되던 문제를 막는다. 새 정적 속성 `MessageQueueOptions.MaxTimeoutLimit` 하나 외 공개 시그니처 변경 없음 → 패치.
+
 
 ## 역할
 

@@ -588,6 +588,24 @@ public class ReceiveRateLimitTests
     }
 
     [Fact]
+    public void ByteBudget_SaturatesAtIntMaxValue()
+    {
+        // int.MaxValue is the largest burst the decompression budget (an int) can represent, and no
+        // single frame can exceed it, so an over-int budget is capped in the bucket itself. That keeps
+        // the value non-negative on runtimes whose float→int conversion wraps (Mono/.NET Framework —
+        // Unity targets), instead of relying on .NET Core's saturating conversion.
+        var limiter = new ReceiveRateLimiter(
+            new ReceiveRateLimitOptions { BytesPerSecond = long.MaxValue, ByteBurst = long.MaxValue });
+        FieldInfo? field = typeof(ReceiveRateLimiter).GetField("_bytes", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        var bucket = (TokenBucket?)field!.GetValue(limiter);
+
+        Assert.NotNull(bucket);
+        Assert.Equal((double)int.MaxValue, bucket!.Available); // before the fix: 9.2E18
+        Assert.Equal(int.MaxValue, limiter.AvailableBytes);
+    }
+
+    [Fact]
     public void TokenBucket_RefillsAtTheRate_AndNeverExceedsCapacity()
     {
         long start = Stopwatch.GetTimestamp();

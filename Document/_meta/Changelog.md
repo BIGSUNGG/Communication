@@ -10,6 +10,18 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — 최종3 감사 3건: TLS Stop 경합의 평문 유출, 타이머 상한 미검증, 레이트 리밋 바이트 캐스트
+
+`C:/Projects/DS/.crew/audit/final3/COM/findings.md` 3건을 **3.4.2**로 반영했다. 새 공개 정적 속성 `MessageQueueOptions.MaxTimeoutLimit` 하나 외 시그니처 변경이 없고, 거부 조건만 늘어 패치다.
+
+**COM-SEC-005(L) — TLS 리스너가 `Stop()` 경합에서 평문 채널을 넘겼다.** `TcpListener`의 accept 루프는 `options.Tls`와 `_activeServerCertificate`를 **한 조건**으로 묶어 검사했다(`TcpListener.cs:406`). `Stop()`은 `_options`를 비운 뒤 인증서를 `null`로 발행하므로(`TcpListener.cs:184`), 그 사이 accept된 연결은 TLS 분기를 타지 않고 `CreateTrackedChannel` + `HandOff`로 흘러 **평문 `StreamByteChannel`이 `Accepted`에 전달**됐다. 수정: `options.Tls`가 있으면 인증서를 따로 읽고, 없으면 `_connectionCount`를 되돌리고 소켓을 닫은 뒤 계속한다 — TLS로 설정한 리스너는 인증서가 사라진 순간부터 연결을 **닫기만** 한다(평문 유출 0). 테스트 `Tls_ActiveCertificateMissing_ClosesInsteadOfPlaintextHandOff`가 Stop이 발행하는 바로 그 상태(리플렉션으로 인증서만 `null`)에서 평문 연결이 EOF로 닫히고 `Accepted`가 0건임을 고정한다. 프로브: 수정을 되돌리면 그 테스트가 5초 읽기 타임아웃으로 실패한다(평문 채널이 열린 채 남음).
+
+**COM-ARCH-024(S2) — 프레임/유휴 타임아웃 상한 미검증.** `FrameTimeout`/`IdleTimeout` setter는 음수만 거부했다. `uint.MaxValue - 1`ms(≈49.7일)를 넘는 값은 `LengthPrefixFrameReader.cs:286`의 `CancelAfter(limit)`에서 `ArgumentOutOfRangeException`으로 터졌고, 이 예외는 수신 루프의 오류 경로로 가 **그 연결이 `Error`로 단절**됐다(설정 한 번으로 전 연결이 시간 폭탄). 수정: `ReconnectPolicy.MaxDelayLimit`과 같은 방식으로 `MessageQueueOptions.MaxTimeoutLimit`(=`uint.MaxValue - 1`ms)을 추가하고 두 setter가 초과 값을 `ArgumentOutOfRangeException`으로 거부한다 — 잘못된 설정은 기동 전에 드러난다. 테스트 `MessageQueueOptions_Timeouts_RejectAboveTheTimerLimit`이 경계값 수용과 +1ms 거부를 양쪽 속성에 고정. 프로브: 상한 검사를 지우면 `No exception was thrown`으로 실패.
+
+**COM-ARCH-025(S2) — 레이트 리밋 바이트 예산의 무검사 `(int)` 캐스트.** `AvailableBytes`가 `(int)Math.Floor(_bytes.Available)`이었고, `ByteBurst`/`BytesPerSecond`가 `int.MaxValue`를 넘으면 음수가 될 수 있었다. `MessagePipeline`은 그 값으로 압축 해제 상한(`프레임 길이 + AvailableBytes`)을 계산해 `MaxDecompressedFrameBytes`보다 작아지면 프레임을 `reason=bytes`로 드롭하므로, **압축 프레임 전량이 조용히 버려지는** 경로였다. 수정: 버킷 용량을 `int.MaxValue`로 클램프하고 `AvailableBytes`도 `int.MaxValue`에서 포화한다. **발견**: .NET Core 3.0+의 float→int 변환은 **포화**하므로(이 호스트 .NET 10에서 `(int)9.22E18` = 2147483647) 이 결함은 .NET 10에서 재현되지 않는다 — 래핑 변환을 쓰는 Mono/.NET Framework(Unity 타깃)에서만 음수가 된다. 그래서 프로브는 동작 테스트가 아니라 **버킷 용량 고정**이다: `ByteBudget_SaturatesAtIntMaxValue`가 `_bytes.Available == int.MaxValue`를 요구하고, 수정을 되돌리면 `Expected: 2147483647 Actual: 9.2233720368547758E+18`로 실패한다(동작 테스트 `HugeByteBurst_StillDecompressesFrames`는 .NET 10에서 수정 전에도 통과 — 래핑 런타임용 회귀 가드다).
+
+검증: 빌드 경고 0/오류 0, 전체 스위트 **423/423**(기존 419 + 신규 4), 되돌림 프로브 3/3 실패 재현. 문서·README·스킬 2종(Shared·TCP)을 같은 회차에 동기화했고 8개 패키지 버전을 3.4.2로 올렸다(미게시). 커밋은 `fix(COM)-audit:` 한 건이며 `.crew/`는 커밋하지 않는다.
+
 ## 2026-12-01 — 최종2 감사 2건: RUDP TLS 시작 검증 없음, IPC 이름 잠금이 Unix에서 공개
 
 `C:/Projects/DS/.crew/audit/final2/COM/findings.md` 2건을 **3.4.1**로 반영했다. 공개 API 시그니처는 그대로이고 기동 거부 조건만 늘어 패치다.

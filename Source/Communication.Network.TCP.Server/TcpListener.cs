@@ -403,8 +403,26 @@ public sealed class TcpListener : IDisposable
             // never occupied. A silent client's slowloris handshake then cannot delay
             // subsequent accepts. The cap slot is already reserved — on handshake failure
             // this task releases it; on success the channel's Dispose does.
-            if (options.Tls is { } tls && Volatile.Read(ref _activeServerCertificate) is { } certificate)
+            if (options.Tls is { } tls)
             {
+                // The certificate is published before this loop starts and only Stop clears it, so a
+                // null certificate here means Stop is racing the accept: close rather than hand a
+                // plaintext channel to an app that configured the listener as encrypted.
+                if (Volatile.Read(ref _activeServerCertificate) is not { } certificate)
+                {
+                    Interlocked.Decrement(ref _connectionCount);
+                    try
+                    {
+                        client.Dispose();
+                    }
+                    catch
+                    {
+                        // A close failure must not block the accept loop.
+                    }
+
+                    continue;
+                }
+
                 _ = HandshakeTlsAsync(client, certificate, tls, token);
                 continue;
             }
