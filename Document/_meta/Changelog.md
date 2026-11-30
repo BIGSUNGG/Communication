@@ -11,6 +11,14 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-12-01 — 레이트 리밋 끊김 테스트가 계약(통지 먼저·전달 나중)을 거꾸로 가정해 간헐 실패했다
+
+전체 스위트 반복 중 `ReceiveRateLimitTests.DisconnectPolicy_OverLimit_DisconnectsWithRateLimitReason`가 `Test/Communication.Tests/ReceiveRateLimitTests.cs:171` `Assert.Single() Failure: The collection was empty`로 1/4회 실패했다. 원인은 36회차에 확정한 수신 순서 계약과 같은 것 — `Disconnected`는 리더 루프에서 먼저 통지되고, 수용된 프레임은 `DispatchLoopAsync`의 `finally` drain(`Source/Communication.Shared/Messages/MessagePipeline.cs:1225-1237`)이 나중에 전달한다. 테스트는 통지 직후 핸들러 수신을 단정했다.
+
+수정: 통지·드롭·사유 단정 뒤에 `await WaitUntilAsync(() => handler.Messages.Count == 1)`를 두고 그 다음 `Assert.Single`. 탐지력 실측 — drain의 `DispatchInline(message)`를 지우는 변이에서 이 테스트가 `System.TimeoutException`으로 실패(원복 후 통과), 즉 대기가 계약을 실제로 지킨다.
+
+관찰(다음 회차 후보): 같은 4회 반복에서 다른 두 테스트도 1회씩 실패했다 — `ChurnSoakTests.Rudp_ConnectStorm_RejectionsAndChurn_SlotsRecover_PortRebinds`, `RudpLoopbackTests.Server_ReclaimsSlot_WhenPeerVanishesBeforeChannel`(둘 다 전체 스위트 부하에서만, 소규모 반복에서는 미재현). 원인 미확정 상태로 남긴다.
+
 ## 2026-12-01 — TCP TLS 경로도 엔드투엔드 스모크 없이 CI를 통과하고 있었다
 
 `Sandbox/Chat.TCP`는 평문 왕복(`--selftest`)만 있었고, `TcpTlsOptions`로 서버 인증서를 걸었을 때 실제 SslStream 핸드셰이크가 성립하는지는 유닛 테스트 밖에서 한 번도 실행되지 않았다(RUDP는 `--tls-selftest`가 있고, UDS는 직전 회차에 채웠다).

@@ -168,6 +168,9 @@ public class ReceiveRateLimitTests
         Assert.Equal(DisconnectReason.RateLimit, disconnect);
         Assert.NotNull(exception);
         Assert.Equal(1, pipeline.DroppedCount);
+        // The accepted frame is dispatched by the drain that runs after the reader loop ends, so the
+        // disconnect notice can arrive first (2026-12-01 full-suite flake: empty collection here).
+        await WaitUntilAsync(() => handler.Messages.Count == 1);
         Assert.Single(handler.Messages);
         Assert.Equal(1, tap.Count("communication.rate_limit.rejected", transport));
         Assert.True(tap.Any("communication.rate_limit.rejected", transport, "reason", "messages"));
