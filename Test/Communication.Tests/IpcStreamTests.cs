@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Communication.IPC.Stream;
 using Communication.Shared.Channels;
@@ -29,6 +30,34 @@ public class IpcStreamTests
             }
 
             await Task.Delay(10);
+        }
+    }
+
+    /// <summary>
+    /// A pipe connection accepted with no <c>Accepted</c> subscriber is disposed so it cannot leak, and the
+    /// drop leaves one throttled Trace line — the throwing-subscriber path already traced, this one was silent.
+    /// </summary>
+    [Fact]
+    public async Task NoSubscriber_DisposesTheConnection_AndTracesTheDrop()
+    {
+        TraceCapture capture = new();
+        Trace.Listeners.Add(capture); // global listener — removed in finally
+        try
+        {
+            string pipeName = NewPipeName();
+            using var listener = new IpcListener(pipeName);
+            listener.Start(); // no Accepted subscriber on purpose
+
+            var connector = new IpcConnector();
+            Assert.True(await connector.ConnectAsync(pipeName, new IpcTransportOptions { ConnectTimeout = 5000 }));
+
+            await WaitUntilAsync(() => capture.Messages.Any(m => m.Contains("no Accepted subscriber", StringComparison.Ordinal)));
+            Assert.Contains(capture.Messages, m => m.Contains("no Accepted subscriber", StringComparison.Ordinal));
+            connector.Channel?.Dispose();
+        }
+        finally
+        {
+            Trace.Listeners.Remove(capture);
         }
     }
 

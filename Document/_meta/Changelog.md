@@ -11,6 +11,12 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-12-01 — TCP·IPC 수락도 구독자 없이 연결을 무음 폐기하고 있었다
+
+직전 회차에 RUDP의 `Accepted` 무구독 폐기 경로에 스로틀 경고를 넣었는데, 같은 형태의 코드가 `TcpListener.HandOff`와 `IpcListener.HandOff`에도 그대로 있었다 — 둘 다 `accepted is null`이면 `channel.Dispose()` 후 조용히 반환하고, 형제 경로(구독자 예외)는 둘 다 `Trace.TraceError`로 남긴다. 진단이 한 종류의 수락 루프에서만 가능한 비대칭이었다.
+
+수정: 두 리스너에 같은 형태의 1초 스로틀 `Trace.TraceWarning`을 넣고(수락 루프가 단일 스레드라 평범한 필드), 회귀 테스트 `TcpLoopbackTests.NoSubscriber_DisposesTheConnection_AndTracesTheDrop`·`IpcStreamTests.NoSubscriber_DisposesTheConnection_AndTracesTheDrop`을 추가했다. TCP 경고만 지우는 변이에서 TCP 테스트만 `line 50` 타임아웃으로 실패하고 IPC 테스트는 통과(두 테스트의 독립성도 확인), 원복 후 2/2 통과. 두 스킬의 "Wrong usage → symptom → fix"에도 증상 행을 넣었다.
+
 ## 2026-12-01 — 구독자 없는 RUDP 수락이 로그 한 줄 없이 연결을 버렸다
 
 `RudpListener`는 `Accepted` 구독자가 없으면 수락한 채널을 즉시 `Dispose()`해 연결이 새지 않게 한다(`RudpListener`의 `PeerAccepted` 콜백). 그런데 이 경로는 아무 흔적도 남기지 않았고, 형제 경로(구독자가 예외를 던짐)는 `RudpNetHost.cs:585`에서 `Trace.TraceError`로 남기고 있었다. 운영자가 보면 "클라이언트가 붙었다가 즉시 끊긴다"만 보이고 서버 로그는 비어 있어, 앱 배선 버그를 네트워크 장애로 오인하게 된다.

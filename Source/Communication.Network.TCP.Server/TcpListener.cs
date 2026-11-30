@@ -27,6 +27,9 @@ public sealed class TcpListener : IDisposable
     private readonly int _port;
     private readonly object _connectionsGate = new();
     private readonly Dictionary<IByteChannel, byte> _acceptedChannels = new(); // guarded by _connectionsGate
+
+    // HandOff runs on the single accept loop, so a plain field is enough (no interlock).
+    private long _lastNoSubscriberWarningMs;
     private System.Net.Sockets.TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private int _connectionCount; // accepted-but-not-yet-disposed channels — basis for cap enforcement
@@ -613,6 +616,16 @@ public sealed class TcpListener : IDisposable
         Action<IByteChannel>? accepted = Accepted;
         if (accepted is null)
         {
+            // No subscriber is an app wiring bug: the peer connects and is dropped immediately. Without a line
+            // here an operator only sees "clients connect, then nothing" — the throwing-subscriber path below
+            // already traces. Throttled so a connect storm cannot flood the log.
+            long nowMs = Stopwatch.GetTimestamp() / (Stopwatch.Frequency / 1000);
+            if (nowMs - _lastNoSubscriberWarningMs >= 1000)
+            {
+                _lastNoSubscriberWarningMs = nowMs;
+                Trace.TraceWarning("TCP accepted a connection but no Accepted subscriber is attached — the channel was disposed (throttled: at most one line per second).");
+            }
+
             channel.Dispose(); // no subscriber — dispose so the connection doesn't leak, then keep accepting.
             return;
         }

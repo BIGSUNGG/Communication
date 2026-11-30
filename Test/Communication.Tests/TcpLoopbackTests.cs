@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using Communication.Network.TCP;
 using TcpClient = System.Net.Sockets.TcpClient;
@@ -24,6 +25,35 @@ public class TcpLoopbackTests
             }
 
             await Task.Delay(10);
+        }
+    }
+
+    /// <summary>
+    /// A connection accepted with no <c>Accepted</c> subscriber is disposed so it cannot leak, and the drop
+    /// leaves one throttled Trace line — without it an operator sees "clients connect, then nothing":
+    /// the throwing-subscriber path already traced, this one was silent.
+    /// </summary>
+    [Fact]
+    public async Task NoSubscriber_DisposesTheConnection_AndTracesTheDrop()
+    {
+        TraceCapture capture = new();
+        Trace.Listeners.Add(capture); // global listener — removed in finally
+        try
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start(); // no Accepted subscriber on purpose
+            int port = ((IPEndPoint)listener.LocalEndpoint!).Port;
+
+            var connector = new TcpConnector();
+            Assert.True(await connector.ConnectAsync("127.0.0.1", port));
+
+            await WaitUntilAsync(() => capture.Messages.Any(m => m.Contains("no Accepted subscriber", StringComparison.Ordinal)));
+            Assert.Contains(capture.Messages, m => m.Contains("no Accepted subscriber", StringComparison.Ordinal));
+            connector.Channel?.Dispose();
+        }
+        finally
+        {
+            Trace.Listeners.Remove(capture);
         }
     }
 

@@ -316,6 +316,7 @@ All shared-layer throws (converter/handler/pipeline/session) apply unchanged —
 | Wrong usage | Symptom | Fix |
 | --- | --- | --- |
 | Reusing `connector.Channel` after a failed retry | stale disposed channel | `Channel` is nulled at attempt start; use only after `true` |
+| No `Accepted` subscriber attached when a client connects (or subscribing much later) | the accepted connection is disposed at once — client connects, then drops; server Trace shows one `no Accepted subscriber` warning per second | subscribe before/inside `Start`; the listener reads the latest subscriber per accept, so a later subscription picks up the next connection |
 | Concurrent `ConnectAsync` on one connector | unprotected in-flight attempts | sequential retries or fresh instance per attempt |
 | Ignoring the Task from `SendAsync` on a dying connection | silent message loss | `SendAndFlushAsync` for delivery-sensitive messages; observe the Task |
 | `InlineDispatch = true` with slow handlers | receive path stalls | keep the default (`false`) or offload work |

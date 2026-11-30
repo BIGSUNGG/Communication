@@ -50,6 +50,7 @@ public sealed class IpcListener : IDisposable
     private FileStream? _nameClaim; // cross-process claim on the pipe name (lock file) — prevents a second server sharing it
     private int _liveInstances;   // created-but-not-yet-disposed server instances (pending + connected) — basis for MaxInstances
     private bool _loggedInstanceWait; // instance-budget wait — trace once per wait burst
+    private long _lastNoSubscriberWarningMs; // HandOff runs on the single accept loop — no interlock needed
 
     /// <param name="pipeName">The pipe name clients connect to (server machine local).</param>
     public IpcListener(string pipeName)
@@ -413,6 +414,16 @@ public sealed class IpcListener : IDisposable
         Action<IByteChannel>? accepted = Accepted;
         if (accepted is null)
         {
+            // No subscriber is an app wiring bug: the client connects and is dropped immediately. Without a
+            // line here an operator only sees "connects, then nothing" — the throwing-subscriber path below
+            // already traces. Throttled so a connect storm cannot flood the log.
+            long nowMs = Stopwatch.GetTimestamp() / (Stopwatch.Frequency / 1000);
+            if (nowMs - _lastNoSubscriberWarningMs >= 1000)
+            {
+                _lastNoSubscriberWarningMs = nowMs;
+                Trace.TraceWarning("IPC accepted a connection but no Accepted subscriber is attached — the channel was disposed (throttled: at most one line per second).");
+            }
+
             channel.Dispose(); // no subscriber — dispose so the connection doesn't leak, then keep accepting.
             return;
         }

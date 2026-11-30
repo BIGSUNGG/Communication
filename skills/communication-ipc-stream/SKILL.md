@@ -200,6 +200,7 @@ Rules that bite:
 | Connecting without a deliberate connect timeout to a server that never starts | waits the default **5 s** per attempt (pre-2026-11-10: forever) | keep the default or set a shorter `ConnectTimeout` for faster retry cadence |
 | Expecting concurrent clients on one Unix pipe name | second client blocks until the first disconnects | one listener+name per connection, or await the UDS follow-up |
 | Reusing `connector.Channel` after a failed retry | stale disposed channel | use only after `true` (nulled at attempt start) |
+| No `Accepted` subscriber attached when a client connects | the accepted pipe is disposed at once — client connects, then drops; server Trace shows one `no Accepted subscriber` warning per second | subscribe before/inside `Start`; the listener reads the latest subscriber per accept, so a later subscription picks up the next connection |
 | Long `Stop()` assumed instant from inside `Accepted` | stalls up to the bounded join (~2 s) | return from the handler before stopping, or accept the bound |
 | Sharing one pipe name between different apps on the machine | cross-talk / refusals | names are machine-global — prefix per app (`my-game-gateway`) |
 | Treating a successful pipe connect as a trusted peer | any same-account process (or, with `CurrentUserOnly = false`, any process that can open the name) can connect | `CurrentUserOnly` (default `true`, Windows) + a shared secret / peer-account check in the application protocol |
