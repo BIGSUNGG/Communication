@@ -240,22 +240,101 @@ public class RudpTlsTests
     }
 
     [Fact]
-    public async Task TargetHost_OptIn_ExpiredCertificate_RejectsConnection()
+    public void Start_WithNullServerCertificate_Throws()
     {
-        // Validity-period checks are enforced even when opted in — expired certificates are rejected.
+        // COM-ARCH-019: a Tls object alone does not mean TLS works. Before this guard the listener
+        // bound the port with no certificate, answered the plaintext key check, and then failed every
+        // connection inside the per-connection handshake task — the operator believed the port was
+        // encrypted while peers were dropped. Now Start refuses, like TcpListener.Start.
+        using RudpListener listener = new(IPAddress.Loopback, 0);
+
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(
+            () => listener.Start(new RudpTransportOptions { Tls = new RudpTlsOptions() }));
+
+        Assert.Contains("ServerCertificate is null", error.Message);
+        listener.Stop(); // the failed Start left no host behind — Stop must be a no-op, not a throw
+    }
+
+    [Fact]
+    public void Start_WithCertificateWithoutPrivateKey_Throws()
+    {
+        using X509Certificate2 withKey = CreateRsaTestCertificate();
+        // Public part only — the DER round-trip drops the private key (the shape a deployed
+        // certificate file has when the key was never imported).
+        using X509Certificate2 publicOnly = X509CertificateLoader.LoadCertificate(withKey.Export(X509ContentType.Cert));
+        Assert.False(publicOnly.HasPrivateKey);
+
+        using RudpListener listener = new(IPAddress.Loopback, 0);
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(
+            () => listener.Start(ServerOptions(publicOnly)));
+
+        Assert.Contains("no private key", error.Message);
+        listener.Stop();
+    }
+
+    [Fact]
+    public void Start_WithExpiredServerCertificate_Throws()
+    {
+        using X509Certificate2 expired = CreateRsaTestCertificate(
+            DateTimeOffset.UtcNow.AddHours(-2),
+            DateTimeOffset.UtcNow.AddHours(-1));
+
+        using RudpListener listener = new(IPAddress.Loopback, 0);
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(
+            () => listener.Start(ServerOptions(expired)));
+
+        Assert.Contains("expired", error.Message);
+        listener.Stop();
+    }
+
+    /// <summary>
+    /// Rollback probe: the refusal happens before the host (and its UDP socket) exists, so a refused
+    /// Start must leave the port free and the same listener instance reusable — otherwise a mistyped
+    /// certificate would wedge the port until the process restarts.
+    /// </summary>
+    [Fact]
+    public void Start_RefusedForBadTls_DoesNotBindThePortAndAllowsRetry()
+    {
+        int port;
+        using (var probe = new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+        {
+            port = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
+        }
+
+        using X509Certificate2 certificate = CreateRsaTestCertificate();
+        using RudpListener listener = new(IPAddress.Loopback, port);
+
+        Assert.Throws<InvalidOperationException>(
+            () => listener.Start(new RudpTransportOptions { Tls = new RudpTlsOptions() }));
+
+        // The packet was never bound: a second listener can take the same UDP port...
+        using (RudpListener other = new(IPAddress.Loopback, port))
+        {
+            other.Start(ServerOptions(certificate));
+            other.Stop();
+        }
+
+        // ...and the refused instance itself accepts a corrected Start (no half-started state).
+        listener.Start(ServerOptions(certificate));
+        listener.Stop();
+    }
+
+    [Fact]
+    public void ServerStart_WithExpiredCertificate_RefusesToStart()
+    {
+        // Supersedes the old TargetHost_OptIn_ExpiredCertificate_RejectsConnection: an expired
+        // server certificate can no longer be served at all, so the client-side validity path is
+        // unreachable through the listener. The stronger guarantee — the listener never binds a
+        // port it cannot authenticate peers on — is what Start now enforces (COM-ARCH-019).
         using X509Certificate2 certificate = CreateRsaTestCertificate(
             DateTimeOffset.UtcNow.AddHours(-2),
             DateTimeOffset.UtcNow.AddHours(-1));
-        using RudpListener listener = StartEchoListener(ServerOptions(certificate));
 
-        RudpConnector connector = new();
-        Assert.False(await connector.ConnectAsync("127.0.0.1", listener.LocalPort, new RudpTransportOptions
-        {
-            Tls = new RudpTlsOptions { TargetHost = "ds-communication-test", AllowNameOnlyCertificateMatch = true },
-        }));
+        using RudpListener listener = new(IPAddress.Loopback, 0);
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(
+            () => listener.Start(ServerOptions(certificate)));
 
-        await WaitUntilAsync(() => listener.ActiveConnectionCount == 0);
-        Assert.Equal(0, listener.ActiveConnectionCount);
+        Assert.Contains("expired at", error.Message);
     }
 
     [Fact]

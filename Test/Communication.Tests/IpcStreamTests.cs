@@ -459,6 +459,52 @@ public class IpcStreamTests
         second.Channel!.Dispose();
     }
 
+    /// <summary>
+    /// COM-SEC-004: the claim set lives under the shared temp root (/tmp is 1777), so on Unix the
+    /// directory must be owner-only and the claim file 0600 — the umask default (0755/0644) exposes
+    /// which pipes are served and lets another local account pre-create a lock file to make Start
+    /// fail forever (local DoS). Windows %TEMP% is already per-user, so its behavior is unchanged.
+    /// (Runtime guard instead of Xunit.SkippableFact — same reason as the UDS platform test.)
+    /// </summary>
+    [Fact]
+    public void NameClaim_OnUnix_IsOwnerOnly_AndTightensAPreExistingClaim()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string pipeName = NewPipeName();
+        string claimPath = IpcListener.ClaimPath(pipeName);
+
+        // Simulate the state an older build (or the operator's umask) left behind: 0755/0644.
+        const UnixFileMode directoryMode =
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+            | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
+            | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+        const UnixFileMode fileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
+        Directory.CreateDirectory(IpcListener.ClaimDirectory);
+        File.SetUnixFileMode(IpcListener.ClaimDirectory, directoryMode);
+        File.WriteAllText(claimPath, string.Empty);
+        File.SetUnixFileMode(claimPath, fileMode);
+
+        using var listener = new IpcListener(pipeName);
+        listener.Start();
+        try
+        {
+            Assert.Equal(
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                File.GetUnixFileMode(IpcListener.ClaimDirectory));
+            Assert.Equal(
+                UnixFileMode.UserRead | UnixFileMode.UserWrite,
+                File.GetUnixFileMode(claimPath));
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
     [Fact]
     public void SecondListener_OnTheSamePipeName_FailsToStart_AndTheNameIsFreeAfterStop()
     {

@@ -10,6 +10,16 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — 최종2 감사 2건: RUDP TLS 시작 검증 없음, IPC 이름 잠금이 Unix에서 공개
+
+`C:/Projects/DS/.crew/audit/final2/COM/findings.md` 2건을 **3.4.1**로 반영했다. 공개 API 시그니처는 그대로이고 기동 거부 조건만 늘어 패치다.
+
+**COM-ARCH-019(S2) — `RudpListener.Start`가 TLS 객체 존재만 확인했다.** 서버에 `Tls`만 설정하고 `ServerCertificate`를 비우면 포트가 열렸고, 실패는 연결마다 `RudpDtlsHandshake`의 null 검사(`RudpNetHost.cs`의 `if (_tls is not null)` 판정)에서야 났다. 평문 기동을 막던 R3 가드는 `Tls != null`이면 통과하므로 이 조합을 못 걸렀다. 수정: `RudpListener.Start`가 R3 가드 직후·`RudpNetHost` 생성 **전에** 인증서를 검증하고 `InvalidOperationException`으로 거부한다 — `null`(“ServerCertificate is null”), `HasPrivateKey == false`(“no private key”), `NotAfter <= DateTime.Now`(“expired at …”). 소켓·폴링 스레드가 생기기 전이므로 **포트가 점유되지 않고 같은 리스너로 재기동**할 수 있다(TCP `TcpListener.Start`의 fail-closed 패턴과 동일). `RudpNetHost`의 판정도 `_tls is not null && (!_isServer || ServerCertificate is not null)`로 좁혔다. 테스트 5건: null·개인 키 없음·만료·재기동(포트 미점유)·`ServerStart_WithExpiredCertificate_RefusesToStart`(기존 클라 만료 거부 테스트를 대체 — 이제 만료 서버는 기동 불가라 그 경로가 public API로 도달 불가). 프로브: 가드 블록을 지우자 **5건 모두** `Assert.Throws() Failure: No exception was thrown`로 실패(수정 전 동작 재현).
+
+**COM-SEC-004(Low) — IPC 이름 잠금이 Unix에서 타 계정에 노출·선점 가능했다.** `IpcListener.ClaimPipeName`이 `%TEMP%/ds-communication-ipc/<user>` 디렉터리와 `<pipe>.lock` 파일을 umask 기본 모드(`0755`/`0644`)로 만들어, 같은 기계의 다른 계정이 잠금 파일을 읽거나 미리 점유해 서버 기동을 영구히 막을 수 있었다(로컬 DoS). 수정: Unix에서 디렉터리 `0700`·파일 `0600`(`UdsPath.SetMode` — 기존 chmod P/Invoke 경로 재사용), chmod가 실패하면 `Start`가 `InvalidOperationException`으로 거부(fail-closed)하고, 남의 계정이 소유한 디렉터리는 사용자 전용이 될 수 없으므로 기동하지 않는다. 잠금 경로는 `IpcListener.ClaimDirectory`/`ClaimPath(pipeName)` internal 접근자로 단일화했다. Windows 동작은 불변(`FileShare.None` 파일 잠금만). 테스트: 기존 `0755`/`0644` 디렉터리·파일을 미리 만든 뒤 `Start`가 `0700`/`0600`으로 조인다. **한계**: 이 테스트는 `OperatingSystem.IsWindows()`에서 즉시 반환하므로 Windows 호스트(이번 작업)에서는 런타임 검증이 없다 — Linux CI 레그가 잰다. 이 잠금은 가용성 장치이지 인증이 아니라는 점(파이프는 여전히 이름만으로 도달 가능)을 `Security.md`·`skills/communication-ipc-stream`에 명시했다.
+
+검증: 빌드 경고 0/오류 0, 전체 스위트 **419/419**(기준 414 + 5). 첫 회차에서 `CircuitBreakerTests.DefaultOff_RetriesOnTheBackoffSchedule_WithoutCircuitStates`가 한 번 실패(`expected repeated retries, saw 0`)했고, 격리 3회 반복이 통과2/실패1 — 120ms 취소 창에서 재시도 3회를 기대하는 **기존 타이밍 flaky**이며 RUDP·IPC 코드와 무관하다(고치지 않음, 범위 밖). 문서·README·스킬 2종(RUDP·IPC.Stream)·`Packages.md`를 같은 회차에 동기화했다.
+
 ## 2026-12-01 — 최종 감사 6건: keep-alive가 Unix에서 무시되고 있었다 외 5건
 
 `C:/Projects/DS/.crew/audit/final/COM/findings.md` 6건을 3.4.0으로 반영했다. 항목별 코드·테스트·되돌림 프로브가 있다.

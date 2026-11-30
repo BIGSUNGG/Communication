@@ -57,8 +57,10 @@ public sealed class RudpListener : IDisposable
     public int ActiveConnectionCount => _host?.ActiveConnectionCount ?? 0;
 
     /// <exception cref="InvalidOperationException">
-    /// Already started; binding failed; or the listener is plaintext with the public default
-    /// connection key while <see cref="RudpTransportOptions.AllowInsecurePlaintextDefaults"/> is unset.
+    /// Already started; binding failed; the listener is plaintext with the public default
+    /// connection key while <see cref="RudpTransportOptions.AllowInsecurePlaintextDefaults"/> is unset;
+    /// or TLS is configured without a usable <see cref="RudpTlsOptions.ServerCertificate"/>
+    /// (null, no private key, or expired).
     /// </exception>
     public void Start(RudpTransportOptions? options = null)
     {
@@ -81,6 +83,36 @@ public sealed class RudpListener : IDisposable
                 "(1) enable TLS by setting RudpTransportOptions.Tls (RudpTlsOptions.ServerCertificate) — recommended on public networks; " +
                 "(2) set RudpTransportOptions.ConnectionKey to an app-specific secret shared with the client; " +
                 "or (3) explicitly accept the insecure default with RudpTransportOptions.AllowInsecurePlaintextDefaults = true (loopback/development only).");
+        }
+
+        // Fail closed (COM-ARCH-019): a Tls object alone does not mean TLS works. The old contract
+        // only rejected a null Tls, so a missing/expired certificate (or one without its key) bound
+        // the port successfully, served plaintext-key checks, and then failed every connection inside
+        // the per-connection handshake task — the operator believed the port was encrypted while
+        // peers were dropped with a trace line. Same up-front contract as TCP
+        // (TcpListener.Start / RotateCertificate), checked before the host (socket) is created.
+        if (options?.Tls is { } tls)
+        {
+            if (tls.ServerCertificate is not { } certificate)
+            {
+                throw new InvalidOperationException(
+                    "Tls is configured but ServerCertificate is null; refusing to start. " +
+                    "Set RudpTlsOptions.ServerCertificate (an X509Certificate2 with its private key), or leave Tls null to run without TLS.");
+            }
+
+            if (!certificate.HasPrivateKey)
+            {
+                throw new InvalidOperationException(
+                    "The RUDP server certificate has no private key; refusing to start. " +
+                    "Import the PFX (or otherwise attach the key) before assigning RudpTlsOptions.ServerCertificate.");
+            }
+
+            if (certificate.NotAfter <= DateTime.Now)
+            {
+                throw new InvalidOperationException(
+                    $"The RUDP server certificate expired at {certificate.NotAfter:O}; refusing to start. " +
+                    "Renew the certificate and assign it to RudpTlsOptions.ServerCertificate.");
+            }
         }
 
         RudpNetHost host = new(options);

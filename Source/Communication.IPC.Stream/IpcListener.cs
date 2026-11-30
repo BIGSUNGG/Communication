@@ -284,25 +284,60 @@ public sealed class IpcListener : IDisposable
     }
 
     /// <summary>
+    /// Directory holding the per-user pipe-name claims. Internal because the security note in
+    /// <c>Document/03-Reference/Configuration.md</c> documents its location and mode (0700 on Unix);
+    /// tests assert both.
+    /// </summary>
+    internal static string ClaimDirectory => Path.Combine(
+        Path.GetTempPath(),
+        "ds-communication-ipc",
+        Environment.UserName.Length == 0 ? "default" : SafeFileToken(Environment.UserName));
+
+    /// <summary>Lock file that claims <paramref name="pipeName"/> for this machine/session (0600 on Unix).</summary>
+    internal static string ClaimPath(string pipeName) => Path.Combine(ClaimDirectory, SafeFileToken(pipeName) + ".lock");
+
+    /// <summary>
     /// Takes a cross-process claim on the pipe name so two servers cannot silently share it.
     /// The global namespace is used where permitted (covers every session on the machine); a session
     /// without that privilege falls back to the local namespace, which still blocks same-session squatters.
+    /// On Unix the claim directory is made owner-only (0700) and the lock file 0600 — the shared temp
+    /// root is world-traversable, so the default umask mode would expose the claim set and let another
+    /// local account hold a lock to deny service.
     /// </summary>
-    /// <exception cref="InvalidOperationException">Another live listener (or a squatter) already holds the name.</exception>
+    /// <exception cref="InvalidOperationException">Another live listener (or a squatter) already holds the name, or the claim directory/file cannot be restricted to this account (fail-closed).</exception>
     private void ClaimPipeName()
     {
         // A cross-process lock file, not a named Mutex: Mutex ownership is thread-affine, so a
         // listener started on one thread and stopped on another could never release it
         // (round-2 review NEW#4). FileShare.None is enforced cross-process on Windows and Unix.
-        string directory = Path.Combine(
-            Path.GetTempPath(),
-            "ds-communication-ipc",
-            Environment.UserName.Length == 0 ? "default" : SafeFileToken(Environment.UserName));
+        string directory = ClaimDirectory;
         Directory.CreateDirectory(directory);
-        string path = Path.Combine(directory, SafeFileToken(_pipeName) + ".lock");
+
+        // COM-SEC-004: the claim lives under the shared temp root (/tmp is 1777), so a
+        // umask-derived 0755 directory lets another local account list the claim set and
+        // pre-create/hold a lock file, making every Start fail (a permanent local DoS). On Unix
+        // keep the directory owner-only. A directory that cannot be made owner-only belongs to
+        // someone else (or is immutable) — refuse to start instead of trusting a name that
+        // account controls. Windows %TEMP% is already per-user, so its behavior is unchanged.
+        if (!_windows)
+        {
+            try
+            {
+                UdsPath.SetMode(directory, 0x1C0); // 0700
+            }
+            catch (IOException e)
+            {
+                throw new InvalidOperationException(
+                    $"The IPC name-claim directory '{directory}' is not private to this user (chmod 0700 failed): another local account may own it and could deny service or read the claim set. Refusing to start.",
+                    e);
+            }
+        }
+
+        string path = ClaimPath(_pipeName);
+        FileStream claim;
         try
         {
-            _nameClaim = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            claim = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         }
         catch (IOException)
         {
@@ -316,7 +351,27 @@ public sealed class IpcListener : IDisposable
             // directory is managed elsewhere.
             _nameClaim = null;
             Trace.TraceWarning($"IPC listener: could not claim the pipe name '{_pipeName}' (temp directory not writable) — name exclusivity is not enforced: {e.Message}");
+            return;
         }
+
+        // The file may pre-exist from an older build (umask mode, often 0644) — tighten it while
+        // this process holds the claim. Failure means another account owns the file, so fail closed.
+        if (!_windows)
+        {
+            try
+            {
+                UdsPath.SetMode(path, 0x180); // 0600
+            }
+            catch (IOException e)
+            {
+                claim.Dispose();
+                throw new InvalidOperationException(
+                    $"The IPC name-claim file '{path}' could not be restricted to owner-only (0600): another local account could read or pre-create the claim. Refusing to start.",
+                    e);
+            }
+        }
+
+        _nameClaim = claim;
     }
 
     /// <summary>Releases the cross-process name claim (Stop/Dispose).</summary>
