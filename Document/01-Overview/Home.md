@@ -3,7 +3,7 @@ project: DS_Communication
 type: overview
 status: draft
 tags: [overview, moc]
-updated: 2026-10-01
+updated: 2026-12-01
 ---
 
 # Home — DS_Communication
@@ -13,9 +13,10 @@ updated: 2026-10-01
 ## 지금 상태
 
 - **설계**: 앱이 Session 생성, Session-only 끊김(늦은 구독자 즉시 재생 보장), Converter IBufferWriter/Span, TCP/RUDP, **재접속·하트비트는 앱**, TCP keep-alive 사용자 설정
-- **전송 보안(옵션)**: TCP TLS(SslStream, 2.1.0+) · RUDP CRC32c 무결성(2.2.0+) · 기본 연결 키 시작 경고(2.3.0+) — [[../04-Guides/Getting-Started|Getting-Started]] §6
+- **전송 보안(옵션)**: TCP TLS(SslStream, 2.1.0+) · RUDP DTLS 1.2(BouncyCastle, 2.5.0+, 핀닝 권장) · CRC32c 무결성(2.2.0+) · **상호 TLS·런타임 인증서 회전**(3.0.0+) · UDS 소켓 파일 권한·피어 UID · 스트림·레이트 리밋 상한(`StreamOptions`·`ReceiveRateLimitOptions`) — [[../04-Guides/Security|Security]] · [[../04-Guides/Getting-Started|Getting-Started]] §6
 - **구현 순서**: Shared → Test → TCP(+Sandbox) → RUDP(+Sandbox) → IPC.Stream(+Sandbox) → TCP_IOCP(보류) — [[Implementation-Roadmap]]
-- **구현**: Shared + TCP + RUDP + IPC.Stream(Named Pipe, ADR [[../05-Decisions/0013-ipc-stream-named-pipe|0013]]) 완료 — 테스트 **165** 통과(결정적 스위트), NuGet **2.7.1** 배포(IPC.Stream은 `ipc/v*` 태그 대기), `Sandbox/Chat.TCP`·`Chat.RUDP`·`Chat.IPC`(`--selftest` 포함) 실행 검증. TCP_IOCP는 **니즈·벤치마크 근거 확보 전 보류**(2026-09-08)
+- **구현**: Shared + TCP + RUDP + IPC.Stream(Named Pipe + UDS, ADR [[../05-Decisions/0013-ipc-stream-named-pipe|0013]]·[[../05-Decisions/0015-uds-transport-and-mtls-rotation|0015]]) 완료 — 테스트 **403** 통과(2026-11-30 측정), NuGet **3.3.1**(8 패키지), `Sandbox/Chat.TCP`·`Chat.RUDP`·`Chat.IPC`(`--selftest`)와 `Chat.RUDP --tls-selftest` 실행 검증, CI는 **ubuntu + windows** 매트릭스(2026-11-30). TCP_IOCP는 **니즈·벤치마크 근거 확보 전 보류**(2026-09-08)
+- **3.1~3.3 기능(모두 옵트인, 기본값이면 와이어·동작 불변)**: QoS 우선순위·범주 예산([[../05-Decisions/0016-qos-and-payload-compression|ADR 0016]]) · 페이로드 압축 · 스트리밍 채널([[../05-Decisions/0017-streaming-channel|0017]] — [[../04-Guides/Streaming|Streaming]]) · 수신 레이트 리밋·재접속 서킷 브레이커([[../05-Decisions/0018-rate-limit-and-circuit-breaker|0018]]) · 무음 연결 회수(`IdleTimeout`)
 - **감사·인계**: [[Audit-Full-Scan|5개 영역 전수 감사]] · [[Proposals-Upstream|DS_RPC 활용 제안]]
 - **아카이브**: `Legacy/`
 
@@ -29,7 +30,7 @@ updated: 2026-10-01
 6. [[Session]] · [[Pipeline]] · [[Channel]] · [[Handler]]
 7. [[../03-Reference/Public-API|Public-API]] · [[../04-Guides/Getting-Started|Getting-Started]] · [[Implementation-Roadmap]] · [[../03-Reference/Packages|Packages]]
 8. [[../04-Guides/Security|Security & Production Checklist]]
-9. ADR [[0001-transport-channel-abstraction]] … [[0007-rudp-three-way-split-and-polling]] · [[0008-tcp-tls-sslstream|0008 TCP TLS]] · [[0009-rudp-tls-dtls|0009 RUDP TLS]] · [[0013-ipc-stream-named-pipe|0013 IPC.Stream]]
+9. ADR [[0001-transport-channel-abstraction]] … [[0007-rudp-three-way-split-and-polling]] · [[0008-tcp-tls-sslstream|0008 TCP TLS]] · [[0009-rudp-tls-dtls|0009 RUDP TLS]] · [[0013-ipc-stream-named-pipe|0013 IPC.Stream]] · [[0014-commercial-hardening-batch|0014 경화]] · [[0015-uds-transport-and-mtls-rotation|0015 UDS·mTLS 회전]] · [[0016-qos-and-payload-compression|0016 QoS·압축]] · [[0017-streaming-channel|0017 스트리밍]] · [[0018-rate-limit-and-circuit-breaker|0018 리밋·브레이커]]
 
 AI·에이전트: [[../00-AI/CONTEXT|CONTEXT]]부터.
 
