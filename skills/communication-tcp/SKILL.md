@@ -156,6 +156,21 @@ public TcpSession(IByteChannel channel, IMessageConverter converter,
 
 The session **owns** the channel and its pipeline — disposing the session disposes the channel. All send/disconnect semantics are the shared `ISession` contract (see `communication-shared`); `SendOptions` subclasses carry no meaning on TCP (plain `SendOptions` is an empty marker).
 
+### Streaming on TCP (3.2.0)
+
+TCP is a byte channel, so it **supports the streaming API** (`MessageQueueOptions.Streams`, `session.OpenStreamAsync`, `session.StreamOpened`) — the stream frames ride the same length-prefix wire as messages. Pass the same `StreamOptions` to both ends:
+
+```csharp
+MessageQueueOptions options = new() { Streams = new StreamOptions { InitialWindowBytes = 256 * 1024 } };
+using TcpSession session = new(channel, converter, s => handler, options);
+
+using IStreamHandle upload = await session.OpenStreamAsync("file");
+await upload.WriteAsync(largeBuffer);   // chunked + credit-gated; waits instead of buffering
+await upload.CompleteAsync();
+```
+
+Contract details (windows, abort reasons, half-close, limits) live in `communication-shared`; keep handlers off the receive loop — `StreamOpened` fires on it.
+
 ## Options — `TcpTransportOptions`
 
 Given to `TcpConnector.ConnectAsync(..., options)` and `TcpListener.Start(options)`. `null` = all defaults.

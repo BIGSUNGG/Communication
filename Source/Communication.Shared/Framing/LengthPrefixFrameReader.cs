@@ -64,6 +64,14 @@ public sealed class LengthPrefixFrameReader : IDisposable
     /// its length prefix. Read it immediately after the call — the next read overwrites it.
     /// </summary>
     public bool LastFrameCompressed { get; private set; }
+
+    /// <summary>
+    /// Whether the frame returned by the last <see cref="ReadFrameAsync"/> is a stream frame
+    /// (<see cref="LengthPrefixFramer.StreamFlag"/>). Read it immediately after the call — the next read
+    /// overwrites it. A pipeline without the stream channel enabled rejects such a frame instead of
+    /// handing its bytes to the message converter.
+    /// </summary>
+    public bool LastFrameIsStream { get; private set; }
     private int _disposed;
 
     // One CancellationTokenSource per reader, reused across frames (R30) instead of a linked source
@@ -152,7 +160,15 @@ public sealed class LengthPrefixFrameReader : IDisposable
                     {
                         int header = BinaryPrimitives.ReadInt32LittleEndian(_buffer.AsSpan(_offset, LengthPrefixFramer.HeaderSize));
                         LastFrameCompressed = (header & LengthPrefixFramer.CompressedFlag) != 0;
-                        int length = header & ~LengthPrefixFramer.CompressedFlag;
+                        LastFrameIsStream = (header & LengthPrefixFramer.StreamFlag) != 0;
+                        if (LastFrameCompressed && LastFrameIsStream)
+                        {
+                            // The two flags describe mutually exclusive payloads; a frame claiming both is
+                            // ambiguous and must not be guessed at.
+                            throw new InvalidDataException("A frame cannot be both compressed and a stream frame.");
+                        }
+
+                        int length = header & ~LengthPrefixFramer.FlagMask;
                         if (length <= 0)
                         {
                             throw new InvalidDataException($"Invalid frame length: {length}");

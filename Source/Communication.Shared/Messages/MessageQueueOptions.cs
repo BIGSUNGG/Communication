@@ -385,4 +385,13 @@ public sealed class MessageQueueOptions
             _maxDecompressedFrameBytes = value;
         }
     }
+
+    /// <summary>
+    /// Streaming (COM-F08) policy. <c>null</c> (default) leaves the stream channel off: no stream bytes are
+    /// ever written and an inbound stream frame is refused, so a pipeline that never uses it behaves exactly
+    /// as before. Setting it enables <see cref="MessagePipeline.OpenStreamAsync"/> and
+    /// <see cref="MessagePipeline.StreamOpened"/>. Byte-stream transports only (TCP, IPC) — a message-channel
+    /// pipeline (RUDP) rejects the configuration.
+    /// </summary>
+    public Streaming.StreamOptions? Streams { get; set; }
 }

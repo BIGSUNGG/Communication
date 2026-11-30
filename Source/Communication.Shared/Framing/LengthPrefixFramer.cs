@@ -27,6 +27,19 @@ public static class LengthPrefixFramer
     /// </summary>
     public const int CompressedFlag = unchecked((int)0x8000_0000);
 
+    /// <summary>
+    /// Second-high bit of the length field: the payload is a stream frame
+    /// (<c>Communication.Shared.Streaming.StreamFrame</c>) belonging to the stream channel. Also never set
+    /// by a plain length, so a peer that never enables streaming reads no different bytes, and a peer that
+    /// does not understand streams rejects the frame as over-limit (fail closed) instead of misparsing it.
+    /// </summary>
+    public const int StreamFlag = 0x4000_0000;
+
+    /// <summary>
+    /// Bit mask of every flag the length field carries; the remaining bits are the payload length.
+    /// </summary>
+    public const int FlagMask = CompressedFlag | StreamFlag;
+
     /// <summary>Writes a length prefix + payload into <paramref name="destination"/>.</summary>
     public static void WriteFrame(IBufferWriter<byte> destination, ReadOnlySpan<byte> payload)
     {

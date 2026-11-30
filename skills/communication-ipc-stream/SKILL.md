@@ -99,6 +99,10 @@ public IpcSession(IByteChannel channel, IMessageConverter converter,
 
 Same shape and ownership as `TcpSession`: the session owns the channel and pipeline; all send/disconnect semantics are the shared `ISession` contract (`communication-shared`). `SendOptions` carries no per-message meaning on pipes (no delivery methods — that is RUDP-only).
 
+### Streaming on pipes/UDS (3.2.0)
+
+Named pipes and Unix domain sockets are byte channels, so **streaming works** exactly as on TCP: set `MessageQueueOptions.Streams` on both ends, then `session.OpenStreamAsync("route")` / `session.StreamOpened`. Useful for same-machine bulk transfer (dump files, logs, tool exports) without touching the message queue. Windows pipes are multiple-instance, so each connected instance has its own independent stream id space.
+
 ## `NamedPipeByteChannel`
 
 The `IByteChannel` adapter over a connected `PipeStream`. Constructed for you by the connector/listener; construct directly only for custom pipelines:

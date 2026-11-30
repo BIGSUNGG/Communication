@@ -12,6 +12,7 @@ using Communication.Shared.Channels;
 using Communication.Shared.Connection;
 using Communication.Shared.Framing;
 using Communication.Shared.Observability;
+using Communication.Shared.Streaming;
 using Communication.Shared.Threading;
 
 namespace Communication.Shared.Messages;
@@ -45,6 +46,8 @@ public sealed class MessagePipeline : IDisposable
     private readonly SignalGate _dispatchGate = new();
     private readonly CancellationTokenSource _cts = new();
     private readonly LengthPrefixFrameReader? _frameReader;
+    private readonly SemaphoreSlim? _wireGate;      // serialises stream frames with the message batch write
+    private readonly StreamMultiplexer? _streams;   // null = streaming disabled (default)
     private readonly List<PendingSend> _batch = new();
     private int _started;              // Start-once guard
     private int _stopped;              // 0 = running, 1 = stopped
@@ -79,6 +82,20 @@ public sealed class MessagePipeline : IDisposable
         _maxDecompressedFrameBytes = _options.MaxDecompressedFrameBytes;
         _compressedSink = new BufferWriterStream(_compressedScratch);
         _frameReader = new LengthPrefixFrameReader(channel, _options.FrameTimeout, _options.MaxFrameLength, _options.InitialReceiveBufferSize, _options.IdleTimeout);
+
+        if (_options.Streams is { } streamOptions)
+        {
+            // One gate for both writers: a message batch and a stream frame must never interleave on the
+            // wire. Allocated only when streaming is on, so the default path carries no extra lock.
+            _wireGate = new SemaphoreSlim(1, 1);
+            _streams = new StreamMultiplexer(
+                channel,
+                streamOptions,
+                _wireGate,
+                _cts.Token,
+                e => RequestDisconnect(DisconnectReason.Error, e),
+                RaiseStreamOpened);
+        }
     }
 
     /// <summary>Pipeline over a message-oriented channel (no framing, e.g. RUDP).</summary>
@@ -107,10 +124,81 @@ public sealed class MessagePipeline : IDisposable
                 "Payload compression needs the byte-stream framing (length prefix) — it cannot be enabled on a message-channel pipeline such as RUDP.",
                 nameof(options));
         }
+
+        // A message channel has no length prefix either, so a stream frame could not be marked as one —
+        // every message's bytes would have to change. Refuse instead of pretending the feature works.
+        if (_options.Streams is not null)
+        {
+            throw new ArgumentException(
+                "The stream channel needs the byte-stream framing (length prefix) — it is not supported on a message-channel pipeline such as RUDP. Use a byte-stream transport (TCP or IPC).",
+                nameof(options));
+        }
     }
 
     /// <summary>Raised at most once when the receive loop or a channel error detects a disconnect. No reconnection is attempted.</summary>
     public event Action<DisconnectReason, Exception?>? Disconnected;
+
+    /// <summary>
+    /// Raised on the receive loop when the peer opens a stream. Active only when streaming is configured
+    /// (<see cref="MessageQueueOptions.Streams"/>); a peer-opened stream that nobody reads simply stalls
+    /// once its window is full — the receiver's memory stays bounded by
+    /// <see cref="Streaming.StreamOptions.InitialWindowBytes"/>. Subscriber exceptions are isolated.
+    /// </summary>
+    public event EventHandler<StreamOpenedEventArgs>? StreamOpened;
+
+    /// <summary>
+    /// Opens a flow-controlled stream to the peer and returns its handle. Writes bypass the message send
+    /// queue: each chunk is framed and written directly, sharing a wire gate with the send loop.
+    /// </summary>
+    /// <param name="route">Application-defined label; the peer's <see cref="Streaming.StreamOptions.AllowedRoutes"/> decides whether it accepts.</param>
+    /// <param name="options">Optional per-stream limits — they may only tighten the pipeline's policy.</param>
+    /// <param name="cancellationToken">Cancels the open (an open whose frame was already written leaves the stream open; abort it explicitly).</param>
+    /// <exception cref="NotSupportedException">Streaming is not configured on this pipeline.</exception>
+    public Task<IStreamHandle> OpenStreamAsync(string route, StreamOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        StreamMultiplexer? streams = _streams;
+        if (streams is null)
+        {
+            return Task.FromException<IStreamHandle>(new NotSupportedException(
+                "Streaming is not enabled on this pipeline — set MessageQueueOptions.Streams to use it."));
+        }
+
+        if (Volatile.Read(ref _stopped) != 0)
+        {
+            return Task.FromException<IStreamHandle>(new InvalidOperationException("Cannot open a stream: the pipeline has stopped."));
+        }
+
+        return OpenStreamCoreAsync(streams, route, options, cancellationToken);
+    }
+
+    private static async Task<IStreamHandle> OpenStreamCoreAsync(
+        StreamMultiplexer streams,
+        string route,
+        StreamOptions? options,
+        CancellationToken cancellationToken)
+        => await streams.OpenAsync(route, options, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Raises <see cref="StreamOpened"/>, isolating throwing subscribers so one cannot stall the connection.</summary>
+    private void RaiseStreamOpened(StreamOpenedEventArgs args)
+    {
+        EventHandler<StreamOpenedEventArgs>? subscribers = StreamOpened;
+        if (subscribers is null)
+        {
+            return;
+        }
+
+        foreach (Delegate subscriber in subscribers.GetInvocationList())
+        {
+            try
+            {
+                ((EventHandler<StreamOpenedEventArgs>)subscriber)(this, args);
+            }
+            catch (Exception e)
+            {
+                Trace.TraceError($"StreamOpened subscriber exception — isolated, continuing: {e}");
+            }
+        }
+    }
 
     /// <summary>
     /// Raised when a single outbound message is isolated instead of sent (serialization failure, an
@@ -264,6 +352,8 @@ public sealed class MessagePipeline : IDisposable
         }
 
         // Loops catch ObjectDisposedException and exit quietly.
+        _streams?.Dispose();
+        _wireGate?.Dispose();
         _sendSlots.Dispose();
         _receiveSlots.Dispose();
         _frameReader?.Dispose();
@@ -381,6 +471,26 @@ public sealed class MessagePipeline : IDisposable
         writer.Clear();
         _batch.Clear();
 
+        // Hold the wire gate across the whole batch: a stream frame written by OpenStreamAsync's handle
+        // must never land inside the batch. With streaming off there is no gate and no extra cost.
+        SemaphoreSlim? wireGate = _wireGate;
+        if (wireGate is not null)
+        {
+            await wireGate.WaitAsync(_cts.Token).ConfigureAwait(false);
+        }
+
+        try
+        {
+            await WriteBatchFramesAsync(writer).ConfigureAwait(false);
+        }
+        finally
+        {
+            wireGate?.Release();
+        }
+    }
+
+    private async Task WriteBatchFramesAsync(PooledBufferWriter writer)
+    {
         while (_sendQueue.TryDequeue(out PendingSend item))
         {
             int frameStart = writer.WrittenCount;
@@ -598,6 +708,38 @@ public sealed class MessagePipeline : IDisposable
 
                 object message;
                 bool compressed = _frameReader.LastFrameCompressed;
+
+                if (_frameReader.LastFrameIsStream)
+                {
+                    // Streaming (COM-F08): the bytes belong to the stream channel, never to the message
+                    // converter. The reader's slice dies at the next read, so the multiplexer copies before
+                    // returning.
+                    if (_streams is null)
+                    {
+                        // A stream frame from a peer that never negotiated streaming: fail closed rather
+                        // than hand its bytes to the converter, which would misread them.
+                        RecordDroppedMessage("stream_unexpected");
+                        RequestDisconnect(DisconnectReason.Error,
+                            new InvalidDataException("Received a stream frame while streaming is disabled."));
+                        return;
+                    }
+
+                    try
+                    {
+                        _streams.OnFrame(frame);
+                    }
+                    catch (InvalidDataException e)
+                    {
+                        // Fail closed: a malformed stream frame is never partially applied.
+                        RecordDroppedMessage("stream_protocol");
+                        RequestDisconnect(DisconnectReason.Error, e);
+                        return;
+                    }
+
+                    Interlocked.Increment(ref _receivedCount);
+                    CommunicationMetrics.RecordReceived(frame.Length, Transport, SessionId);
+                    continue;
+                }
                 try
                 {
                     if (!compressed)
@@ -1072,6 +1214,10 @@ public sealed class MessagePipeline : IDisposable
         }
 
         Disconnected?.Invoke(reason, exception);
+
+        // Fail pending stream operations now rather than when the owner gets around to disposing — a
+        // blocked reader must not wait for an application teardown that may take a while.
+        _streams?.FailAll();
 
         // Stop after notifying — even a standalone pipeline then faults later sends and its
         // loops exit. Order matters: stopping first could re-enter this path from subscribers

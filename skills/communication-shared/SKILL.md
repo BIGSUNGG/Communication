@@ -132,6 +132,7 @@ Pass to `TcpSession`/`RudpSession`/`MessagePipeline` as the last argument.
 | `CompressionEnabled` | `false` | **payload compression** (2026-11-30, COM-F06) with BCL `BrotliStream` at `CompressionLevel.Fastest`, applied **in the pipeline** on byte-channel frames. The flag is the high bit of the existing 4-byte length prefix (`LengthPrefixFramer.CompressedFlag`), so with it off the wire bytes are **identical to 3.0.0**. Peers opt in on **both** ends: a flagged frame at a pipeline with compression off is rejected (`dropped{reason=compression_unexpected}` → `Error` disconnect). `IMessageChannel` transports (RUDP) frame themselves and **refuse this option at construction** with `ArgumentException` |
 | `CompressionThresholdBytes` | `512` | frames smaller than this are **never compressed** (no CPU, no byte change). Above it the compressed form is used only when actually smaller. Rationale in ADR 0016: the 512 B break-even point, measured 21.7% wire at 512 B, 2.8% at 4 KB, 0.2% at 64 KB |
 | `MaxDecompressedFrameBytes` | `4 MB` | one decompressed frame's cap (decompression-bomb defense), measured against the **actual decompressed byte count**, not the rounded-up `ArrayPool` bucket — limit 1000 rejects 1001 and 1024 but accepts 1000. Exceeding it discards the partial result and closes the session with `DisconnectReason.Error` (`reason=decompression_bomb`); a corrupt stream is `decompression_error`. Range 1..`LengthPrefixFramer.MaxFrameLength` (64 MB) |
+| `Streams` | `null` (off) | **streaming channel policy** (`StreamOptions`, 2026-11-30 COM-F08). `null` means literally no stream code path, no wire gate and no buffers — the wire bytes and behavior are **identical to 3.1.0** and `OpenStreamAsync` throws `NotSupportedException`. When set, bit 30 of the length prefix (`LengthPrefixFramer.StreamFlag`) marks stream frames, and stream writes share the message batch's wire gate so frames never interleave. **Byte-stream transports only** (TCP, IPC) — an `IMessageChannel` pipeline (RUDP) refuses it at construction with `ArgumentException` |
 
 Invalid values (`0`/negative `MaxFrameLength`, etc.) throw `ArgumentOutOfRangeException` at set time.
 
@@ -187,6 +188,9 @@ Wire format on byte channels: **4-byte little-endian length prefix + payload**.
 | --- | --- |
 | `HeaderSize` | `4` |
 | `MaxFrameLength` | 64 MB absolute cap |
+| `CompressedFlag` | `1 << 31` — the frame body is Brotli-compressed (COM-F06) |
+| `StreamFlag` | `1 << 30` — the frame is a **stream frame**, not a message (COM-F08) |
+| `FlagMask` | `CompressedFlag` OR `StreamFlag` — mask a header with `~(int)FlagMask` to get the payload length |
 | `WriteFrame(IBufferWriter<byte>, ReadOnlySpan<byte>)` | writes prefix + payload; `ArgumentException` if payload exceeds 64 MB |
 
 ### `LengthPrefixFrameReader`
@@ -202,6 +206,56 @@ reader.Dispose();
 - Completed frames are returned as **zero-copy slices valid only until the next read** — deserialize/copy before reading again.
 - Compacts the buffer only when the read window runs out (per-frame compaction would make bundled frames O(N²)).
 - Failure modes are fail-closed: header/payload EOF (`EndOfStreamException` on clean mid-frame close → transport layer turns it into a disconnect), length `<= 0` or `> max` (`InvalidDataException` → `Error` disconnect), incomplete frame past the deadline (`TimeoutException` → `Timeout` disconnect). Fully idle connections are exempt from the deadline.
+- `LastFrameCompressed` / `LastFrameIsStream` report the flags of the frame you just read; the returned length is already masked. A frame with **both** flags set is a protocol violation (`InvalidDataException` → `Error`), never a guess.
+
+## Streaming — `IStreamHandle` / `OpenStreamAsync` (3.2.0)
+
+Big payloads that should not become messages (files, logs, buffers larger than one frame). Needs `MessageQueueOptions.Streams` on **both** ends. Design: ADR 0017; guide: `Document/04-Guides/Streaming.md`.
+
+```csharp
+MessageQueueOptions options = new()
+{
+    Streams = new StreamOptions
+    {
+        AllowedRoutes = new[] { "file", "logs" }, // null (default) = any route
+        MaxConcurrentStreams = 16,                 // inbound streams this side accepts
+        InitialWindowBytes = 256 * 1024,           // per-stream receive window (credit)
+        MaxChunkBytes = 64 * 1024,                 // max body per Data frame
+        MaxStreamBytes = 128L * 1024 * 1024,       // per-stream total
+        MaxTotalBytes = 64L * 1024 * 1024,         // unread buffered bytes, all streams
+    },
+};
+
+using IStreamHandle stream = await session.OpenStreamAsync("file");
+await stream.WriteAsync(payload);        // chunked + credit-gated for you
+await stream.CompleteAsync();            // half-close the send direction
+int read = await stream.ReadAsync(responseBuffer);  // 0 = remote completed and drained
+
+session.StreamOpened += (_, e) => _ = Task.Run(async () =>   // fires on the receive loop — never block it
+{
+    byte[] buffer = new byte[16 * 1024];
+    int n;
+    while ((n = await e.Stream.ReadAsync(buffer)) > 0) Consume(buffer.AsSpan(0, n));
+    await e.Stream.CompleteAsync();
+});
+```
+
+| Contract | Behavior |
+| --- | --- |
+| Ordering | preserved within one stream; **independent** of message ordering |
+| Half-close | `CompleteAsync()` closes only your send direction; the peer can still send. `ReadAsync` → `0` means *remote completed and you drained its bytes* |
+| Abort | `Abort()`, or `Dispose()` of an unfinished stream, resets both directions; pending and later calls throw `StreamAbortedException` with `Reason` |
+| Dispose after complete | local cleanup only — sends **no** Reset frame (the peer already knows) |
+| Concurrency | one pending read and one pending write per stream; a concurrent second call throws `InvalidOperationException` (byte order is never silently interleaved) |
+| Backpressure | a full receive window makes `WriteAsync` **wait**; cancelling that wait leaves the bytes already written valid |
+| Read semantics | reads return **whatever is buffered** (not a frame, not a full buffer); `0` only at clean remote completion |
+| `IsOpen` | false after either direction completed? **No** — false only once aborted or both directions closed |
+| Failure | a disconnect fails every live stream with `StreamAbortReason.Disconnected` |
+| Bounds | `MaxStreamBytes` / `MaxTotalBytes` / `MaxConcurrentStreams` / window overrun abort with `TooLarge` / `TooManyStreams` / `WindowExceeded` — never truncated, never partially applied |
+| Route check | receiver-enforced whitelist: an unlisted (or over-long) route is reset with `RouteRejected` and never reaches `StreamOpened` |
+| ID misuse | `Data` for an unknown stream id is answered with `ProtocolError` reset; **the connection stays up** |
+| Per-open options | `OpenStreamAsync(route, options)` may only **tighten** the pipeline policy — asking for a larger `MaxStreamBytes`/`InitialWindowBytes`/`MaxChunkBytes` throws `ArgumentOutOfRangeException` |
+| Scope of the receiver cap | `MaxConcurrentStreams` bounds streams the **peer** opened; streams you open are the application's own resource decision |
 
 ## Exception & Error
 
@@ -212,6 +266,11 @@ reader.Dispose();
 | `ArgumentNullException` | session/pipeline/handler/framer constructors and registrations | null channel/converter/handler/session; null message type or handler in `Register*` |
 | `ArgumentException` | `LengthPrefixFramer.WriteFrame` | payload larger than the 64 MB absolute cap |
 | `ArgumentOutOfRangeException` | `MessageQueueOptions` setters | non-positive `MaxFrameLength` (values above 64 MB are also refused) |
+| `ArgumentException` | `MessagePipeline` ctor | `Streams` set on an `IMessageChannel` pipeline (RUDP) — the byte-stream framing is required |
+| `ArgumentOutOfRangeException` | `StreamOptions` `init` | non-positive window / chunk / byte caps / concurrency / route length, or a per-open option looser than the pipeline policy |
+| `NotSupportedException` | `OpenStreamAsync` | streaming is off (`MessageQueueOptions.Streams == null`) |
+| `InvalidOperationException` | `OpenStreamAsync` / `IStreamHandle.ReadAsync`/`WriteAsync` | session already stopped; or a second concurrent read/write on the same stream |
+| `IOException` (`StreamAbortedException`) | every stream call after a reset | `Reason`: `Aborted`, `TooLarge`, `RouteRejected`, `TooManyStreams`, `ProtocolError`, `WindowExceeded`, `Disconnected` |
 | `InvalidOperationException` | `MessagePipeline.Start()` | called more than once ("Start can only be called once.") |
 | `InvalidOperationException` | `Session.AttachPipeline` | called more than once (library-internal misuse) |
 | `ObjectDisposedException` / `EndOfStreamException` | `LengthPrefixFrameReader.ReadFrameAsync` | reader disposed mid-read / clean stream end mid-frame (transports convert these into disconnects — you meet them only when using the reader directly) |
@@ -227,6 +286,8 @@ reader.Dispose();
 | Malformed frame (length `<= 0` / over `MaxFrameLength`) / deserialization failure | `InvalidDataException` → `Error` disconnect (fail-closed) |
 | Incomplete frame within `FrameTimeout` (or byte-stream silence past `IdleTimeout`) | `Timeout` disconnect (fully idle connections are exempt from `FrameTimeout` only — `IdleTimeout` is *for* them, and is off by default) |
 | Per-peer RUDP reliable queue at `MaxPendingReliablePackets` | that send fails locally, `SendFailed` fires, **the session stays connected** |
+| Stream frame arriving while streaming is off | `dropped{reason=stream_unexpected}` → `Error` disconnect (never deserialized as a message) |
+| Stream protocol violation (unknown op, bad header, both flags set, window overrun) | `dropped{reason=stream_protocol}` where it aborts the connection → `Error` disconnect; recoverable violations (unknown stream id) reset only that stream |
 
 ### `DisconnectReason` reference (shared contract)
 
@@ -299,6 +360,7 @@ Heartbeat = an ordinary app message on an app timer; on ping-timeout call `sessi
 ## Known Limits
 
 - `SendOptions` in the shared layer carries `Priority`/`Category` (2026-11-30); only the RUDP stack attaches delivery meaning to subclasses (`RudpSendOptions`).
+- Streaming (2026-11-30) needs the byte-stream framing: **TCP and IPC only**, refused on RUDP. A peer-opened stream stays registered on the transport until it is completed and consumed (or aborted) — a handler that never reads or aborts it keeps the peer's bytes in a bounded window buffer. Stream bytes are **not** compressed (compression is a message-frame flag) and are not retransmitted on RUDP (unsupported there).
 - Base-type fallback handler routing assumes few registrations (linear scan per miss).
 - No encryption, no multiplexing — TLS/DTLS is transport-level (see sibling skills). Payload compression exists but is **opt-in on byte channels only** (`CompressionEnabled`, 2026-11-30); it is not encryption, not DTLS-level compression, and not available on `IMessageChannel` (RUDP) pipelines.
 - `SendFailed`/counters live on `MessagePipeline` **and** are exposed read-only on `ISession` (DIM aggregates, 2026-11-29); an isolated send is still invisible to a caller that ignores the returned Task, so `await` or use `SendAndFlushAsync` when failure matters.

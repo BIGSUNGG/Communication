@@ -7,6 +7,7 @@ using Communication.Shared.Channels;
 using Communication.Shared.Connection;
 using Communication.Shared.Messages;
 using Communication.Shared.Observability;
+using Communication.Shared.Streaming;
 
 namespace Communication.Shared.Sessions;
 
@@ -158,6 +159,40 @@ public abstract class Session : ISession
     }
 
     public void Disconnect() => MarkDisconnected(DisconnectReason.Local, null);
+
+    /// <summary>
+    /// Raised when the peer opens a stream on this session. Active only when the session's
+    /// <see cref="MessageQueueOptions.Streams"/> is set — the pipeline owns the event, the session
+    /// forwards it so callers need not reach past the session.
+    /// </summary>
+    public event EventHandler<StreamOpenedEventArgs>? StreamOpened
+    {
+        add
+        {
+            _pipeline!.StreamOpened += value;
+        }
+
+        remove
+        {
+            _pipeline!.StreamOpened -= value;
+        }
+    }
+
+    /// <summary>
+    /// Opens a flow-controlled stream to the peer. Requires <see cref="MessageQueueOptions.Streams"/> on this
+    /// session's transport options.
+    /// </summary>
+    /// <exception cref="NotSupportedException">Streaming is not enabled on this session.</exception>
+    public Task<IStreamHandle> OpenStreamAsync(string route, StreamOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        MessagePipeline? pipeline = GetLivePipeline();
+        if (pipeline is null)
+        {
+            return Task.FromException<IStreamHandle>(NoLivePipelineException());
+        }
+
+        return pipeline.OpenStreamAsync(route, options, cancellationToken);
+    }
 
     public void Dispose()
     {

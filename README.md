@@ -175,6 +175,16 @@ Runnable end-to-end samples live in [`Sandbox/Chat.TCP`](Sandbox/Chat.TCP/) and 
 - **Wire compatibility is opt-in on both ends:** a compressed frame is only exchanged between peers that both enabled compression. Measured cost/benefit (ADR 0016): at 512 B the wire shrinks to **21.7%**, at 4 KB to **2.8%**, at 64 KB to **0.2%**, for ~5–14 µs of Brotli per message.
 
 
+### Streaming channel (3.2.0, opt-in)
+
+- **Busy payloads that outgrow a message.** `MessageQueueOptions.Streams` (default **`null`**) turns on a stream layer: `await session.OpenStreamAsync("route")` returns an `IStreamHandle` whose `WriteAsync`/`ReadAsync` move arbitrary-length bytes **without going through the message queue**, or chunking them yourself. The peer gets `Session.StreamOpened` (equivalently `MessagePipeline.StreamOpened`).
+- **Wire stays the message wire.** A stream frame is the same length-prefixed frame with a reserved bit (`LengthPrefixFramer.StreamFlag`, bit 30; bit 31 stays compression) and a 10-byte body header — so messages and streams share one connection, and two flag bits on one frame is a protocol violation that closes the session. **With streaming off the wire bytes are identical to 3.1.0** and `OpenStreamAsync` throws `NotSupportedException`.
+- **Backpressure is real:** the receiver buffers at most `InitialWindowBytes` (default **256 KB**) per stream and returns credit as you consume, so a `WriteAsync` into a full window *waits* instead of growing memory. `MaxChunkBytes` (default **64 KB**) is how large one `Data` frame gets.
+- **Bounds fail closed:** `MaxStreamBytes` (default **128 MB** per stream), `MaxTotalBytes` (default **64 MB** of unread buffered bytes across all streams) and `MaxConcurrentStreams` (default **16** inbound) abort the stream with a `StreamAbortedException` reason (`TooLarge`, `TooManyStreams`) instead of truncating. `AllowedRoutes` (default **`null`** = all) is a receiver-enforced whitelist — an unlisted route is reset with `RouteRejected` and never reaches your code, and a `Data` frame for an unknown stream id is answered with `ProtocolError` (connection stays up).
+- **Graceful and abrupt ends are distinct:** `CompleteAsync()` half-closes the sending direction (reads on the other side keep working, `ReadAsync` returning `0` means *remote finished and you drained it*), `Abort()`/`Dispose()` of an unfinished stream resets both directions, and a disconnect fails every live stream with reason `Disconnected`. One read and one write may be in flight per direction — a concurrent second call throws `InvalidOperationException` rather than silently interleaving bytes.
+- **Transports:** TCP and IPC (named pipe, UDS) — they are byte channels. RUDP frames its own messages, so **streaming is unsupported there and refuses loudly** (`ArgumentException` at pipeline construction), never silently.
+
+
 ### Receive path
 
 - Byte channels: EOF at a frame boundary → `Disconnected(Remote)`; mid-frame EOF or malformed length (≤ 0, over limit) → `Disconnected(Error)`.

@@ -123,6 +123,47 @@ event EventHandler<DisconnectedEventArgs> Disconnected; // 세션당 1회 + 늦�
 
 **재접속 이벤트 없음.** 재시도 루프는 `ReconnectingConnector<T>`가 제공하고, 세션 재수립·상태 재전송은 여전히 앱(DRPC) 몫이다 — 아래 § 재연결.
 
+## 스트리밍 — `OpenStreamAsync` / `IStreamHandle` (2026-11-30, COM-F08 · 3.2.0)
+
+큰 페이로드를 **메시지 큐를 거치지 않고** 조각내어 흘려보내는 채널. `ISession`이 아니라 `Session`·`MessagePipeline`에 붙는다(이벤트 멤버는 인터페이스 기본 구현으로 표현할 수 없고, 기존 구현체를 깨지 않기 위해). 결정: [[../05-Decisions/0017-streaming-channel|ADR 0017]], 사용법: [[../04-Guides/Streaming|Streaming]].
+
+```text
+// MessagePipeline · Session 공통
+Task<IStreamHandle> OpenStreamAsync(string route, StreamOptions? options = null, CancellationToken cancellationToken = default);
+event EventHandler<StreamOpenedEventArgs> StreamOpened;   // 피어가 스트림을 열었을 때
+
+public interface IStreamHandle : IDisposable
+{
+    int StreamId { get; }        // 이 연결에서의 id (연 스트림 쪽이 매긴다)
+    string Route { get; }
+    bool IsOpen { get; }         // 중단되지 않았고 양방향이 닫히지 않음
+    ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default);
+    ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default);
+    Task CompleteAsync();        // 송신 방향만 닫는 half-close (멱등)
+    void Abort();                // 양방향 리셋 (Dispose와 동일 — 단, Complete 후 Dispose는 로컬 정리)
+}
+
+public sealed class StreamOpenedEventArgs : EventArgs { IStreamHandle Stream { get; } }
+public sealed class StreamAbortedException : IOException { StreamAbortReason Reason { get; } }
+public enum StreamAbortReason { Aborted = 1, TooLarge = 2, RouteRejected = 3, TooManyStreams = 4, ProtocolError = 5, WindowExceeded = 6, Disconnected = 7 }
+```
+
+**와이어** — 기존 길이 접두사 프레임을 그대로 쓰고 **길이 필드의 비트 30**을 스트림 표시로 예약한다. 바디는 10바이트 헤더(`op`, 오프너 플래그, `int32` id, `int32` 인자, 선택 바디)다. 비트 31은 압축(COM-F06) — 둘을 같이 세운 프레임은 프로토콜 위반으로 **단절**한다. 헤더 레이아웃·opcode·흐름 제어 근거는 ADR 0017.
+
+| 계약 | 동작 |
+| --- | --- |
+| 기본값 | `MessageQueueOptions.Streams`가 `null`이면 스트림 경로 없음, **와이어 바이트 3.1.0과 동일**, `OpenStreamAsync`는 `NotSupportedException` |
+| 전송 | TCP · IPC(Named Pipe/UDS) 지원. **RUDP는 미지원** — `IMessageChannel` 파이프라인 생성 시 `ArgumentException`(명시적 실패) |
+| 흐름 제어 | 수신 윈도우(`InitialWindowBytes`)만큼만 버퍼링하고 소비분을 크레딧으로 돌려줌 → 창이 비면 `WriteAsync`가 **대기**(백프레셔) |
+| 상한 | 스트림별 총 바이트(`MaxStreamBytes`), 전체 미소비 버퍼 합(`MaxTotalBytes`), 동시 수락 스트림(`MaxConcurrentStreams`) — 초과는 **부분 적용 없이** 리셋 |
+| 보안 | `AllowedRoutes` 화이트리스트(기본 `null`=전부 허용, 수신 측 강제), 라우트 길이 상한, 없는 스트림 id로 온 `Data`는 좌표 오용으로 **리셋**(연결은 유지) |
+| 동시성 | 방향별 대기 1건 — 동시 2회는 `InvalidOperationException` |
+| 반쪽 닫힘 | `CompleteAsync` 후에도 반대 방향 읽기 계속. `ReadAsync`가 0이면 상대 정상 종료 + 버퍼 소진 |
+| 중단 | 양쪽 대기·이후 호출이 `StreamAbortedException(Reason)` |
+| 실패 전파 | 연결 끊김 시 모든 스트림이 `Disconnected` 사유로 실패(`Disconnect` 1회 보장과 독립) |
+
+`LengthPrefixFrameReader.LastFrameIsStream`(bool)은 방금 읽은 프레임이 스트림 프레임이었는지 노출한다 — 커스텀 수신 경로·진단용(길이는 플래그를 마스킹한 값).
+
 ## 런타임 의미 (합의 2026-08-31)
 
 - 끊김·Dispose·파이프라인 미부착 세션의 `SendAsync` / `SendAndFlushAsync`는 **예외로 완료된 Task**를 반환한다 (동기 throw 아님, 무시 아님). `SendAndFlushAsync`는 토큰이 이미 취소됐으면 큐잉 없이 즉시 취소 완료 Task를 반환한다.

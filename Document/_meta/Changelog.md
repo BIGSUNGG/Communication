@@ -10,6 +10,22 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — COM-F08 스트리밍 채널 (3.2.0)
+
+COM L 웨이브3 요구를 **옵트인**으로 넣었다. `MessageQueueOptions.Streams`가 `null`(기본)이면 스트림 코드 경로·와이어 게이트·버퍼가 아예 없고 **와이어 바이트가 3.1.0과 동일**하며 `OpenStreamAsync`가 `NotSupportedException`을 낸다 — 켠 앱만 동작이 바뀐다. 결정·기각 대안·되돌림 근거: [[../05-Decisions/0017-streaming-channel|ADR 0017]].
+
+**새 프레이밍을 만들지 않았다.** 스트림 프레임은 기존 길이 접두사 프레임 그대로이고, 길이 필드의 **비트 30**(`LengthPrefixFramer.StreamFlag`)이 스트림 표시다(비트 31은 COM-F06 압축). 바디는 10바이트 헤더(`op`, 오프너 플래그, `int32` 스트림 id, `int32` 인자, 선택 바디)이고 opcode는 `Open=1`/`Data=2`/`Complete=3`/`Reset=4`/`Window=5`. 그래서 메시지와 스트림이 **한 연결을 공유**하고, 두 비트를 같이 세운 프레임은 프로토콜 위반으로 `DisconnectReason.Error` 단절이다. 압축을 끈 파이프라인이 스트림 프레임을 받으면 `stream_unexpected`, 스트림을 끈 피어가 받으면 `Reason` 그대로 `Error` — 어느 쪽도 바이트를 메시지로 오독하지 않는다(fail-closed).
+
+**id 공간은 방향별로 갈랐다.** 스트림 id는 `int32`이고, 프레임의 **오프너 플래그**(이 프레임을 보낸 쪽이 스트림을 열었는가)가 그 id를 어느 사전(`_local`/`_remote`)에서 찾을지 정한다. 클라이언트/서버 역할도, id 협상도, 충돌 해소도 필요 없고 두 쪽이 같은 번호를 동시에 써도 서로 다른 스트림이다. 없는 id로 온 `Data`는 좌표 오용으로 보고 `ProtocolError` 리셋을 돌려보낸다(연결은 유지 — 악의적 피어가 남의 스트림을 건드리지 못한다).
+
+**흐름 제어는 크레딧 창이다.** 수신 버퍼는 스트림당 `InitialWindowBytes`(기본 256KB)를 넘을 수 없고, 소비한 만큼 `Window` 프레임으로 되돌려 준다(반 창 이상 모였을 때, 또는 버퍼가 비면 즉시). 창이 빈 송신자의 `WriteAsync`는 **대기**한다 — 느린 소비자가 메모리를 무제한으로 먹지 못하고, 큰 write는 `MaxChunkBytes`(기본 64KB)로 쪼개져 조각마다 크레딧을 기다린다. 크레딧·데이터 깨우기는 기존 `SignalGate`를 재사용하되 **단발성 게이트**라 대기 후 `ResetPendingAndResignalIf`로 조건을 재확인한다(두 번째 신호가 유실되면 영원히 잠들던 교착을 테스트가 잡아냈다).
+
+**상한·취소·반쪽 닫힘.** `MaxStreamBytes`(스트림당 128MB)·`MaxTotalBytes`(전체 미소비 버퍼 64MB)·`MaxConcurrentStreams`(수락 16) 초과는 **잘라내지 않고** `TooLarge`/`TooManyStreams`로 리셋한다. `CompleteAsync()`는 송신 방향만 닫는 half-close(상대 `ReadAsync`가 0을 돌려주는 것은 정상 종료+소진), `Abort()`는 양방향 리셋, 끊김은 모든 스트림을 `Disconnected` 사유로 실패시킨다. 방향별 대기 1건 제한(`InvalidOperationException`)으로 바이트 순서를 조용히 섞지 않는다.
+
+**전송.** TCP·IPC(바이트 채널)에서 동작하고, 스스로 프레이밍하는 `IMessageChannel`(RUDP) 파이프라인은 옵션을 켜면 생성 시 `ArgumentException`으로 **명시적으로 거부**한다. 스트림 프레임 쓰기는 메시지 배치와 **같은 와이어 게이트**(`SemaphoreSlim(1,1)`)를 공유해 배치 중간에 끼어들지 않으며, 게이트는 스트림을 켤 때만 할당된다.
+
+**검증.** build 경고 0·오류 0, `dotnet test Communication.sln -c Release --no-build` **357건 전부 통과**(직전 343 + 스트림 15, 3회 연속 스트림 필터 15/15), `git status` clean. 되돌림 프로브 2건: (1) `MessagePipeline`의 스트림 분기를 지우면 스트림 프레임이 메시지로 디시리얼라이즈되어 `RoundTrip_OpensReadsAndHalfCloses`·`MessageChannelPipeline_RejectsStreamingConfig` 등 15건 중 다수가 실패하고, (2) `LengthPrefixFrameReader`의 플래그 마스킹을 `~CompressedFlag`로 되돌리면 스트림 프레임 길이가 1GB대로 읽혀 전 케이스가 단절된다 — 복원 후 전부 재통과. 문서: ADR 0017, `04-Guides/Streaming.md`, Configuration(`Streams` 행 + `StreamOptions` 절), Public-API(스트리밍 절), README, `skills/communication-shared`·`communication-tcp`·`communication-ipc-stream`, 버전 3.2.0.
+
 ## 2026-11-30 — COM L 웨이브2 리뷰 BLOCK 해소 (F1·F2)
 
 리뷰 `.crew/reviews/lwave2-COM.md`의 BLOCK 2건을 **코드를 계약에 맞추는 방식**으로 닫았다. 두 건 모두 문서가 이미 주장하던 보장을 코드가 실제로는 지키지 못하던 경우다.

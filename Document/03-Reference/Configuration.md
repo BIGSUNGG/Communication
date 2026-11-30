@@ -29,6 +29,27 @@ updated: 2026-11-30
 | `CompressionEnabled` | **신규(2026-11-30, COM-F06)** — 페이로드 압축(Brotli `Fastest`) 옵트인. 바이트 채널 프레임의 **길이 접두사 최상위 비트**로 표시되어 압축 프레임은 **켠 피어끼리만** 교환된다. 기본 off에서 프레임 바이트는 3.0.0과 **완전히 동일**하다. `IMessageChannel`(RUDP) 경로는 파이프라인 프레임 헤더가 없어 생성 시 `ArgumentException` | `false` |
 | `CompressionThresholdBytes` | **신규(2026-11-30, COM-F06)** — 이 길이(프레임 바디 바이트) **미만은 압축을 시도하지 않는다**. 0 이하 거부. 근거: 벤치에서 512B까지는 이득이 미미하고 CPU만 소모(ADR 0016) | `512` |
 | `MaxDecompressedFrameBytes` | **신규(2026-11-30, COM-F06)** — 압축 프레임 **1건의 해제 상한**(폭탄 방어). 판정은 `ArrayPool` 버킷 올림과 무관하게 **실제 해제 바이트 수**로 한다(한도 1000이면 1001·1024 모두 거부, 1000은 수용). 초과 시 부분 결과를 버리고 `reason=decompression_bomb` + `DisconnectReason.Error` **단절**(fail-closed). 손상 스트림은 `decompression_error`, 압축을 끈 파이프라인이 플래그 프레임을 받으면 `compression_unexpected`. 1~`LengthPrefixFramer.MaxFrameLength`(64MB)만 허용 | `4MB`(`DefaultMaxFrameLength`) |
+| `Streams` | **신규(2026-11-30, COM-F08)** — 스트리밍 채널 정책(`StreamOptions`). `null`(기본)이면 스트림 코드 경로·와이어 게이트·버퍼가 존재하지 않고 **와이어 바이트·동작이 3.1.0과 동일**하며 `OpenStreamAsync`가 `NotSupportedException`을 낸다. 켜면 길이 접두사의 비트 30이 스트림 프레임 표시가 되고, 프레임 쓰기는 메시지 배치와 **같은 와이어 게이트**를 공유한다(프레임이 배치 중간에 끼지 않는다). 바이트 스트림 전송(TCP·IPC) 전용 — `IMessageChannel`(RUDP) 파이프라인은 생성 시 `ArgumentException` | `null`(off) |
+
+## StreamOptions (스트리밍, 2026-11-30, COM-F08)
+
+`MessageQueueOptions.Streams`에 넘기는 **불변(`init`) 정책 객체**. 파이프라인이 생성 시점에 스냅샷한다. 기본값은 전부 보수적이며, **기본 `Streams=null`에서는 아래 값이 전혀 쓰이지 않는다**. [[../05-Decisions/0017-streaming-channel|ADR 0017]].
+
+| 옵션 | 설명 | 기본 |
+| ------ | ------ | ------ |
+| `AllowedRoutes` | **보안** — 수락할 라우트 화이트리스트(순서 무관 `HashSet`, `Ordinal` 비교). 목록에 없거나 `MaxRouteLength`를 넘는 라우트는 **거부**하고 여는 쪽 스트림을 `RouteRejected`로 리셋한다(수신 측 애플리케이션에는 전달되지 않는다). `null` = 모두 허용 | `null` |
+| `MaxConcurrentStreams` | **이쪽이 수락하는** 피어-발 동시 스트림 상한. 초과 `Open`은 `TooManyStreams`로 리셋. 내가 여는 스트림은 이 상한에 포함되지 않는다(애플리케이션의 자원 결정) | `16` |
+| `InitialWindowBytes` | 스트림 1건의 **수신 버퍼 상한 = 크레딧 창**. 수신 버퍼가 이 값을 넘을 수 없고, 소비한 만큼 `Window` 프레임으로 되돌려 준다(반 창 이상 모이면, 또는 버퍼가 비면 즉시). 결과적으로 스트림당 메모리가 상한을 갖고, 송신자의 `WriteAsync`가 자연히 감속한다 | `256KB` |
+| `MaxChunkBytes` | `WriteAsync` 한 번이 만들 수 있는 **`Data` 프레임 바디의 최대 크기**. 큰 write는 이 크기로 쪼개지고 조각마다 크레딧을 기다린다. `MaxFrameLength`(기본 4MB)보다 커도 무의미 | `64KB` |
+| `MaxStreamBytes` | 스트림 1건의 **총 바이트 상한**(송신·수신 각각). 초과는 잘라내지 않고 `TooLarge`로 리셋한다(fail-closed). 수신 측 판정은 실제 누적 바이트 | `128MB` |
+| `MaxTotalBytes` | **모든 스트림의 미소비 버퍼 합** 상한(인터락 회계). 초과 시 그 스트림을 `TooLarge`로 리셋 — 동시 다수 스트림이 메모리를 무제한으로 먹지 못한다 | `64MB` |
+| `MaxRouteLength` | 라우트 UTF-8 바이트 상한. 초과 라우트는 여는 쪽에서 `ArgumentException`, 수신 측에서는 `RouteRejected` | `256` |
+
+**스트림별 재정의** — `OpenStreamAsync(route, options)`의 `options`는 **파이프라인 정책을 조일 수만 있다**(더 큰 `MaxStreamBytes`·`InitialWindowBytes`·`MaxChunkBytes` 요구는 `ArgumentOutOfRangeException`). 조용히 넓히지 않는다.
+
+**검증** — 모든 값은 `init`에서 0 이하를 `ArgumentOutOfRangeException`으로 거부한다(라우트 목록만 `null` 허용). 잘못된 설정은 첫 스트림이 아니라 **옵션 구성 시점**에 드러난다.
+
+**호환성** — (1) 스트림을 켠 파이프라인도 **일반 메시지 프레임에는 스트림 비트를 세우지 않는다**(수신 측은 비트만 보고 종류를 가른다). (2) 스트림을 끈 피어가 스트림 프레임을 받으면 `stream_unexpected` + `Error` 단절 — 양쪽 다 켜야 한다. (3) 압축(비트 31)과 스트림(비트 30)을 동시에 세운 프레임은 `Error` 단절(프로토콜 위반).
 
 ## 3.1.0 마이그레이션·기본값 (QoS·압축)
 
