@@ -10,6 +10,7 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+
 ## 2026-11-30 — 주소별 연결 상한(R4)이 무방비였다 — 문서도 "없다"고 적혀 있었다
 
 `RudpTransportOptions.MaxConnectionsPerIp`(R4의 주소별 동시 연결 상한)는 `RudpNetHost.cs:483-500`에서 실제로 강제되고 초과분은 `max_connections_per_ip` 사유로 거부되는데, **`Test/`에 이 경로를 지나는 테스트가 0건**이었다. 회귀가 나면 한 호스트가 전역 연결 예산을 다 먹는 보안 상한이 조용히 사라진다.
@@ -45,6 +46,17 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 추가한 테스트 2건(`Test/Communication.Tests/StreamChannelTests.cs`): ①`MaxTotalBytes_UnreadBytesAcrossStreams_TripTheAggregateCeiling` — 스트림당 8KB·연결 전체 4KB 설정에서 3KB를 읽지 않은 채 다른 스트림에 2KB를 보내면 `TooLarge`로 리셋되고(형제 스트림은 생존) ②`MaxRouteLength_OverLongInboundRoute_IsResetWithoutReachingTheApplication` — 8바이트 상한에 9바이트 라우트 `Open`을 밀어 넣으면 `RouteRejected` 리셋·`StreamOpened` 미발생·연결은 계속 동작.
 
 탐지력 실측(이산 스냅샷 변이): 인바운드 길이 검사를 지우면 ②만 `TimeoutException`, `TryReserveTotal`이 항상 true면 ①만 `TimeoutException`. 게이트: build 경고 0/오류 0, 전체 **397/397**. 코드 변경 없음(테스트만).
+
+## 2026-11-30 — COM-F09 재검토 잔여(F5) `ceil` 계약 고정 (3.3.1)
+
+Wave 4 재검토(`.crew/reviews/lwave4-COM-rr2.md`)가 `edcfaa8` 기준으로 남긴 F5 "소수 rate의 `ceil` 미고정"은 이미 `a5f3f3e`가 2.5/s 테스트로 닫았다. 이번에 그 사실을 재측정하고, 정수 바로 위 rate까지 고정해 반올림 구현도 탐지하게 보강했다.
+
+추가 테스트 `DerivedMessageBurst_OfARateJustOverAnInteger_IsRoundedUp` — `MessagesPerSecond = 3.0001`(ceil = 4)에서 5건 중 4건 수용·1건 드롭. 기존 2.5/s 테스트는 `Math.Floor`는 잡지만 반올림(`Math.Round`/`+0.5` 절단)은 ceil과 값이 같아 구분하지 못한다. 두 테스트 합동으로 `Math.Ceiling`→`Math.Floor` **2건 실패**, `Math.Ceiling`→`Math.Round(AwayFromZero)` **1건 실패**(신규 테스트만)를 실측하고 각각 원복 후 통과를 확인했다.
+
+나머지 재검토 NOTE: F7 교차 호출 사유(§4-1)는 `57e7759`가 `_lastFailureReason`을 커넥터 필드로 올려 이미 닫았고, 이번에 `DisconnectReason.Error` 상수화 변이로 재확인했다(동일 호출·교차 호출 **2건 실패**). README의 "100-message flood"를 실제 기본-off 프로브(200건)에 맞췄다(§4-3). `Configuration.md`의 버스트 유도(`max(1, ceil(rate))`)·`ByteBurst` 유도·정책·스트림 면제·계측 문언은 코드와 일치함을 재확인했다(변경 없음).
+
+**게이트 실측.** Release build 경고 0 / 오류 0 · 전체 `396/396` 통과(직전 395 + 1) · 신규 테스트 3회 `3/3` · `git status` clean. 버전 3.3.1(8개 Source 패키지). 공개 계약·기본값·와이어 불변이라 `skills/`는 그대로다(테스트·문서만).
+
 
 ## 2026-11-30 — IdleTimeout 계약 테스트 (문서화된 옵션의 공백 폐쇄)
 
