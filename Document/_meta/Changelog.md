@@ -10,6 +10,10 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — 상용 리스크 R13 종결 (문서 정정)
+
+[[../01-Overview/Commercial-Risk-Scan|Commercial-Risk-Scan]]의 R13(DTLS 핸드셰이크 키 내보내기·수신 레코드 할당)이 코드와 어긋나 있었다. 실측: 서버 개인키는 인증서별 1회 로드로 캐시되고(`Source/Communication.Network.RUDP.Shared/RudpDtlsHandshake.cs:47,102`, `fade2b9`), 수신 레코드는 풀 대여 버퍼를 소비 후 반환하며(`Source/Communication.Network.RUDP.Shared/RudpDtlsTransport.cs:31,96,106`, `43f8565`), `Source/Communication.Network.RUDP.Shared`의 `ToArray(` 호출은 0건(주석 1건)이다. 표 상태 셀·최종 판정 요약·상태 갱신 줄·상세 R13 항목을 `[해결]`로 정정했다. 남는 비용은 연결마다 `BcTlsCrypto(new SecureRandom())` 1회(프레임 경로 아님)뿐이다. 코드·테스트·공개 API 변경 없음.
+
 ## 2026-11-30 — COM-F09 재검토 잔여(F7) 보강
 
 `ReconnectPhase.CircuitOpen`의 `Reason`이 **호출 경계를 넘어** 유지된다. 종전에는 실패 사유가 `RunAsync` 지역 변수라, 회로가 쿨다운 중일 때 새 `ConnectAsync`가 시작되면 그 호출에는 시도가 없으므로 사유가 `Error`로 되돌아갔다 — 문서화된 계약(`Configuration`·`Public-API`: "쿨다운을 연 실패의 사유")과 어긋났다. 사유를 커넥터 필드(`_lastFailureReason`)로 올려, 쿨다운을 연 실패가 어느 호출에서 났든 `CircuitOpen`이 그 사유(`Timeout` 등)를 보고한다. 공개 API·기본값·와이어 불변.
