@@ -10,7 +10,16 @@ permissions:
 
 jobs:
   build-test:
-    runs-on: ubuntu-latest
+    # Windows is the primary deployment target (pipe ACLs,
+    # SIO_KEEPALIVE_VALS, the IOCP transport) and several
+    # tests only run there, so both platforms run these steps
+    # — a Linux-only leg silently skipped them.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    name: build-test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         # actions/checkout v6.1.0

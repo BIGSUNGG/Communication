@@ -11,6 +11,19 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-11-30 — CI가 Windows에서 한 번도 돌지 않았다
+
+`.github/workflows/ci.yml`의 `build-test` 잡은 `ubuntu-latest` 단일 레그였다. 이 라이브러리의 주 배포 대상은 Windows 서버이고 문서에도 플랫폼 의존 동작이 명시돼 있는데, 그 경로는 CI에서 실행된 적이 없었다:
+
+- 명명 파이프 ACL — `PipeOptions.CurrentUserOnly`(`Source/Communication.IPC.Stream/IpcListener.cs:355-362`)
+- keep-alive 세부 값 — `SIO_KEEPALIVE_VALS` + `TCP_KEEPCNT`(`Source/Communication.Network.TCP.Shared/TcpTransportOptions.cs:150-171`)
+- `TCP_IOCP` 전송 어셈블리(Windows 전용 빌드 산출물)
+- Windows 전용 테스트 — `IpcStreamTests.MaxInstances_OneConnectionAtATime_AndTheNextIsAcceptedAfterRelease`는 Linux에서 조기 반환하므로 ubuntu 레그에서는 검증되지 않는다
+
+수정: `build-test`를 `strategy.matrix.os = [ubuntu-latest, windows-latest]`(fail-fast 해제)로 바꿔 같은 6단계(Build → Test → Sandbox `--selftest` 3건 → DTLS `--tls-selftest`)를 두 플랫폼에서 실행한다. 릴리스 게이트(`nuget-publish.yml`의 `verify`)는 CI가 이미 검증하므로 ubuntu 단일 레그로 둔다.
+
+검증: YAML 파싱으로 matrix·runs-on·스텝 확인, 그리고 이 잡이 실제로 도는 플랫폼인 로컬 Windows에서 같은 단계를 직접 실행 — 빌드 경고 0/오류 0, 전체 **403/403**(62s), `Sandbox/Chat.TCP|RUDP|IPC --selftest` 각 exit 0, `Sandbox/Chat.RUDP --tls-selftest` exit 0.
+
 ## 2026-11-30 — Public-API 참조가 앱이 쓰는 공개 타입 4개를 빠뜨리고 있었다
 
 `Public-API.md`가 옵션 프로퍼티 대조만으로는 안 잡히는 누락을 갖고 있었다(대조: `Source/**/*.cs`의 `public class|struct|enum` 53종을 문서 본문과 비교). 앱 코드가 직접 만나는데 문서에 이름조차 없던 것:
