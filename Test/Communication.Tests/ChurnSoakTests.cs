@@ -291,7 +291,9 @@ public class ChurnSoakTests
                 for (int i = 0; i < cap; i++)
                 {
                     var holder = new Communication.Network.RUDP.RudpConnector();
-                    Assert.True(await holder.ConnectAsync("127.0.0.1", port, new Communication.Network.RUDP.RudpTransportOptions { AllowInsecurePlaintextDefaults = true, DisconnectTimeout = 1000 }));
+                    // This test measures the cap, not dropout: on a loaded host a short keepalive would
+                    // drop a holder mid-assert and make the overflow look acceptable.
+                    Assert.True(await holder.ConnectAsync("127.0.0.1", port, new Communication.Network.RUDP.RudpTransportOptions { AllowInsecurePlaintextDefaults = true, DisconnectTimeout = 60_000 }));
                     holders.Add(holder);
                 }
 

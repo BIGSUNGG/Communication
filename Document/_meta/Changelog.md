@@ -11,6 +11,14 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-12-01 — 연결 폭주 테스트의 상한 확인이 1초 keepalive에 걸려 부하시 거짓 실패할 수 있었다
+
+`ChurnSoakTests.Rudp_ConnectStorm_RejectionsAndChurn_SlotsRecover_PortRebinds`는 상한(`MaxConnections = 4`)을 증명하려고 살아 있는 연결 4개를 잡아 두고 다섯 번째를 거부받는다. 그 4개를 `DisconnectTimeout = 1000`으로 열어 두었는데, 이 테스트가 재는 것은 상한이지 연결 유지가 아니다 — 부하가 큰 호스트에서 poll 스레드가 1초 넘게 멈추면 LiteNetLib가 holder를 만료시켜 슬롯이 비고, 다섯 번째가 정상 수락되어 `Assert.False(overflowConnected)`가 거짓 실패한다.
+
+수정: holder 4개만 `DisconnectTimeout = 60_000`으로(48회차의 `HostileStalledHandshake` 처방과 같은 이유), 주석으로 근거를 남겼다. 탐지력 실측 — 리스너의 `MaxConnections`를 `cap + 10`으로 올리는 변이에서 이 테스트가 실패(원복 후 4/4 통과), 즉 상한 회귀는 여전히 잡는다.
+
+재현성에 대한 정직한 한계: 이 실패는 전체 스위트 반복에서 1회 관측됐고, 이후 전체 3회·`ChurnSoakTests` 단독 3회·CPU 6버너 부하 3회에서 재현되지 않았다. 따라서 위 수정은 관측된 원인이 아니라 **확인된 잔여 실패 모드 제거**다. 같은 반복에서 `RudpLoopbackTests.Server_ReclaimsSlot_WhenPeerVanishesBeforeChannel`도 1회 실패했고 원인은 아직 미확정이다.
+
 ## 2026-12-01 — 레이트 리밋 끊김 테스트가 계약(통지 먼저·전달 나중)을 거꾸로 가정해 간헐 실패했다
 
 전체 스위트 반복 중 `ReceiveRateLimitTests.DisconnectPolicy_OverLimit_DisconnectsWithRateLimitReason`가 `Test/Communication.Tests/ReceiveRateLimitTests.cs:171` `Assert.Single() Failure: The collection was empty`로 1/4회 실패했다. 원인은 36회차에 확정한 수신 순서 계약과 같은 것 — `Disconnected`는 리더 루프에서 먼저 통지되고, 수용된 프레임은 `DispatchLoopAsync`의 `finally` drain(`Source/Communication.Shared/Messages/MessagePipeline.cs:1225-1237`)이 나중에 전달한다. 테스트는 통지 직후 핸들러 수신을 단정했다.
