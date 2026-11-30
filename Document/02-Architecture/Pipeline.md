@@ -38,9 +38,11 @@ updated: 2026-11-30
 메시지 채널: payload span → Deserialize → Handler.
 EOF/오류 → Session.`MarkDisconnected` → `Disconnected` 이벤트. 길이 0 프레임은 프로토콜 위반(Error). **프레임 길이 상한**(`MaxFrameLength`, 기본 `4MB` — 절대 상한 64MB) 초과 프레임은 수신 거부(Error 단절). **프레임 완료 마감**(`FrameTimeout`, 기본 30초): 첫 바이트 도착 시 시작되어 마감 내 프레임 미완성 시 `TimeoutException` → `DisconnectReason.Timeout` 단절(슬로로리스 방어). 완전 유휴 연결은 대상 아님.
 
+**수신 레이트 리밋 (2026-11-30 COM-F09, 기본 off)** — `MessageQueueOptions.ReceiveRateLimit`이 설정되면 프레임이 완성된 직후·압축 해제·역직렬화 이전에 메시지·바이트 토큰 버킷을 검사한다. 모자라는 축이 있으면 프레임 전체를 거부하고(부분 토큰 소모 없음) `dropped{reason=rate_limit}` + `rate_limit.rejected`를 남긴다. `Drop`(기본)은 연결 유지, `Disconnect`는 `DisconnectReason.RateLimit` 단절. 스트림 프레임은 스트림 윈도우가 이미 제한하므로 제외된다. 결정: [[../05-Decisions/0018-rate-limit-and-circuit-breaker|ADR 0018]].
+
 ## 옵션
 
-`MessageQueueOptions` — MaxPendingMessages, coalesce 한도, InlineDispatch(Handler 쪽과 연동), FrameTimeout(수신 프레임 완료 마감), MaxFrameLength(프레임 길이 상한), MaxPendingBytes(송신 바이트 예산), MaxPendingReceiveBytes(수신 바이트 예산), InitialReceiveBufferSize, IdleTimeout.
+`MessageQueueOptions` — MaxPendingMessages, coalesce 한도, InlineDispatch(Handler 쪽과 연동), FrameTimeout(수신 프레임 완료 마감), MaxFrameLength(프레임 길이 상한), MaxPendingBytes(송신 바이트 예산), MaxPendingReceiveBytes(수신 바이트 예산), InitialReceiveBufferSize, IdleTimeout, ReceiveRateLimit(수신 레이트 리밋, 기본 null = off).
 
 **QoS (2026-11-30, [[../05-Decisions/0016-qos-and-payload-compression|ADR 0016]])** — `PriorityLevels`(기본 1 = 단일 FIFO), `PriorityAntiStarvationBurst`(기본 16), `CategoryByteBudgets`. 우선순위·범주는 `SendOptions.Priority`/`Category`로 온다. 2수준 이상에서는 비어있지 않은 수준을 **라운드로빈**으로 순환한다(최고 → … → 0 → 최고, 수준 내 FIFO, 한 차례 `burst`건·수준 `0`은 1건) — 어떤 수준도 `(PriorityLevels-1)×burst`건 넘게 기다리지 않고, 중간 수준도 굶주리지 않는다. `burst=0`이면 라운드로빈 대신 엄격 우선순위. 기본값에서는 큐 구현만 수준 배열 1개를 쓰고 동작·할당은 종전과 같다.
 

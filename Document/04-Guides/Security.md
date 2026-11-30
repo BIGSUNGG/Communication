@@ -72,6 +72,8 @@ updated: 2026-11-30
 | 재조립 상한 노출 | LiteNetLib 재조립 상한(기본 ≒90MB)을 프레임 상한 근처로 낮출 수 있다 — 파이프라인 4MB 검사보다 아래 계층의 메모리 증폭을 막는 유일한 수단 | `MaxFragmentsCount`(`null` = 4MB 프레임 예산에서 유도한 ≈3503 분할) |
 | DTLS 수신 큐 상한 | 폴링 스레드가 적재하고 세션 펌프가 소비하는 레코드 큐를 개수(256)·바이트(1MB)로 제한 — 초과 시 **조용히 버티지 않고** `FlowControl`로 단절, 원인 예외가 상한 값·초과 레코드 크기를 명시 | `RudpTlsOptions.MaxPendingRecords`/`MaxPendingBytes` |
 | DTLS 펌프 fail-closed | 수신 펌프가 예기치 못한 예외에서 조용히 종료하지 않고 `Disconnected(Error)`로 내린다(이전에는 연결이 살아 있는 채 수신만 영구 정지) | 내부 동작 |
+| 수신 레이트 리밋(옵트인, 2026-11-30 COM-F09) | 연결별 메시지·바이트 토큰 버킷으로 폭주를 상한에서 멈춘다. `Drop`(기본)은 초과 프레임만 버리고 `dropped{reason=rate_limit}`로 남기며 세션은 유지, `Disconnect`는 `DisconnectReason.RateLimit` 단절. 두 축 중 하나라도 모자라면 프레임 전체를 거부하고 토큰을 부분 소모하지 않는다. 버킷은 가득 찬 상태로 시작해 정상 버스트를 허용하되, 유휴가 길어도 용량을 넘지 않는다 | `MessageQueueOptions.ReceiveRateLimit` = `null`(off) — 켜려면 최소 한 축(`MessagesPerSecond`/`BytesPerSecond`)을 정해야 한다 |
+| 재연결 서킷 브레이커(옵트인, 2026-11-30 COM-F09) | 죽은 서버에 대한 재시도 폭주를 백오프가 아니라 **시도 중지**로 완화한다. 연속 `FailureThreshold` 실패 → `Cooldown` 휴지 → 반개방 프로브 1건(성공 시 닫힘). 열린 회로는 `reconnect.circuit_opened`/`reconnect.blocked`로 관측 | `ReconnectPolicy.CircuitBreaker` = `null`(off) |
 | 느린 피어 메모리 봉쇄 | 피어별 신뢰 큐가 상한(2048 패킷)에 달하면 그 메시지만 로컬 실패 + `SendFailed` → 앱이 관측하고 세션은 유지된다. 바이트 상한이 아니라 패킷 수인 것은 LiteNetLib이 노출하는 단위가 그것뿐이기 때문 | `MaxPendingReliablePackets` = `2048` |
 | 송신 실패 관측 훅 | 직렬화 실패·빈/초과 페이로드·전송 거부로 격리된 송신이 `MessagePipeline.SendFailed`(`args.Error`)로 올라오고 `SentCount`/`SendFailedCount`/`DroppedCount`가 증가한다 — 방어선은 아니지만 방어선이 작동했는지를 볼 수 있게 한다 | 이벤트·카운터(추가) |
 | 침묵 연결 회수 수단 | `FrameTimeout`(부분 프레임)·`IdleTimeout`(절대 침묵, 옵트인)·TCP keep-alive 기본 활성(60s/15s/4회) — 셋 다 있고, 라이브러리는 정당한 유휴를 끊지 않도록 `IdleTimeout`만 옵트인으로 둔다 | 위 옵션 참조 |
@@ -83,14 +85,14 @@ updated: 2026-11-30
 - DTLS `SecureRandom`은 **여전히 연결당 생성**된다(R13 잔여) — BouncyCastle이 스레드 안전성을 보장하지 않고 인스턴스가 핸드셰이크 이후까지 TLS 객체 안에서 살아남아, 공유하려면 전송 계층 차원의 대여·반납 훅이 필요하다. 핸드셰이크율이 높은 서버에서는 접속당 비용으로 남는다.
 - DTLS 봉투 재조립 상한은 **내부 64MB 상수**다 — `RudpTlsOptions.MaxMessageLength`는 존재하지 않는다. 4MB `MaxFrameLength` 검사는 재조립 뒤에 온다.
 - DTLS 대형 메시지 암호화는 **동기**(BouncyCastle)다 — 한 세션의 큰 메시지가 그 세션의 송신 루프를 점유한다.
-- 라이브러리에 **인증 개념이 없다** — 상한(`MaxConnections`, `MaxConnectionsPerIp`, `MaxConcurrentHandshakes`, `MaxFrameLength`)으로 자원은 묶었지만, 인증 전 역직렬화는 여전히 허용된다.
+- 라이브러리에 **인증 개념이 없다** — 상한(`MaxConnections`, `MaxConnectionsPerIp`, `MaxConcurrentHandshakes`, `MaxFrameLength`)으로 자원은 묶었고 3.3.0부터 **옵트인 수신 레이트 리밋**까지 제공하지만, 둘 다 "속도·량"을 제한할 뿐 **누가** 말하는지는 모른다. 인증 전 역직렬화는 여전히 허용되고, 레이트 리밋을 켜지 않으면 연결당 처리율 상한도 없다.
 
 ## 앱이 반드시 이행할 것 (2026-11-10)
 
 라이브러리가 상한과 fail-closed만 제공하지 정책은 제공하지 않는다. 아래 다섯 항목은 앱 코드에서 직접 해야 한다.
 
 1. **업무 메시지 전에 앱 인증 게이트** — 첫 연결에서 토큰/티켓을 제시하게 하고, 인증 성공 전에는 업무 핸들러로 라우팅하지 않는다. 인증 실패는 지연 없이 `Disconnect()`(로그·재시도 허용 전에 노출 시간을 줄인다). 라이브러리에는 "인증된 세션" 상태가 없다 — 세션 상태 플래그를 앱이 가지고 핸들러 입구에서 검사한다.
-2. **메시지 레이트 제한** — 연결·세션당 초당 메시지/바이트 예산을 앱이 센다. `MaxPendingMessages`는 큐 길이일 뿐 속도가 아니며, 방송 증폭(클라 하나가 N개 메시지를 유발)은 라이브러리가 보지 못한다. 샌드박스 `Chat` 서버는 **수신자별 토큰 버킷**(`Sandbox/Chat.Shared/BroadcastRateLimiter`, 기본 20 msg/s·burst 20)으로 방송 송신을 제한하고 초과분을 버린다 — 샘플이지 라이브러리 기능이 아니다.
+2. **메시지 레이트 제한** — 3.3.0부터는 연결당 수신 예산을 라이브러리가 제공한다(`MessageQueueOptions.ReceiveRateLimit`, 기본 off). 프로덕션에서는 `MessagesPerSecond`/`BytesPerSecond`를 트래픽 실측에서 유도해 **켜고**, `communication.rate_limit.rejected`와 `messages.dropped{reason=rate_limit}`를 경보에 묶는다. 라이브러리 리밋은 "한 연결이 보내는 속도"만 보므로 **방송 증폭**(클라 하나가 N개 메시지를 유발)은 여전히 앱 몫이다 — 샌드박스 `Chat` 서버는 수신자별 토큰 버킷(`Sandbox/Chat.Shared/BroadcastRateLimiter`, 기본 20 msg/s·burst 20)으로 방송 송신을 제한하고 초과분을 버린다. 재연결 폭주에는 `ReconnectPolicy.CircuitBreaker`를 함께 켜 죽은 서버를 계속 두드리지 않게 한다.
 3. **IPC 공유 비밀·피어 계정 확인** — 라이브러리는 **파이프를 이름으로만 주소지정**한다(ACL·인증 없음). 같은 머신의 다른 계정이 이름을 선점하거나 대화를 열 수 있으므로, 앱 프로토콜 첫 메시지에 공유 비밀(또는 예상 프로세스 계정 확인)을 넣는다. `IpcListenerOptions.MaxInstances` 기본이 무제한인 이유와 직결된다 — 이름 선점 방지는 `PipeOptions.FirstPipeInstance`가 netstandard2.1에 없어 라이브러리 몫이 아니다.
 4. **DTLS 대형 메시지 분할** — 암호화가 동기라 큰 페이로드는 세션 송신을 오래 점유한다. 16,381B 청킹 상한은 `ReliableOrdered`만 가능하고 봉투 상한도 내부 64MB 상수이므로, 앱이 메시지를 작게 유지하거나 큰 데이터는 조각내어 보낸다.
 5. **`IdleTimeout`은 앱 하트비트와 함께 켜기** — 라이브러리는 정당한 유휴 세션(로그인 화면·일시정지)을 끊지 않으려고 기본을 옵트인으로 두었다. 침묵 연결 회수를 원하면 `IdleTimeout`을 설정하고, 동시에 앱 ping 간격을 그보다 촘촘하게 잡아 살아 있는 세션이 끊기지 않게 한다(TCP는 keep-alive가 기본 활성이나 앱 건강성과는 무관하다).

@@ -1,7 +1,9 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Communication.Shared.Connection;
+using Communication.Shared.Observability;
 
 namespace Communication.Shared.Reconnect;
 
@@ -37,6 +39,8 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
     where T : IAsyncDisposable
 {
     private readonly ReconnectPolicy _policy;
+    private readonly CircuitBreaker? _breaker;
+    private readonly string? _transport;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _disposeCts = new();
     private Task<T?>? _loop;
@@ -44,10 +48,19 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
     private int _attempt;
     private int _disposed;
 
-    /// <param name="policy">Backoff policy; <c>null</c> uses <see cref="ReconnectPolicy.Default"/>.</param>
-    public ReconnectingConnector(ReconnectPolicy? policy = null)
+    /// <param name="policy">
+    /// Backoff policy; <c>null</c> uses <see cref="ReconnectPolicy.Default"/>. Set
+    /// <see cref="ReconnectPolicy.CircuitBreaker"/> to hold attempts back while the endpoint stays down.
+    /// </param>
+    /// <param name="transport">
+    /// Optional transport label (<c>tcp</c>, <c>rudp</c>, <c>ipc</c>) attached to the circuit-breaker
+    /// metrics. <c>null</c> records them without a transport tag.
+    /// </param>
+    public ReconnectingConnector(ReconnectPolicy? policy = null, string? transport = null)
     {
         _policy = policy ?? ReconnectPolicy.Default;
+        _breaker = _policy.CircuitBreaker is { } breakerPolicy ? new CircuitBreaker(breakerPolicy) : null;
+        _transport = transport;
     }
 
     /// <summary>
@@ -169,6 +182,29 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
                 return default;
             }
 
+            // Circuit breaker (COM-F09): while open, no attempt runs. The cooldown wait replaces the
+            // backoff wait of the failure that opened it, so the loop never waits twice.
+            if (_breaker?.CooldownRemaining(Stopwatch.GetTimestamp()) is { } cooldown)
+            {
+                Raise(new ReconnectState(ReconnectPhase.CircuitOpen, failedAttempts, DisconnectReason.Error, null, cooldown));
+                try
+                {
+                    await Task.Delay(cooldown, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    Raise(new ReconnectState(ReconnectPhase.Stopped, failedAttempts, DisconnectReason.Local));
+                    return default;
+                }
+                catch (ArgumentOutOfRangeException e)
+                {
+                    Raise(new ReconnectState(ReconnectPhase.Stopped, failedAttempts, DisconnectReason.Error, e));
+                    return default;
+                }
+
+                continue; // cooldown elapsed (or nearly): the next pass runs the half-open probe
+            }
+
             T? connection = default;
             Exception? error = null;
             try
@@ -198,6 +234,7 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
 
                 _connection = connection;
                 IsConnected = true;
+                _breaker?.RecordSuccess();
                 Interlocked.Exchange(ref _attempt, 0);
                 Raise(new ReconnectState(ReconnectPhase.Reconnected, 0, DisconnectReason.Local));
                 return connection;
@@ -208,10 +245,23 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
             DisconnectReason reason = MapReason(error);
             Raise(new ReconnectState(ReconnectPhase.AttemptFailed, failedAttempts, reason, error));
 
+            if (_breaker is { } breaker && breaker.RecordFailure(Stopwatch.GetTimestamp()))
+            {
+                CommunicationMetrics.RecordCircuitOpened(_transport);
+            }
+
             if (_policy.MaxAttempts is { } maxAttempts && failedAttempts >= maxAttempts)
             {
                 Raise(new ReconnectState(ReconnectPhase.Stopped, failedAttempts, reason, error));
                 return default;
+            }
+
+            if (_breaker is { IsOpen: true })
+            {
+                // The open circuit takes over the wait: the loop top raises CircuitOpen and sleeps out the
+                // remaining cooldown, so this failure schedules no backoff.
+                CommunicationMetrics.RecordReconnectBlocked(_transport);
+                continue;
             }
 
             TimeSpan delay;

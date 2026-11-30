@@ -394,4 +394,13 @@ public sealed class MessageQueueOptions
     /// pipeline (RUDP) rejects the configuration.
     /// </summary>
     public Streaming.StreamOptions? Streams { get; set; }
+
+    /// <summary>
+    /// Inbound rate limit (COM-F09). <c>null</c> (default) leaves it off — every received message is
+    /// accepted, exactly as before. When set, each connection spends messages and bytes from two token
+    /// buckets; a message over the limit is dropped (or disconnects the session, per
+    /// <see cref="ReceiveRateLimitOptions.Policy"/>) and counted, while the burst allowance keeps normal
+    /// spikes from being misread as abuse.
+    /// </summary>
+    public ReceiveRateLimitOptions? ReceiveRateLimit { get; set; }
 }

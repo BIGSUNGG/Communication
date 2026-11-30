@@ -44,6 +44,9 @@ public static class CommunicationMetrics
     /// <summary>Tag key: queue direction — <c>send</c> or <c>receive</c>.</summary>
     public const string DirectionTag = "direction";
 
+    /// <summary>Tag key: what the pipeline did in response — <c>drop</c> or <c>disconnect</c>.</summary>
+    public const string ActionTag = "action";
+
     public const string TransportTcp = "tcp";
     public const string TransportRudp = "rudp";
     public const string TransportIpc = "ipc";
@@ -71,6 +74,9 @@ public static class CommunicationMetrics
     private static readonly Counter<long> MessagesDropped = Source.CreateCounter<long>(
         "communication.messages.dropped", "{message}", "Messages dropped before dispatch, or refused by the send budget — tagged by reason.");
 
+    private static readonly Counter<long> RateLimitRejected = Source.CreateCounter<long>(
+        "communication.rate_limit.rejected", "{message}", "Received messages refused by the inbound rate limit — tagged by reason (messages or bytes) and action (drop or disconnect).");
+
     private static readonly Counter<long> PayloadBytesSent = Source.CreateCounter<long>(
         "communication.payload.bytes_sent", "By", "Serialized payload bytes handed to the transport.");
 
@@ -91,6 +97,12 @@ public static class CommunicationMetrics
 
     private static readonly Counter<long> ConnectRejected = Source.CreateCounter<long>(
         "communication.connect.rejected", "{connection}", "Inbound connections refused by a listener — tagged by reason.");
+
+    private static readonly Counter<long> ReconnectBlocked = Source.CreateCounter<long>(
+        "communication.reconnect.blocked", "{attempt}", "Reconnect attempts held back by an open circuit breaker (cooldown waits).");
+
+    private static readonly Counter<long> CircuitOpened = Source.CreateCounter<long>(
+        "communication.reconnect.circuit_opened", "{event}", "Times a reconnect circuit breaker opened after consecutive failures.");
 
     private static readonly Counter<long> HandshakesFailed = Source.CreateCounter<long>(
         "communication.handshakes.failed", "{handshake}", "TLS/DTLS handshakes that did not complete — tagged by reason.");
@@ -193,6 +205,24 @@ public static class CommunicationMetrics
         MessagesDropped.Add(1, tags);
     }
 
+    /// <summary>Records one message refused by the inbound rate limit, and the response taken.</summary>
+    /// <param name="reason"><c>messages</c> or <c>bytes</c>.</param>
+    /// <param name="action"><c>drop</c> or <c>disconnect</c>.</param>
+    /// <param name="transport">Transport stack (<c>tcp</c>, <c>rudp</c>, <c>ipc</c>).</param>
+    /// <param name="sessionId">Session identifier; may be <c>null</c> if the owner did not publish one.</param>
+    public static void RecordRateLimitRejected(string reason, string action, string? transport, string? sessionId)
+    {
+        if (!RateLimitRejected.Enabled)
+        {
+            return;
+        }
+
+        TagList tags = SessionTags(transport, sessionId);
+        tags.Add(ReasonTag, reason);
+        tags.Add(ActionTag, action);
+        RateLimitRejected.Add(1, tags);
+    }
+
     /// <summary>Records one outbound connect attempt.</summary>
     public static void RecordConnectAttempt(string transport)
     {
@@ -213,6 +243,24 @@ public static class CommunicationMetrics
         TagList tags = TransportTags(transport);
         tags.Add(ReasonTag, reason);
         ConnectRejected.Add(1, tags);
+    }
+
+    /// <summary>Records one reconnect attempt held back while the circuit breaker was open.</summary>
+    public static void RecordReconnectBlocked(string? transport)
+    {
+        if (ReconnectBlocked.Enabled)
+        {
+            ReconnectBlocked.Add(1, TransportTags(transport));
+        }
+    }
+
+    /// <summary>Records a circuit breaker opening (or re-opening) after consecutive failed attempts.</summary>
+    public static void RecordCircuitOpened(string? transport)
+    {
+        if (CircuitOpened.Enabled)
+        {
+            CircuitOpened.Add(1, TransportTags(transport));
+        }
     }
 
     /// <summary>Records one failed TLS/DTLS handshake.</summary>

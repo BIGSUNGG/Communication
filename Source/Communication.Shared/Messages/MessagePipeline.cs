@@ -48,6 +48,7 @@ public sealed class MessagePipeline : IDisposable
     private readonly LengthPrefixFrameReader? _frameReader;
     private readonly SemaphoreSlim? _wireGate;      // serialises stream frames with the message batch write
     private readonly StreamMultiplexer? _streams;   // null = streaming disabled (default)
+    private readonly ReceiveRateLimiter? _receiveLimiter; // null = inbound rate limit off (default)
     private readonly List<PendingSend> _batch = new();
     private int _started;              // Start-once guard
     private int _stopped;              // 0 = running, 1 = stopped
@@ -80,6 +81,7 @@ public sealed class MessagePipeline : IDisposable
         _compressionEnabled = _options.CompressionEnabled;
         _compressionThreshold = _options.CompressionThresholdBytes;
         _maxDecompressedFrameBytes = _options.MaxDecompressedFrameBytes;
+        _receiveLimiter = _options.ReceiveRateLimit is { } rateLimit ? new ReceiveRateLimiter(rateLimit) : null;
         _compressedSink = new BufferWriterStream(_compressedScratch);
         _frameReader = new LengthPrefixFrameReader(channel, _options.FrameTimeout, _options.MaxFrameLength, _options.InitialReceiveBufferSize, _options.IdleTimeout);
 
@@ -114,6 +116,7 @@ public sealed class MessagePipeline : IDisposable
         _compressionEnabled = _options.CompressionEnabled;
         _compressionThreshold = _options.CompressionThresholdBytes;
         _maxDecompressedFrameBytes = _options.MaxDecompressedFrameBytes;
+        _receiveLimiter = _options.ReceiveRateLimit is { } rateLimit ? new ReceiveRateLimiter(rateLimit) : null;
         _compressedSink = new BufferWriterStream(_compressedScratch);
 
         // A message channel has no length prefix, so there is nowhere to carry the compressed flag —
@@ -740,6 +743,27 @@ public sealed class MessagePipeline : IDisposable
                     CommunicationMetrics.RecordReceived(frame.Length, Transport, SessionId);
                     continue;
                 }
+
+                // Inbound rate limit (COM-F09): checked after the stream branch — a stream's window already
+                // bounds its frames — and before decompression/deserialization, so a flood never reaches the
+                // converter. Dropping here leaves framing intact: the whole frame was already read.
+                if (_receiveLimiter is { } limiter)
+                {
+                    ReceiveLimitResult verdict = limiter.TryAcquire(frame.Length);
+                    if (verdict != ReceiveLimitResult.Allowed)
+                    {
+                        RecordRateLimited(verdict);
+                        if (limiter.Policy == ReceiveLimitPolicy.Disconnect)
+                        {
+                            RequestDisconnect(DisconnectReason.RateLimit,
+                                new InvalidOperationException("The inbound message rate limit was exceeded."));
+                            return;
+                        }
+
+                        continue;
+                    }
+                }
+
                 try
                 {
                     if (!compressed)
@@ -960,6 +984,23 @@ public sealed class MessagePipeline : IDisposable
                 new InvalidDataException(
                     $"Message length {payload.Length} exceeds the limit of {_options.MaxFrameLength}."));
             return;
+        }
+
+        // Rate limit before copying: the pooled buffer is the scarce resource a flood would consume.
+        if (_receiveLimiter is { } limiter)
+        {
+            ReceiveLimitResult verdict = limiter.TryAcquire(payload.Length);
+            if (verdict != ReceiveLimitResult.Allowed)
+            {
+                RecordRateLimited(verdict);
+                if (limiter.Policy == ReceiveLimitPolicy.Disconnect)
+                {
+                    RequestDisconnect(DisconnectReason.RateLimit,
+                        new InvalidOperationException("The inbound message rate limit was exceeded."));
+                }
+
+                return;
+            }
         }
 
         // The payload is valid only inside this callback, and deserializing it here would run the
@@ -1402,6 +1443,15 @@ public sealed class MessagePipeline : IDisposable
     {
         Interlocked.Increment(ref _droppedCount);
         CommunicationMetrics.RecordDropped(reason, Transport, SessionId);
+    }
+
+    /// <summary>Counts one message refused by the inbound rate limit, tagged with which bucket and the response.</summary>
+    private void RecordRateLimited(ReceiveLimitResult verdict)
+    {
+        string reason = verdict == ReceiveLimitResult.ByteLimit ? "bytes" : "messages";
+        string action = _receiveLimiter!.Policy == ReceiveLimitPolicy.Disconnect ? "disconnect" : "drop";
+        RecordDroppedMessage("rate_limit");
+        CommunicationMetrics.RecordRateLimitRejected(reason, action, Transport, SessionId);
     }
 
     /// <summary>Notifies <see cref="SendFailed"/> subscribers — a throwing subscriber cannot break the send loop.</summary>

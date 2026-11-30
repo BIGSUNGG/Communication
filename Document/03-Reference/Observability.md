@@ -37,6 +37,9 @@ updated: 2026-11-30
 | `communication.compression.sent` | Counter&lt;long&gt; | `{message}` | transport, session_id | **신규(2026-11-30)** — 압축해서 내보낸 프레임 수(임계 미만·결과가 더 크면 압축하지 않으므로 미계상) |
 | `communication.compression.received` | Counter&lt;long&gt; | `{message}` | transport, session_id | **신규(2026-11-30)** — 압축을 풀어 역직렬화까지 성공한 프레임 수 |
 | `communication.compression.bytes_saved` | Counter&lt;long&gt; | `By` | transport, session_id | **신규(2026-11-30)** — 압축으로 줄어든 바이트(원본 − 압축 길이, 프레임당 1회) |
+| `communication.rate_limit.rejected` | Counter&lt;long&gt; | `{message}` | transport, session_id, reason, action | **신규(2026-11-30, COM-F09)** — 수신 레이트 리밋이 거부한 프레임. `reason` = `messages` \| `bytes`(모자란 버킷), `action` = `drop`(연결 유지) \| `disconnect`(`DisconnectReason.RateLimit` 단절) |
+| `communication.reconnect.blocked` | Counter&lt;long&gt; | `{attempt}` | transport | **신규(2026-11-30, COM-F09)** — 열린 회로 때문에 **시작하지 못한** 재연결 시도 1건당 1회 |
+| `communication.reconnect.circuit_opened` | Counter&lt;long&gt; | `{event}` | transport | **신규(2026-11-30, COM-F09)** — 회로가 열린 횟수(반개방 프로브 실패로 재개방된 경우 포함) |
 
 `communication.messages.dropped{reason=frame_too_large}`는 **프레임 길이 거절 전부**를 뜻한다 — 길이 접두가 0·음수인 경우와 `MaxFrameLength` 초과가 같은 값으로 계상된다(바이트 스트림·메시지 채널 경로 동일). 스트림 헤더 위반(압축·스트림 플래그 동시 사용)은 길이 거절이 아니라 `stream_protocol`로 계상된다(2026-11-30 정정 — 종전에는 위반 프레임이 `frame_too_large`로 잘못 집계됐다).
 
@@ -46,7 +49,8 @@ updated: 2026-11-30
 
 ## 태그 규칙
 
-- 키는 소문자 스네이크(`transport`, `session_id`, `reason`, `direction`) — 값은 소문자 점/밑줄 표기.
+- 키는 소문자 스네이크(`transport`, `session_id`, `reason`, `direction`, `action`) — 값은 소문자 점/밑줄 표기.
+- `action` ∈ `drop` | `disconnect` — 리밋 초과 시 라이브러리가 실제로 한 일(`communication.rate_limit.rejected`). `reason`에 `rate_limit`이 추가되어 `communication.messages.dropped`에서도 같은 드롭을 센다.
 - `transport` ∈ `tcp` | `rudp` | `ipc`. 세션·파이프라인이 모르는 커스텀 채널은 값을 비워 둘 수 있다(태그 생략).
 - `session_id`는 **활성 세션에만** 붙는다 — 프로세스 전역 단조 증가 정수(`Session.SessionId`)의 문자열이며, 세션 종료와 함께 지표에서 사라진다. 이 값으로 시계열을 만들면 카디널리티가 세션 수에 비례하므로, 대시보드는 `transport`·`reason` 축으로 집계하고 `session_id`는 **단기 추적용**으로만 쓴다.
 - `reason`은 enum 이름이 아니라 계약 문자열이다(위 표의 값). 알 수 없는 값이 오면 무시하지 말고 알람으로 승격한다.

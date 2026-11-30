@@ -65,7 +65,7 @@ You never derive from `Session` yourself (transports do: `TcpSession`, `RudpSess
 ```csharp
 session.Disconnected += (_, e) =>
 {
-    // e.Reason: DisconnectReason { Local, Remote, Error, Timeout, FlowControl }
+    // e.Reason: DisconnectReason { Local, Remote, Error, Timeout, FlowControl, RateLimit }
     // e.Exception: non-null for Error, for FlowControl on every path (pipeline receive cap or a
     // transport-raised cap, e.g. the RUDP DTLS inbound queue), and for TCP-path Timeout; null otherwise
 };
@@ -134,6 +134,7 @@ Pass to `TcpSession`/`RudpSession`/`MessagePipeline` as the last argument.
 | `CompressionThresholdBytes` | `512` | frames smaller than this are **never compressed** (no CPU, no byte change). Above it the compressed form is used only when actually smaller. Rationale in ADR 0016: the 512 B break-even point, measured 21.7% wire at 512 B, 2.8% at 4 KB, 0.2% at 64 KB |
 | `MaxDecompressedFrameBytes` | `4 MB` | one decompressed frame's cap (decompression-bomb defense), measured against the **actual decompressed byte count**, not the rounded-up `ArrayPool` bucket — limit 1000 rejects 1001 and 1024 but accepts 1000. Exceeding it discards the partial result and closes the session with `DisconnectReason.Error` (`reason=decompression_bomb`); a corrupt stream is `decompression_error`. Range 1..`LengthPrefixFramer.MaxFrameLength` (64 MB) |
 | `Streams` | `null` (off) | **streaming channel policy** (`StreamOptions`, 2026-11-30 COM-F08). `null` means literally no stream code path, no wire gate and no buffers — the wire bytes and behavior are **identical to 3.1.0** and `OpenStreamAsync` throws `NotSupportedException`. When set, bit 30 of the length prefix (`LengthPrefixFramer.StreamFlag`) marks stream frames, and stream writes share the message batch's wire gate so frames never interleave. **Byte-stream transports only** (TCP, IPC) — an `IMessageChannel` pipeline (RUDP) refuses it at construction with `ArgumentException` |
+| `ReceiveRateLimit` | `null` (off) | **per-connection inbound rate limit** (`ReceiveRateLimitOptions`, 2026-11-30 COM-F09). Two token buckets checked after a frame is complete and before decompress/deserialize: `MessagesPerSecond`/`MessageBurst` and `BytesPerSecond`/`ByteBurst` (burst `0` derives from the rate; both rates `0` is refused at construction). Buckets start full and never bank more than the burst. `Policy = Drop` (default) drops that frame, keeps the session, and counts `rate_limit.rejected{reason=messages|bytes, action=drop}` + `dropped{reason=rate_limit}`; `Disconnect` closes with `DisconnectReason.RateLimit` (`action=disconnect`). Stream frames are exempt — their inbound bytes are already bounded by the stream window. With `null` no limiter object exists and behavior/wire are unchanged |
 
 Invalid values (`0`/negative `MaxFrameLength`, etc.) throw `ArgumentOutOfRangeException` at set time.
 
@@ -299,6 +300,7 @@ session.StreamOpened += (_, e) => _ = Task.Run(async () =>   // fires on the rec
 | `Error` | I/O error, protocol violation, deserialization failure — `Exception` attached |
 | `Timeout` | `FrameTimeout` expiry (TCP), `IdleTimeout` absolute silence (byte channels), or `DisconnectTimeout` silence (RUDP) |
 | `FlowControl` | message-channel receive path exceeded its bounded-wait limit, or a transport-level cap failed closed (RUDP DTLS inbound queue) — `Exception` names the cap |
+| `RateLimit` | inbound message/byte rate limit exceeded with `ReceiveLimitPolicy.Disconnect` (3.3.0, opt-in) — `Exception` is an `InvalidOperationException`; the frame that crossed the limit is counted in `DroppedCount` |
 
 Transport-specific triggers and mappings live in the sibling skills.
 
@@ -392,6 +394,14 @@ MyConnection? connection = await reconnection.ConnectAsync(async ct =>
 - Contract: cancellable wait per failure, `Attempt` resets to 0 on success, `StateChanged` = `Reconnecting` / `Reconnected` / `AttemptFailed` (carries `DisconnectReason`) / `Stopped`, concurrent `ConnectAsync` calls share one loop (single flight), `DisposeAsync` exits a wait immediately and never throws. Returns `null` on cancellation or `MaxAttempts` exhaustion. **Cancellation wins a race with a completing attempt** — if it is observed before the loop takes ownership, that connection is disposed and you get `null` (`Stopped`), never a live connection you canceled; a cancel after hand-over does not undo the success. A joining call receives that same task, so its token cannot stop a loop it did not start (`DisposeAsync` breaks the wait). An invalid policy never faults the task: the loop reports `Stopped` with `DisconnectReason.Error` and returns `null`.
 - `T` must be `IAsyncDisposable`; wrap an `IDisposable` session in a thin adapter (see `Sandbox/Chat.RUDP`'s `ClientConnection`).
 - The connector does **not** watch for disconnects — call `ConnectAsync` again after `Disconnected` to start a fresh retry sequence.
+
+## Inbound rate limit & circuit breaker (3.3.0, opt-in)
+
+Two protections that are **off unless you ask**; both leave the wire and behavior of 3.2.2 untouched when unset. Design and rejected alternatives: `Document/05-Decisions/0018-rate-limit-and-circuit-breaker.md`.
+
+- **Receive rate limit** — `new MessageQueueOptions { ReceiveRateLimit = new ReceiveRateLimitOptions { MessagesPerSecond = 200, MessageBurst = 400, BytesPerSecond = 4 * 1024 * 1024, ByteBurst = 8 * 1024 * 1024, Policy = ReceiveLimitPolicy.Disconnect } }`. The check runs at pipeline ingress (byte frames after the framer, message channels before the pooled copy), refuses a frame **whole** (no partial token spend), and costs one lock + one timestamp read per frame. `Drop` is the default because a short legitimate spike (a resend right after reconnect) must not kill the session; `Disconnect` maps to `DisconnectReason.RateLimit` with an `InvalidOperationException`. Metric: `communication.rate_limit.rejected`. The bucket is **per connection**, not per IP — pair it with listener `MaxConnections` / RUDP `MaxConnectionsPerIp` for resource caps.
+- **Circuit breaker** — `new ReconnectPolicy { CircuitBreaker = new CircuitBreakerPolicy { FailureThreshold = 5, Cooldown = TimeSpan.FromSeconds(30) } }`. While open the connector starts **no attempt** (it reports `ReconnectPhase.CircuitOpen` with the remaining cooldown in `ReconnectState.NextDelay`); when the cooldown expires it runs **one** half-open probe. Success closes the circuit (`Reconnected`, `Attempt` 0); failure reopens it. `Attempt` still counts real attempts, `MaxAttempts` still caps them, and the cooldown **replaces** the `NextDelay` wait instead of adding to it. Pass `transport:` to the connector ctor (`new ReconnectingConnector<T>(policy, "tcp")`) so `communication.reconnect.circuit_opened` / `reconnect.blocked` carry a `transport` tag.
+- **Not covered**: authentication, per-message authorization, and broadcast amplification (one inbound message causing N outbound sends). Keep those in app code — see the Security guide.
 
 ## Observability — `Meter("Communication")` (2026-11-29)
 

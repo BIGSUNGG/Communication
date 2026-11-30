@@ -38,6 +38,15 @@ public sealed record ReconnectPolicy
     /// </summary>
     public int? MaxAttempts { get; init; }
 
+    /// <summary>
+    /// Optional circuit breaker (COM-F09). <c>null</c> (default) is off — retries follow the backoff
+    /// schedule indefinitely (or until <see cref="MaxAttempts"/>). Setting
+    /// <see cref="CircuitBreakerPolicy"/> stops the loop from hammering an endpoint that has failed
+    /// <see cref="CircuitBreakerPolicy.FailureThreshold"/> times in a row: it waits out the cooldown,
+    /// then lets one probe attempt through.
+    /// </summary>
+    public CircuitBreakerPolicy? CircuitBreaker { get; init; }
+
     /// <summary>Default policy (250ms initial, 30s cap, ×2, ±20% jitter, unlimited attempts).</summary>
     public static ReconnectPolicy Default { get; } = new();
 

@@ -115,7 +115,7 @@ long PendingMessages { get; }
 long PendingBytes { get; }
 
 event EventHandler<DisconnectedEventArgs> Disconnected; // 세션당 1회 + 늦은 구독 즉시 재생(구독당 1회)
-// DisconnectedEventArgs.Reason: DisconnectReason { Local, Remote, Error, Timeout, FlowControl }
+// DisconnectedEventArgs.Reason: DisconnectReason { Local, Remote, Error, Timeout, FlowControl, RateLimit }
 // DisconnectedEventArgs.Exception? (Error·FlowControl·TCP 경로 Timeout일 때; RUDP 전송 기원 FlowControl은 상한 값을 담은 예외)
 ```
 
@@ -394,6 +394,44 @@ interface IMessageConverter
 }
 ```
 
+## 수신 레이트 리밋 — `ReceiveRateLimitOptions` (2026-11-30, COM-F09 · 3.3.0)
+
+`MessageQueueOptions.ReceiveRateLimit`(기본 `null` = off)로 연결별 **수신** 메시지·바이트 속도를 제한한다. 검사는 프레임 리더가 프레임을 완성한 직후, **압축 해제·역직렬화 이전**이다.
+
+```text
+public enum ReceiveLimitPolicy { Drop, Disconnect }   // 기본 Drop
+
+public sealed class ReceiveRateLimitOptions
+{
+    double MessagesPerSecond { get; set; }   // 0 = off; <0/NaN/∞ 거부
+    int    MessageBurst { get; set; }        // 0 = ceil(MessagesPerSecond)에서 유도, >= 1
+    long   BytesPerSecond { get; set; }      // 0 = off; <0 거부 (페이로드 바이트, 접두 제외)
+    long   ByteBurst { get; set; }           // 0 = BytesPerSecond에서 유도, >= 1
+    ReceiveLimitPolicy Policy { get; set; }  // Drop = 프레임만 버림 · Disconnect = RateLimit 단절
+}
+```
+
+계약:
+
+- 버킷은 **가득 찬 상태로 시작**하고 유휴가 길어도 용량을 넘지 않는다 — `MessageBurst`/`ByteBurst`가 허용 버스트의 전부다.
+- 두 축 중 하나라도 모자라면 프레임을 거부하고 토큰을 **하나도 소모하지 않는다**(부분 소모 없음). 바이트 비용은 프레임 바디 길이이며 압축 프레임은 압축된 길이로 센다.
+- `Drop`은 그 프레임만 버리고 연결을 유지한다 — `DroppedCount`와 `communication.messages.dropped{reason=rate_limit}`, `communication.rate_limit.rejected{action=drop}`. `Disconnect`는 `DisconnectReason.RateLimit` + `InvalidOperationException`으로 단절하고 `action=disconnect`를 남긴다.
+- 두 축 모두 `0`인 옵션을 넘기면 파이프라인 생성이 `ArgumentException` — 켤 거면 최소 한 축을 정해야 한다.
+- **스트림 프레임은 리밋 대상이 아니다**(`StreamOptions`의 수신 윈도우가 바이트를 제한하고, 조각 거부는 스트림 회계를 깬다).
+- 기본 off에서 동작·와이어는 3.2.2와 동일하다. 배경·기각 대안: [[../05-Decisions/0018-rate-limit-and-circuit-breaker|ADR 0018]].
+
+```csharp
+var options = new MessageQueueOptions
+{
+    ReceiveRateLimit = new ReceiveRateLimitOptions
+    {
+        MessagesPerSecond = 200,
+        MessageBurst = 400,
+        Policy = ReceiveLimitPolicy.Drop,
+    },
+};
+```
+
 ## 재연결 — `ReconnectingConnector<T>` / `ReconnectPolicy` (2026-11-29)
 
 재연결 **정책·루프는 전송 계층(Shared) 소관**이다. 앱(DS_RPC 등)은 이 API를 소비만 한다. 세션 재수립·애플리케이션 상태 재전송 프로토콜은 범위 밖(앱 몫).
@@ -406,19 +444,27 @@ public sealed record ReconnectPolicy
     double   Multiplier { get; init; }     // 기본 2.0 (>= 1)
     double   JitterFactor { get; init; }   // 기본 0.2 (0~1) — 지연의 ±비율
     int?     MaxAttempts { get; init; }    // 기본 null = 무제한
+    CircuitBreakerPolicy? CircuitBreaker { get; init; } // 기본 null = off (COM-F09)
 
     static TimeSpan MaxDelayLimit { get; } // ≈49.7일 — 타이머가 받는 최대 지연(uint.MaxValue-1 ms)
 
     TimeSpan NextDelay(int attempt, Random? random = null); // 순수 계산 — 같은 입력이면 같은 출력(결정적 난수 주입 가능)
 }
 
+public sealed record CircuitBreakerPolicy          // COM-F09
+{
+    static CircuitBreakerPolicy Default { get; }    // FailureThreshold 5, Cooldown 30s
+    int      FailureThreshold { get; init; }        // >= 1
+    TimeSpan Cooldown { get; init; }                // > 0, ReconnectPolicy.MaxDelayLimit 이하
+}
+
 public sealed class ReconnectingConnector<T> : IAsyncDisposable where T : IAsyncDisposable
 {
-    ReconnectingConnector(ReconnectPolicy? policy = null);   // null이면 ReconnectPolicy.Default
+    ReconnectingConnector(ReconnectPolicy? policy = null, string? transport = null);   // policy null이면 ReconnectPolicy.Default; transport는 재연결 지표 태그
 
     bool IsConnected { get; }
     int  Attempt { get; }                                    // 연속 실패 횟수(성공 시 0으로 리셋)
-    event Action<ReconnectState>? StateChanged;              // Reconnecting | Reconnected | AttemptFailed | Stopped
+    event Action<ReconnectState>? StateChanged;              // Reconnecting | Reconnected | AttemptFailed | Stopped | CircuitOpen
 
     Task<T?> ConnectAsync(Func<CancellationToken, Task<T>> connect, CancellationToken cancellationToken = default);
 }

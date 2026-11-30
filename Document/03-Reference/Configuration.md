@@ -31,6 +31,8 @@ updated: 2026-11-30
 | `MaxDecompressedFrameBytes` | **신규(2026-11-30, COM-F06)** — 압축 프레임 **1건의 해제 상한**(폭탄 방어). 판정은 `ArrayPool` 버킷 올림과 무관하게 **실제 해제 바이트 수**로 한다(한도 1000이면 1001·1024 모두 거부, 1000은 수용). 초과 시 부분 결과를 버리고 `reason=decompression_bomb` + `DisconnectReason.Error` **단절**(fail-closed). 손상 스트림은 `decompression_error`, 압축을 끈 파이프라인이 플래그 프레임을 받으면 `compression_unexpected`. 1~`LengthPrefixFramer.MaxFrameLength`(64MB)만 허용 | `4MB`(`DefaultMaxFrameLength`) |
 | `Streams` | **신규(2026-11-30, COM-F08)** — 스트리밍 채널 정책(`StreamOptions`). `null`(기본)이면 스트림 코드 경로·와이어 게이트·버퍼가 존재하지 않고 **와이어 바이트·동작이 3.1.0과 동일**하며 `OpenStreamAsync`가 `NotSupportedException`을 낸다. 켜면 길이 접두사의 비트 30이 스트림 프레임 표시가 되고, 프레임 쓰기는 메시지 배치와 **같은 와이어 게이트**를 공유한다(프레임이 배치 중간에 끼지 않는다). 바이트 스트림 전송(TCP·IPC) 전용 — `IMessageChannel`(RUDP) 파이프라인은 생성 시 `ArgumentException` | `null`(off) |
 
+| `ReceiveRateLimit` | **신규(2026-11-30, COM-F09)** — 연결별 **수신** 레이트 리밋(`ReceiveRateLimitOptions`: 메시지·바이트 토큰 버킷 + `Drop`/`Disconnect` 정책). `null`(기본)이면 버킷 객체조차 만들지 않고 동작·와이어가 3.2.2와 동일하다. 검사는 프레임 완성 직후·압축 해제/역직렬화 이전이며 스트림 프레임은 제외된다. 아래 [수신 레이트 리밋](#수신-레이트-리밋-2026-11-30-com-f09--330) 절 참조 | `null`(off) |
+
 ## StreamOptions (스트리밍, 2026-11-30, COM-F08)
 
 `MessageQueueOptions.Streams`에 넘기는 **불변(`init`) 정책 객체**. 파이프라인이 생성 시점에 스냅샷한다. 기본값은 전부 보수적이며, **기본 `Streams=null`에서는 아래 값이 전혀 쓰이지 않는다**. [[../05-Decisions/0017-streaming-channel|ADR 0017]].
@@ -206,8 +208,20 @@ updated: 2026-11-30
 | `ReconnectPolicy.Multiplier` | 지수 계수(1 이상). `NextDelay(attempt)` = `InitialDelay * Multiplier^attempt`를 상한·지터로 클램프 | `2.0` |
 | `ReconnectPolicy.JitterFactor` | 지터 비율(0~1). 지연에 `±JitterFactor` 범위의 균등 난수를 곱한다. 0이면 결정적 | `0.2` |
 | `ReconnectPolicy.MaxAttempts` | 연속 실패 허용 횟수. 초과 시 `Stopped` 이벤트 후 `null` 반환. `null` = 무제한 | `null` |
+| `ReconnectPolicy.CircuitBreaker` | **신규(2026-11-30, COM-F09)** — 재연결 서킷 브레이커(`CircuitBreakerPolicy`). `null`이면 종전 백오프 루프 그대로. 설정하면 연속 `FailureThreshold` 실패 시 회로가 열려 `Cooldown` 동안 **시도를 시작하지 않고**, 쿨다운 만료 후 반개방 프로브 1건만 보낸다(성공 → 닫힘·`Reconnected`, 실패 → 재쿨다운). 아래 [서킷 브레이커](#서킷-브레이커-2026-11-30-com-f09--330) 절 참조 | `null`(off) |
 
 `ReconnectingConnector<T>.ConnectAsync(connect, ct)`는 실패마다 `NextDelay`만큼 **취소 가능한** 대기 후 재시도하고, 성공 시 `Attempt`를 0으로 리셋한다. 진행 중 루프가 있으면 새 루프를 만들지 않는다(단일 비행). `DisposeAsync`는 대기 중이어도 즉시 반환하며 예외를 흘리지 않는다 — 상세 계약·예시는 [[../03-Reference/Public-API|Public-API]] § 재연결.
+
+### 서킷 브레이커 (2026-11-30, COM-F09 · 3.3.0)
+
+`ReconnectPolicy.CircuitBreaker`(기본 `null` = off)는 재연결 루프에 **휴지**를 넣는다. 백오프가 시도 간격을 늘리는 것과 달리, 회로가 열린 동안에는 **시도 자체를 시작하지 않는다**.
+
+| 멤버 | 설명 | 기본 |
+| ------ | ------ | ------ |
+| `CircuitBreakerPolicy.FailureThreshold` | 연속 실패가 이 값에 도달하면 회로를 연다. 1 미만 거부 | `5` |
+| `CircuitBreakerPolicy.Cooldown` | 회로가 열린 뒤 시도를 시작하지 않는 시간. 0 이하·`ReconnectPolicy.MaxDelayLimit` 초과 거부 | `30s` |
+
+동작: 임계 도달 → `ReconnectPhase.CircuitOpen` 상태(`ReconnectState.NextDelay` = 남은 쿨다운) → 쿨다운 만료 후 **반개방 프로브 1건** → 성공하면 회로를 닫고 `Reconnected`(`Attempt` 0), 실패하면 다시 쿨다운. `Attempt`는 **실제로 시도한 횟수**만 세고 쿨다운 대기는 세지 않으며, `MaxAttempts`는 그대로 시도 상한이다. 쿨다운 동안에는 `NextDelay` 백오프가 진행되지 않으므로, 회로가 닫힌 뒤 첫 재시도는 다시 `NextDelay(0)`부터다. 계측: `communication.reconnect.circuit_opened`(열린 횟수), `communication.reconnect.blocked`(회로 때문에 시작하지 못한 시도 수 — `transport` 태그는 커넥터에 전달했을 때만).
 
 ```csharp
 await using var reconnection = new ReconnectingConnector<ClientConnection>(new ReconnectPolicy { MaxAttempts = 5 });
@@ -216,6 +230,37 @@ ClientConnection? connection = await reconnection.ConnectAsync(async ct => { /* 
 ```
 
 `ReconnectingConnector`는 **끊김을 스스로 감지하지 않는다** — 세션의 `Disconnected`를 받은 앱이 `ConnectAsync`를 다시 호출해야 루프가 시작된다. `Sandbox/Chat.RUDP --client`가 이 형태의 최소 예시다.
+
+## 수신 레이트 리밋 (2026-11-30, COM-F09 · 3.3.0)
+
+`MessageQueueOptions.ReceiveRateLimit`(기본 `null` = off)은 **연결별 수신** 속도를 메시지·바이트 두 토큰 버킷으로 제한한다. 검사는 프레임 리더가 프레임을 완성한 직후, **압축 해제·역직렬화 이전**에 일어나므로 한도 초과 프레임은 변환기까지 가지 않는다.
+
+| 멤버 | 설명 | 기본 |
+| ------ | ------ | ------ |
+| `MessagesPerSecond` | 초당 허용 메시지 수. `0` = 메시지 축 비활성. 0 미만·`NaN`·무한대 거부 | `0` |
+| `MessageBurst` | 메시지 버킷 용량(순간 허용). `0`이면 `max(1, ceil(MessagesPerSecond))`로 유도. 0 미만 거부 | `0`(유도) |
+| `BytesPerSecond` | 초당 허용 페이로드 바이트(4바이트 길이 접두 제외, 압축 프레임은 **압축된** 길이). `0` = 바이트 축 비활성. 0 미만 거부 | `0` |
+| `ByteBurst` | 바이트 버킷 용량. `0`이면 `max(1, BytesPerSecond)`로 유도. 0 미만 거부 | `0`(유도) |
+| `Policy` | `Drop` = 초과 프레임만 버리고 연결 유지. `Disconnect` = `DisconnectReason.RateLimit`으로 단절(원인 예외 포함) | `Drop` |
+
+- 두 축을 모두 `0`으로 둔 옵션 객체를 넣으면 파이프라인 생성이 `ArgumentException` — "리밋을 켠다"와 "아무 축도 설정하지 않음"을 조용히 같은 뜻으로 만들지 않는다.
+- 버킷은 **가득 찬 상태로 시작**하고 유휴 시간이 길어도 용량을 넘지 않는다. `MessageBurst`/`ByteBurst`가 곧 허용 버스트이며, 오래 쉰 피어가 무제한으로 몰아 보낼 수는 없다.
+- 거부 판정에서 토큰을 **부분 소모하지 않는다** — 바이트가 모자라 거부된 프레임이 메시지 버킷을 잠식하지 않는다.
+- **스트림 프레임은 제외**된다(스트림은 `StreamOptions`의 수신 윈도우가 바이트를 제한하고, 조각 거부는 스트림 회계·순서를 깬다).
+- 계측: 거부마다 `communication.rate_limit.rejected{reason=messages|bytes, action=drop|disconnect}`와 `communication.messages.dropped{reason=rate_limit}`.
+- 기본 off에서 코드 경로·와이어·동작은 3.2.2와 동일하며, 100건 폭주가 전부 수용되는 것을 테스트가 고정한다. 결정·기각 대안: [[../05-Decisions/0018-rate-limit-and-circuit-breaker|ADR 0018]].
+
+```csharp
+new MessageQueueOptions
+{
+    ReceiveRateLimit = new ReceiveRateLimitOptions
+    {
+        MessagesPerSecond = 200, MessageBurst = 400,     // 순간 400건까지, 이후 초당 200건
+        BytesPerSecond = 4 * 1024 * 1024, ByteBurst = 8 * 1024 * 1024,
+        Policy = ReceiveLimitPolicy.Disconnect,           // 기본은 Drop
+    },
+};
+```
 
 ## 관련
 
