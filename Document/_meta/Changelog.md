@@ -10,6 +10,16 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — mTLS 실패 사유 정규화 (Linux CI 거부 사유 회귀)
+
+Linux 러너의 `TcpMtlsRotationTests.MutualTls_ClientCertificateRejectedByValidation_FailsClosedAndRecordsReason` 실패를 원인부터 확인해 **계약을 느슨하게 만들지 않고 코드를 계약에 맞췄다**. 두 가지가 섞여 있었다.
+
+**원인 1 — 관측 타이밍(CI 플레이크).** `communication.handshakes.failed`는 공용 헬퍼(`TlsHandshake.AuthenticateAsync`)가 던지기 직전에 기록하고, `communication.connect.rejected`는 리스너 catch가 **async 홉을 건넌 뒤** 기록한다. 테스트는 전자만 10 ms 폴링으로 기다린 뒤 후자를 즉시 단정해 그 한 번의 스케줄링 지연에 걸렸다. 같은 커밋(v3.2.0=11c6c2b)에서 동일한 ubuntu verify 잡이 3회 돌았고 `tcp/v3.2.0`·`rudp/v3.2.0`는 통과, `v3.2.0`만 실패했다 — 플랫폼 결정론이 아니라 비결정적이라는 증거다(Docker Ubuntu 24.04에서 단독 60회·전체 7회 재현 실패). 테스트는 이제 두 인스트루먼트를 **모두** 기다린다(같은 성질, 전달 지연만 허용).
+
+**원인 2 — 사유가 콜백에만 붙던 결함(계약 구멍).** `RequireClientCertificate=true`에서도 거부 사유는 앱 콜백(`ClientCertificateValidation`)이 결정한 경우에만 `client_certificate`였고, 콜백 없는 OS 기본 검증 거부와 **인증서 미제시**는 두 플랫폼 모두 `tls_handshake`였다. 이제 리스너는 `RequireClientCertificate`면 콜백 유무와 무관하게 관측 래퍼를 설치한다 — 콜백이 없으면 플랫폼 기본 판정 규칙(`SslPolicyErrors == None` = 수락)을 그대로 대신 물어 **피어 인증서 때문에 실패한 핸드셰이크를 전부 `client_certificate`로 계상**하고, 지문·`SslPolicyErrors`는 로그에 남긴다(주체 미노출). 수락/거부 결과 자체는 종전 플랫폼 판정과 같다(Windows Schannel·Ubuntu OpenSSL 양쪽 실측). 클라이언트측 `server_certificate`는 범위 밖이라 종전대로 `RemoteCertificateValidation` 콜백 거부에만 붙는다.
+
+**회귀 고정** — 새 테스트 `MutualTls_DefaultValidationRejectsClientCertificate_FailsClosedAndRecordsReason`(콜백 없이 기본 검증 거부), `MutualTls_RequiredButClientPresentsNone_NeverCarriesTraffic`에 사유 단정 추가. 정규화 매핑을 제거하면 두 테스트가 실패함을 확인했다(되돌림 프로브). Windows·Linux 모두 362 통과.
+
 ## 2026-11-30 — COM L 웨이브3 리뷰 BLOCK 해소 (F1·F2) + NOTE 정정
 
 리뷰 `.crew/reviews/lwave3-COM.md`가 3.2.0 스트리밍 채널에서 잡은 BLOCK 2건을 **코드를 ADR 계약에 맞추는 방식**으로 닫았다. 둘 다 "문서·ADR이 약속한 fail-closed·회계가 코드에서는 조용히 실패하던" 경우다.

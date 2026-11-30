@@ -259,6 +259,7 @@ public class TcpMtlsRotationTests
     public async Task MutualTls_RequiredButClientPresentsNone_NeverCarriesTraffic()
     {
         using X509Certificate2 serverCertificate = CreateServerCertificate();
+        using ReasonCollector collector = new();
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Accepted += channel => new TcpSession(channel, new StringConverter(), session => new EchoHandler(session));
         listener.Start(ServerOptions(serverCertificate, new TcpTlsOptions
@@ -269,6 +270,11 @@ public class TcpMtlsRotationTests
 
         var connector = new TcpConnector();
         bool connected = await connector.ConnectAsync("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint!).Port, ClientOptions());
+
+        // A missing peer certificate is a client-certificate failure, so it reports the same normalized
+        // reason as a rejected one — this holds on Schannel and OpenSSL alike (RemoteCertificateNotAvailable).
+        await WaitUntilAsync(() => collector.Any("communication.handshakes.failed", "client_certificate"));
+        await WaitUntilAsync(() => collector.Any("communication.connect.rejected", "client_certificate"));
 
         if (connected)
         {
@@ -295,8 +301,42 @@ public class TcpMtlsRotationTests
         bool connected = await connector.ConnectAsync("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint!).Port,
             ClientOptions(clientCertificates: new X509CertificateCollection { clientCertificate }));
 
+        // Both instruments carry the reason, but they are recorded on either side of an async hop: the shared
+        // helper accounts for the failed handshake before the exception reaches the listener's catch, so the
+        // connect counter can land a scheduling slice later. Waiting for both asserts the same contract without
+        // assuming that ordering (a 144 ms GitHub-runner run failed on exactly that assumption).
         await WaitUntilAsync(() => collector.Any("communication.handshakes.failed", "client_certificate"));
-        Assert.True(collector.Any("communication.connect.rejected", "client_certificate"));
+        await WaitUntilAsync(() => collector.Any("communication.connect.rejected", "client_certificate"));
+
+        if (connected)
+        {
+            await AssertNoApplicationDataAsync(connector.Channel);
+        }
+    }
+
+    [Fact]
+    public async Task MutualTls_DefaultValidationRejectsClientCertificate_FailsClosedAndRecordsReason()
+    {
+        // No ClientCertificateValidation: the platform's own verdict denies this untrusted certificate.
+        // The reason is still client_certificate — the listener restates the platform rule so the account
+        // does not depend on which TLS stack (Schannel or OpenSSL) answered.
+        using X509Certificate2 serverCertificate = CreateServerCertificate();
+        using X509Certificate2 clientCertificate = CreateClientCertificate();
+        using ReasonCollector collector = new();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Accepted += channel => new TcpSession(channel, new StringConverter(), session => new EchoHandler(session));
+        listener.Start(ServerOptions(serverCertificate, new TcpTlsOptions
+        {
+            ServerCertificate = serverCertificate,
+            RequireClientCertificate = true,
+        }));
+
+        var connector = new TcpConnector();
+        bool connected = await connector.ConnectAsync("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint!).Port,
+            ClientOptions(clientCertificates: new X509CertificateCollection { clientCertificate }));
+
+        await WaitUntilAsync(() => collector.Any("communication.handshakes.failed", "client_certificate"));
+        await WaitUntilAsync(() => collector.Any("communication.connect.rejected", "client_certificate"));
 
         if (connected)
         {

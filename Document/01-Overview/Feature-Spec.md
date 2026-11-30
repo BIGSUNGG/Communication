@@ -3,7 +3,7 @@ project: DS_Communication
 type: overview
 status: draft
 tags: [overview, feature-spec]
-updated: 2026-11-11
+updated: 2026-11-30
 ---
 
 # Feature Spec — 레거시에서 이어받을 기능 명세
@@ -67,7 +67,7 @@ updated: 2026-11-11
 | F4-9 | 기본 키 시작 경고 | `RudpListener.Start`가 공개 상수 기본 `ConnectionKey`로 시작되면 Trace 경고(키 값 미노출) — 공개망 교체 유도 (2.3.0+) (**신규**) |
 | F4-10 | RUDP TLS (DTLS 1.2) | `RudpTransportOptions.Tls`(`RudpTlsOptions`, 2.5.0+, 기본 `null`=평문, **양단 같은 설정 필요**) — 연결 확립 후 신뢰 채널 위 핸드셰이크 선험 완료(상한 15초, 실패·초과 폐지+슬롯 회수). 서버는 `ServerCertificate`(개인 키 포함) 설정 시, 클라는 옵션 자체 설정 시 TLS. 클라 검증은 핀닝 권장/`TargetHost` 옵트인 필요(2.7.0+ `AllowNameOnlyCertificateMatch`, 만료검사 강제·미설정 기본 거부). 메시지 경계는 내부 봉투+청킹로 보존(16,381B 초과 `ReliableOrdered`만, 64MB 상한). BC 타입 공개면 비노출 ([[../05-Decisions/0009-rudp-tls-dtls | ADR 0009]]) (**신규**) |
 | F4-11 | UDS IPC 전송 | **신규(2026-11-29, 3.0.0)** — `UdsConnector`·`UdsListener`·`UdsSocketByteChannel`·`UdsListenerOptions`·`UdsPeerCredentials`(`Communication.IPC.Stream`, 경로 기반 — Linux/macOS/Windows AF_UNIX). Named Pipe와 같은 `IByteChannel`→세션·파이프라인 계약·같은 `IpcTransportOptions`·`transport=ipc` 계측. fail-closed: 소켓 `chmod` 0600 기본(실패 시 기동 중단, Windows는 퍼미션 비트가 없어 무시), 기존 경로 자동 삭제 금지(`Start` 예외), NUL·제어문자·길이 상한 거부, `RequiredPeerUserId`로 피어 UID 확인(`SO_PEERCRED`/`getpeereid`; Windows는 UID가 없어 옵션 설정 시 `Start`가 `PlatformNotSupportedException`으로 거부). Windows도 경로·전송은 지원하며, 피어 인증은 앱 핸드셰이크나 Named Pipe same-user ACL로 한다 ([[../05-Decisions/0015-uds-transport-and-mtls-rotation | ADR 0015]]) |
-| F4-12 | TCP 상호 TLS·인증서 회전 | **신규(2026-11-29, 3.0.0, 전부 옵트인)** — `TcpTlsOptions.RequireClientCertificate`(서버, 기본 `false`=기존 동작)·`ClientCertificates`(클라 제시)·`ClientCertificateValidation`(서버 검증 콜백, 없으면 OS 정책), `TcpListener.RotateCertificate(X509Certificate)`(정책: **신규 연결부터 적용, 기존 연결 유지** — `SslStream`은 핸드셰이크 인증서 유지), `CertificateExpiryWarningWindow`+`CertificateExpiringSoon`(만료 임박 훅, 기본 꺼짐, 지문만 — 주체 미노출, 훅 예외는 핸드셰이크 미실패). 거부는 검증 콜백(`ClientCertificateValidation`/`RemoteCertificateValidation`)이 결정한 경우에만 `reason=client_certificate`/`server_certificate`로 계상하고, 콜백 없는 OS 기본 검증의 거부는 `tls_handshake`(시간 초과는 `timeout`)다. RUDP DTLS는 범위 밖([[0009-rudp-tls-dtls|ADR 0009]]) ([[../05-Decisions/0015-uds-transport-and-mtls-rotation | ADR 0015]]) |
+| F4-12 | TCP 상호 TLS·인증서 회전 | **신규(2026-11-29, 3.0.0, 전부 옵트인)** — `TcpTlsOptions.RequireClientCertificate`(서버, 기본 `false`=기존 동작)·`ClientCertificates`(클라 제시)·`ClientCertificateValidation`(서버 검증 콜백, 없으면 OS 정책), `TcpListener.RotateCertificate(X509Certificate)`(정책: **신규 연결부터 적용, 기존 연결 유지** — `SslStream`은 핸드셰이크 인증서 유지), `CertificateExpiryWarningWindow`+`CertificateExpiringSoon`(만료 임박 훅, 기본 꺼짐, 지문만 — 주체 미노출, 훅 예외는 핸드셰이크 미실패). 서버는 `RequireClientCertificate`에서 **피어 인증서 때문에** 실패한 핸드셰이크 — 콜백 거부·인증서 부재·콜백 없는 OS 기본 검증 거부 — 를 플랫폼(Schannel/OpenSSL)과 무관하게 `reason=client_certificate`로 계상하고(로그에는 지문·`SslPolicyErrors`만), 클라이언트의 `server_certificate`는 `RemoteCertificateValidation` 콜백이 결정한 경우에만 붙이며 그 외 기본 검증 거부·기타 TLS 실패는 `tls_handshake`(시간 초과는 `timeout`)다. RUDP DTLS는 범위 밖([[0009-rudp-tls-dtls|ADR 0009]]) ([[../05-Decisions/0015-uds-transport-and-mtls-rotation | ADR 0015]]) |
 
 ## F5. 플랫폼·패키지
 

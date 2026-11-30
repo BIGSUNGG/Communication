@@ -3,7 +3,7 @@ project: DS_Communication
 type: guide
 status: stable
 tags: [guide, security, production]
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 # Security & Production Checklist
@@ -43,7 +43,7 @@ updated: 2026-11-28
 
 | 상태 | 항목 |
 | ------ | ------ |
-| ✅ 옵션 | **TCP TLS(SslStream)** — `TcpTransportOptions.Tls` 설정 시 연결 확립 후·프레임 통신 전에 TLS 핸드셰이크를 완료한다(서버: `TcpTlsOptions.ServerCertificate`, 클라이언트: 옵션 자체). 핸드셰이크 상한 15초(슬로로리스 방어), 실패·상한 초과 연결은 즉시 닫히고 슬롯은 회수된다. 인증서 검증은 기본 OS 검증 — 무조건 통과 콜백 금지([[../05-Decisions/0008-tcp-tls-sslstream | ADR 0008]]) |
+| ✅ 옵션 | **TCP TLS(SslStream)** — `TcpTransportOptions.Tls` 설정 시 연결 확립 후·프레임 통신 전에 TLS 핸드셰이크를 완료한다(서버: `TcpTlsOptions.ServerCertificate`, 클라이언트: 옵션 자체). 핸드셰이크 상한 15초(슬로로리스 방어), 실패·상한 초과 연결은 즉시 닫히고 슬롯은 회수된다. 인증서 검증은 기본 OS 검증 — 무조건 통과 콜백 금지([[../05-Decisions/0008-tcp-tls-sslstream | ADR 0008]]). 상호 TLS(`RequireClientCertificate`)에서 피어 인증서 때문에 실패한 핸드셰이크는 콜백 거부·인증서 부재·OS 기본 검증 거부를 가리지 않고 `reason=client_certificate`로 계상된다([[../03-Reference/Observability | Observability]]) |
 | ✅ 옵션(RUDP 무결성) | `RudpTransportOptions.Crc32cEnabled`(기본 `false`) — 패킷별 CRC32c 체크섬(4바이트)으로 **손상·위조 패킷을 프로토콜 처리 전 폐기**(IPv4 UDP 체크섬은 0일 수 있어 앱까지 스며들 수 있다). 접속 요청도 버리므로 위조 패킷 슬롯 예약 고갈이 원천 차단. **양단 같은 설정 필요**(와이어 비호환). 위변조 **검출**뿐 방지 아님 — 키 없는 CRC라 능동 공격자는 재계산 가능 |
 | ✅ 옵션(RUDP TLS) | **`RudpTransportOptions.Tls`**(DTLS 1.2, BouncyCastle — 2.5.0+) — 연결 확립 후 핸드셰이크 선행 완료(상한 15초, 실패·초과 폐기+슬롯 회수). 서버 `ServerCertificate`(개인 키 포함), 클라는 **핀닝(`RemoteCertificateValidation`) 권장** — `TargetHost` 이름 일치는 2.7.0부터 `AllowNameOnlyCertificateMatch=true` 옵트인 필요(기본 거부 — 자체서명 인증서 MITM 차단, 옵트인해도 유효기간 검사 강제). 검증 수단 없으면 기본 거부. 16,381B 초과 메시지는 `ReliableOrdered`만(청킹·재조립 64MB 상한, 위반 fail-closed). **양단 같은 설정 필요**(와이어 비호환) — [[../05-Decisions/0009-rudp-tls-dtls | ADR 0009]] |
 | ✅ 옵션 | `FrameTimeout`(기본 30초) — 슬로로리스(부분 프레임 끌어안기) 방어 |

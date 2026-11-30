@@ -3,7 +3,7 @@ project: DS_Communication
 type: decision
 status: accepted
 tags: [adr, ipc, uds, transport, tls, mtls, certificate]
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # ADR 0015 — UDS 전송 추가(IPC.Stream)와 TCP 상호 TLS·인증서 회전(3.0.0)
@@ -36,7 +36,7 @@ COM-F04·COM-F07(L 기능 감사) 요구가 들어왔다: (1) Unix domain socket
 2. **`ClientCertificates`(기본 `null`)** — 커넥터는 호출마다 옵션을 읽으므로 컬렉션 교체가 곧 클라이언트 인증서 회전이다. **진행 중 연결은 핸드셰이크한 인증서를 유지**하고 다음 `ConnectAsync`부터 새 인증서가 쓰인다. 별도 `RotateCertificate` 메서드를 커넥터에 두지 않는다(YAGNI — 상태가 없다).
 3. **`TcpListener.RotateCertificate(X509Certificate)`** — 실행 중 리스너의 인증서를 교체한다. **정책: 신규 연결부터 적용, 기존 연결 유지.** `SslStream`은 핸드셰이크한 인증서를 계속 쓰므로 살아 있는 세션이 끊기지 않고, 구 인증서를 고정(pinning)한 클라이언트는 다음 연결부터 거부된다(의도된 마이그레이션 창 — grace 재연결을 강제하지 않는다. 강제하면 회전이 곧 서비스 중단이 된다). 회전은 개인 키 없음·만료 인증서·미기동 리스너·TLS 미설정 리스너를 거부한다(fail-closed). `Start`에 넘긴 옵션 객체의 `ServerCertificate`도 함께 갱신해, 회전 후 옵션을 읽는 코드가 구 인증서를 보지 않게 한다.
 4. **만료 임박 감지 훅** — `CertificateExpiryWarningWindow`(기본 `null` = 꺼짐)가 설정된 경우에만 핸드셰이크 성공 직후·회전 직후 `CertificateExpiringSoon`을 호출한다. 경고 구조체는 지문·만료 시각·남은 시간만 담고 **주체(CN)를 담지 않는다**(개인정보). 훅 예외는 Trace 후 무시한다 — 감지·알림용이지 검증 수단이 아니고, 운영 훅 버그가 핸드셰이크를 깨면 안 된다.
-5. **검증 실패 사유 계상** — 검증 콜백 거부를 감싸 `reason=client_certificate`(서버)·`server_certificate`(클라이언트)로 `communication.handshakes.failed`·`communication.connect.rejected`에 남긴다. 이 두 사유는 **콜백이 결정한 거부에만** 붙는다 — 콜백을 두지 않고 OS 기본 검증이 거부하면 `tls_handshake`(시간 초과면 `timeout`)로 계상한다. 로그는 지문·`X509ChainStatus`만 남기고 주체는 남기지 않는다.
+5. **검증 실패 사유 계상** — 검증 콜백 거부를 감싸 `reason=client_certificate`(서버)·`server_certificate`(클라이언트)로 `communication.handshakes.failed`·`communication.connect.rejected`에 남긴다. **2026-11-30 정정**: 서버 `client_certificate`는 콜백 거부뿐 아니라 인증서 부재·OS 기본 검증 거부까지 포함해 `RequireClientCertificate`에서 피어 인증서 때문에 실패한 핸드셰이크 전부에 붙는다 — 리스너가 콜백이 없을 때 플랫폼 기본 판정 규칙(`SslPolicyErrors` 없음 = 수락)을 그대로 대신 물어 Linux(OpenSSL)·Windows(Schannel) 사유가 같아진다. 클라이언트 `server_certificate`는 여전히 `RemoteCertificateValidation` 콜백이 결정한 거부에만 붙고, 그 밖의 기본 검증 거부는 `tls_handshake`(시간 초과면 `timeout`)다. 로그는 지문·`SslPolicyErrors`만 남기고 주체는 남기지 않는다.
 6. **RUDP(DTLS)는 범위 밖** — 클라이언트 인증서·회전은 TCP TLS 전용이다. DTLS 1.3·PSK·세션 재개와 함께 v1 범위 밖으로 남긴다(ADR 0009).
 
 ### C. 버전·하위호환

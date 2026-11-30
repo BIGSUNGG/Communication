@@ -34,6 +34,14 @@ public sealed class TcpListener : IDisposable
     private TcpTransportOptions? _options;            // guarded by _connectionsGate — the live options, so rotation sees the TLS knobs
     private X509Certificate? _activeServerCertificate; // volatile — swapped by RotateCertificate and re-read on every accept
 
+    /// <summary>
+    /// The platform default client-certificate verdict, restated so it can be observed: a certificate is accepted
+    /// only when the platform reported no policy errors — the same rule <see cref="SslStream"/> applies when no
+    /// validation callback is configured.
+    /// </summary>
+    private static readonly RemoteCertificateValidationCallback DefaultClientCertificateValidation =
+        static (_, _, _, errors) => errors == SslPolicyErrors.None;
+
     public TcpListener(IPAddress address, int port)
     {
         _address = address ?? throw new ArgumentNullException(nameof(address));
@@ -431,13 +439,17 @@ public sealed class TcpListener : IDisposable
     /// <summary>Completes the TLS handshake and hands off the channel only on success. Failures (protocol violations, timeout, rejected certificates) are logged, cleaned up, and end quietly.</summary>
     private async Task HandshakeTlsAsync(TcpClient client, X509Certificate certificate, TcpTlsOptions tls, CancellationToken listenerToken)
     {
-        // The app's client-certificate callback decides acceptance, and the flag it sets is what
-        // distinguishes a client-certificate rejection from any other TLS failure in the accounts.
+        // The flag set here is what distinguishes a client-certificate rejection from any other TLS failure in the
+        // accounts. With RequireClientCertificate the platform verdict has to be observable too: when the app
+        // configures no callback, the default one below reproduces exactly the rule SslStream applies on its own
+        // (accept only when the platform reported no policy errors), so a denied peer certificate reports
+        // client_certificate on every platform instead of the generic tls_handshake.
         bool clientCertificateRejected = false;
         RemoteCertificateValidationCallback? clientCertificateValidation = tls.ClientCertificateValidation;
-        if (clientCertificateValidation is not null)
+        if (clientCertificateValidation is not null || tls.RequireClientCertificate)
         {
-            RemoteCertificateValidationCallback userValidation = clientCertificateValidation;
+            RemoteCertificateValidationCallback userValidation = clientCertificateValidation ?? DefaultClientCertificateValidation;
+            string decidedBy = clientCertificateValidation is null ? "the platform default validation" : "the configured validation";
             clientCertificateValidation = (sender, peerCertificate, chain, errors) =>
             {
                 bool accepted = userValidation(sender, peerCertificate, chain, errors);
@@ -445,7 +457,7 @@ public sealed class TcpListener : IDisposable
                 {
                     clientCertificateRejected = true;
                     Trace.TraceWarning(
-                        "TLS client certificate rejected by the configured validation (thumbprint " +
+                        "TLS client certificate rejected by " + decidedBy + " (thumbprint " +
                         TlsCertificateHealth.DescribeThumbprint(peerCertificate) + ", policy errors " + errors +
                         ") — the peer's subject is not logged (privacy).");
                 }
@@ -459,7 +471,7 @@ public sealed class TcpListener : IDisposable
         {
             ssl = await TlsHandshake.AuthenticateAsync(
                 client.Client,
-                clientCertificateValidation, // null on the default path — the platform validates against the trust store
+                clientCertificateValidation, // null only when no client certificate is required and the app configured no callback
                 tls.MinimumTlsVersion,
                 (stream, protocols) => stream.AuthenticateAsServerAsync(
                     certificate,
