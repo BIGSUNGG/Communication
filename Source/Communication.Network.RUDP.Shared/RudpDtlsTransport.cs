@@ -354,12 +354,18 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
             return; // exactly one notification per transport
         }
 
+        // The cause must reach Session.Disconnected: the pipeline's flow-control path always
+        // carries an InvalidOperationException, and whichever producer latches first decides the
+        // exception the session publishes — a transport-origin disconnect without one would
+        // downgrade the contract to null.
+        InvalidOperationException cause = new(
+            $"RUDP DTLS inbound queue exceeded its cap ({_options.MaxPendingRecords} records / {_options.MaxPendingBytes} bytes, next record {recordLength} bytes); disconnecting (flow control, fail-closed).");
+
         long now = DateTime.UtcNow.Ticks;
         long last = Interlocked.Read(ref _lastFaultLogTick);
         if (now - last >= TimeSpan.TicksPerSecond && Interlocked.CompareExchange(ref _lastFaultLogTick, now, last) == last)
         {
-            Trace.TraceError(
-                $"RUDP DTLS inbound queue exceeded its cap ({_options.MaxPendingRecords} records / {_options.MaxPendingBytes} bytes, next record {recordLength} bytes) — closing the transport (fail-closed).");
+            Trace.TraceError(cause.Message);
         }
 
         try
@@ -371,8 +377,8 @@ internal class RudpDtlsTransport : DatagramTransport, IDisposable
             return; // already torn down locally — the dispose path owns the notification
         }
 
-        _channel.NotifyTransportDisconnected(SharedDisconnectReason.FlowControl);
+        _channel.NotifyTransportDisconnected(SharedDisconnectReason.FlowControl, cause);
     }
 
-    private void OnTransportDisconnected(SharedDisconnectReason _) => Close();
+    private void OnTransportDisconnected(SharedDisconnectReason _, Exception? __) => Close();
 }

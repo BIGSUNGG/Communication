@@ -15,8 +15,10 @@ public sealed class DisconnectedEventArgs : EventArgs
     public DisconnectReason Reason { get; }
 
     /// <summary>The exception behind <see cref="Reason"/> when it is <see cref="DisconnectReason.Error"/>.
-    /// On the byte-channel (TCP) path, <see cref="DisconnectReason.Timeout"/> (<see cref="TimeoutException"/>)
-    /// and <see cref="DisconnectReason.FlowControl"/> (<see cref="InvalidOperationException"/>) also carry
-    /// their causing exception. Otherwise (including RUDP transport disconnects) <c>null</c>.</summary>
+    /// <see cref="DisconnectReason.Timeout"/> on the byte-channel (TCP) path (<see cref="TimeoutException"/>) and
+    /// <see cref="DisconnectReason.FlowControl"/> on every path (<see cref="InvalidOperationException"/>) also carry
+    /// their causing exception — including a flow-control disconnect raised by the transport itself (RUDP DTLS
+    /// inbound-queue cap, whose message names the cap and the offending record size), because the transport cause is
+    /// latched together with the reason. Otherwise (a clean local, remote or timeout close) <c>null</c>.</summary>
     public Exception? Exception { get; }
 }

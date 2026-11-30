@@ -29,6 +29,7 @@ Accepted (하트비트·재접속은 앱 책임; 라이브러리는 끊김 통�
    - `Error` — 예외·프레이밍 오류 등 (선택: `Exception?` 인자)
    - `Timeout` — 수신 프레임 완료 마감(`FrameTimeout`) 초과 (추가 — 슬로로리스 방어)
    - `FlowControl` — 수신 큐 상한 도달 실폐쇄 단절 (추가 — `IMessageChannel` 경로)
+     - 2026-11-30 보강: 파이프라인 수신 상한뿐 아니라 **전송이 스스로 내리는 상한**(`RudpTlsOptions.MaxPendingRecords`/`MaxPendingBytes` DTLS 수신 큐)도 `FlowControl`이며, 어느 생산자가 먼저 래치하든 사유와 함께 원인 `InvalidOperationException`(상한 값·초과 레코드 크기 포함)이 실린다 — 예외 없는 전송 기원 단절이 exactly-once 래치에서 계약을 삼키던 결함 수정
 3. **하트비트 — 앱 책임** (일반 메시지 + 앱 타이머)
 4. **재접속 — 앱 책임**
    - `Disconnected` 구독 → 백오프 → `ConnectAsync` → `new *Session(...)` → (서버) 핸드셰이크/토큰
@@ -62,7 +63,7 @@ Accepted (하트비트·재접속은 앱 책임; 라이브러리는 끊김 통�
 
 ## 관련
 
-- [[Public-API]]
-- [[Getting-Started]]
+- [[../03-Reference/Public-API|Public-API]]
+- [[../04-Guides/Getting-Started|Getting-Started]]
 - [[0004-send-options-and-handler-api]]
 - [[0006-session-ownership-and-converter]]

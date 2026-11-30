@@ -62,13 +62,16 @@ public class RudpSession : Session
         // If a disconnect already happened before subscribing (the accept → session-creation
         // window), consume it from the latch — this path's disconnect never arrives as an
         // event. The Session replay guarantee still delivers it to late app subscribers.
-        if (transportEvents is not null && transportEvents.TryConsumeLatchedDisconnect(out DisconnectReason latched))
+        if (transportEvents is not null && transportEvents.TryConsumeLatchedDisconnect(out DisconnectReason latched, out Exception? latchedException))
         {
-            MarkDisconnected(latched, null);
+            MarkDisconnected(latched, latchedException);
         }
     }
 
-    private void OnTransportDisconnected(DisconnectReason reason) => MarkDisconnected(reason, null);
+    // The transport's cause travels with the reason: whichever producer latches first (transport
+    // fail-closed or the pipeline's flow-control path) must yield the same Disconnected contract.
+    private void OnTransportDisconnected(DisconnectReason reason, Exception? exception)
+        => MarkDisconnected(reason, exception);
 
     /// <summary>Closes the channel without masking the original construction failure.</summary>
     private static void DisposeChannelQuietly(IDisposable channel)

@@ -116,7 +116,7 @@ long PendingBytes { get; }
 
 event EventHandler<DisconnectedEventArgs> Disconnected; // 세션당 1회 + 늦은 구독 즉시 재생(구독당 1회)
 // DisconnectedEventArgs.Reason: DisconnectReason { Local, Remote, Error, Timeout, FlowControl }
-// DisconnectedEventArgs.Exception? (Error·FlowControl·TCP 경로 Timeout일 때; RUDP 전송 끊김 통지는 null)
+// DisconnectedEventArgs.Exception? (Error·FlowControl·TCP 경로 Timeout일 때; RUDP 전송 기원 FlowControl은 상한 값을 담은 예외)
 ```
 
 `Session.SessionId`(long)는 프로세스 전역 단조 증가 식별자다 — 계측 태그 `session_id`로 쓰이며, 앱 로깅 상관관계에도 쓸 수 있다.

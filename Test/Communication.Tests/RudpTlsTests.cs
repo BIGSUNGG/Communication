@@ -511,6 +511,49 @@ public class RudpTlsTests
     }
 
     /// <summary>
+    /// Transport-origin flow control (inbound cap exceeded) must reach <c>Disconnected</c> with its
+    /// causing exception, never <c>null</c>. The pipeline's flow-control path always carries an
+    /// <see cref="InvalidOperationException"/> and the session latches whichever producer won, so a
+    /// transport-origin disconnect without a cause would silently downgrade the contract.
+    /// </summary>
+    [Fact]
+    public async Task InboundQueueOverflow_DisconnectedEventCarriesTransportCause()
+    {
+        using X509Certificate2 certificate = CreateRsaTestCertificate();
+        using RudpListener listener = StartEchoListener(ServerOptions(certificate));
+
+        // The same options object sizes the inbound queue for the whole session, so the caps are
+        // tightened only after the handshake (a tiny cap would abort the handshake itself).
+        RudpTlsOptions clientTls = new()
+        {
+            RemoteCertificateValidation = der => der.AsSpan().SequenceEqual(certificate.GetRawCertData()),
+        };
+        RudpConnector connector = new();
+        Assert.True(await connector.ConnectAsync("127.0.0.1", listener.LocalPort, new RudpTransportOptions { Tls = clientTls }));
+
+        IMessageChannel channel = connector.Channel!;
+        using var session = new RudpSession(channel, new StringConverter(), s => new NullHandler(s));
+
+        // One snapshot, published atomically — reading the reason and the exception as two separate
+        // fields would let this thread observe the reason before the writer stored the exception.
+        DisconnectedEventArgs? observed = null;
+        session.Disconnected += (_, e) => Volatile.Write(ref observed, e);
+
+        RudpDtlsTransport transport = ((RudpTlsChannel)channel).TransportForTests;
+        clientTls.MaxPendingRecords = 1;
+        clientTls.MaxPendingBytes = 1;
+        transport.InjectRecord(new byte[64]);
+
+        await WaitUntilAsync(() => Volatile.Read(ref observed) is not null, timeoutMs: 5000);
+        DisconnectedEventArgs disconnect = Volatile.Read(ref observed)!;
+        Assert.Equal(DisconnectReason.FlowControl, disconnect.Reason);
+        Assert.NotNull(disconnect.Exception);
+        Assert.IsType<InvalidOperationException>(disconnect.Exception);
+        Assert.Contains("inbound queue exceeded its cap", disconnect.Exception!.Message);
+        Assert.Contains("flow control", disconnect.Exception!.Message);
+    }
+
+    /// <summary>
     /// The DTLS transport's wait semaphore is the only resource that can outlive a close — teardown must
     /// dispose it, and the repeat teardown that races it (host-driven dispose on top of the pump's own)
     /// must stay harmless instead of throwing <see cref="ObjectDisposedException"/> at the caller.

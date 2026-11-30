@@ -15,9 +15,13 @@ namespace Communication.Network.RUDP;
 /// </remarks>
 internal interface IRudpTransportEvents
 {
-    /// <summary>Adds a peer-disconnect subscription. The <c>Session</c>-side guard ensures once per session.</summary>
-    void AddTransportDisconnectedHandler(Action<DisconnectReason> handler);
+    /// <summary>
+    /// Adds a peer-disconnect subscription. The <c>Session</c>-side guard ensures once per session.
+    /// The exception is the transport-side cause when the transport has one (inbound cap exceeded,
+    /// receive-pump failure); a normal close (<see cref="DisconnectReason.Local"/>/<see cref="DisconnectReason.Remote"/>) carries <c>null</c>.
+    /// </summary>
+    void AddTransportDisconnectedHandler(Action<DisconnectReason, Exception?> handler);
 
     /// <summary>Called right after subscribing — consumes a disconnect that happened before subscription (exactly once across the event and latch paths).</summary>
-    bool TryConsumeLatchedDisconnect(out DisconnectReason reason);
+    bool TryConsumeLatchedDisconnect(out DisconnectReason reason, out Exception? exception);
 }

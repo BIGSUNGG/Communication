@@ -70,7 +70,7 @@ updated: 2026-11-30
 | IP당 접속 상한 | 한 호스트가 전체 슬롯을 독점하지 못하게 한다(IPv4-mapped IPv6 정규화 후 집계) | `RudpTransportOptions.MaxConnectionsPerIp`(`null` = 제한 없음) |
 | 핸드셰이크 동시성 상한 | DTLS 핸드셰이크는 전용 long-running 스레드 + 상한(기본 `ProcessorCount*2`) — 폭주·지연 피어로 스레드풀이 고갈되지 않는다 | `MaxConcurrentHandshakes` |
 | 재조립 상한 노출 | LiteNetLib 재조립 상한(기본 ≒90MB)을 프레임 상한 근처로 낮출 수 있다 — 파이프라인 4MB 검사보다 아래 계층의 메모리 증폭을 막는 유일한 수단 | `MaxFragmentsCount`(`null` = 4MB 프레임 예산에서 유도한 ≈3503 분할) |
-| DTLS 수신 큐 상한 | 폴링 스레드가 적재하고 세션 펌프가 소비하는 레코드 큐를 개수(256)·바이트(1MB)로 제한 — 초과 시 **조용히 버티지 않고** `FlowControl`로 단절 | `RudpTlsOptions.MaxPendingRecords`/`MaxPendingBytes` |
+| DTLS 수신 큐 상한 | 폴링 스레드가 적재하고 세션 펌프가 소비하는 레코드 큐를 개수(256)·바이트(1MB)로 제한 — 초과 시 **조용히 버티지 않고** `FlowControl`로 단절, 원인 예외가 상한 값·초과 레코드 크기를 명시 | `RudpTlsOptions.MaxPendingRecords`/`MaxPendingBytes` |
 | DTLS 펌프 fail-closed | 수신 펌프가 예기치 못한 예외에서 조용히 종료하지 않고 `Disconnected(Error)`로 내린다(이전에는 연결이 살아 있는 채 수신만 영구 정지) | 내부 동작 |
 | 느린 피어 메모리 봉쇄 | 피어별 신뢰 큐가 상한(2048 패킷)에 달하면 그 메시지만 로컬 실패 + `SendFailed` → 앱이 관측하고 세션은 유지된다. 바이트 상한이 아니라 패킷 수인 것은 LiteNetLib이 노출하는 단위가 그것뿐이기 때문 | `MaxPendingReliablePackets` = `2048` |
 | 송신 실패 관측 훅 | 직렬화 실패·빈/초과 페이로드·전송 거부로 격리된 송신이 `MessagePipeline.SendFailed`(`args.Error`)로 올라오고 `SentCount`/`SendFailedCount`/`DroppedCount`가 증가한다 — 방어선은 아니지만 방어선이 작동했는지를 볼 수 있게 한다 | 이벤트·카운터(추가) |

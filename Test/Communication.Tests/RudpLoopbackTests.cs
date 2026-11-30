@@ -540,13 +540,18 @@ public class RudpLoopbackTests
     /// the preceding InlineDispatch forcing (queued dispatch), receive memory accumulation
     /// stays bounded.
     /// </summary>
+    /// <remarks>
+    /// The contract is asserted from a single <see cref="DisconnectedEventArgs"/> snapshot: the
+    /// session latches whichever cause won (pipeline cap or transport cap) exactly once, so reason
+    /// and exception must be read together — two separate fields would let this thread see the
+    /// reason while the storing thread has not published the exception yet.
+    /// </remarks>
     [Fact]
     public async Task ReceiveOverflow_OnMessageChannel_DisconnectsFailClosed()
     {
         using var listener = new RudpListener(IPAddress.Loopback, 0);
 
-        DisconnectReason? serverReason = null;
-        Exception? serverError = null;
+        DisconnectedEventArgs? serverDisconnect = null;
         var serverSessions = new List<RudpSession>();
         listener.Accepted += channel =>
         {
@@ -554,11 +559,7 @@ public class RudpLoopbackTests
                 channel, new StringConverter(),
                 s => new SlowHandler(s),
                 new MessageQueueOptions { MaxPendingMessages = 8 });
-            session.Disconnected += (_, e) =>
-            {
-                serverReason = e.Reason;
-                serverError = e.Exception;
-            };
+            session.Disconnected += (_, e) => Volatile.Write(ref serverDisconnect, e);
             lock (serverSessions)
             {
                 serverSessions.Add(session);
@@ -594,10 +595,11 @@ public class RudpLoopbackTests
 
         // Flow-control disconnect — must end with FlowControl within the declared bound, not
         // unbounded accumulation.
-        await WaitUntilAsync(() => serverReason != null, timeoutMs: 10000);
-        Assert.Equal(DisconnectReason.FlowControl, serverReason);
-        Assert.NotNull(serverError);
-        Assert.Contains("flow control", serverError!.Message);
+        await WaitUntilAsync(() => Volatile.Read(ref serverDisconnect) is not null, timeoutMs: 10000);
+        DisconnectedEventArgs disconnect = Volatile.Read(ref serverDisconnect)!;
+        Assert.Equal(DisconnectReason.FlowControl, disconnect.Reason);
+        Assert.NotNull(disconnect.Exception);
+        Assert.Contains("flow control", disconnect.Exception!.Message);
 
         lock (serverSessions)
         {

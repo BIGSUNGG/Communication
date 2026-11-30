@@ -242,8 +242,8 @@ session.Disconnected += (_, e) =>
 | Peer closed (`RemoteConnectionClose`) | `Disconnected(Remote)` |
 | Peer called disconnect (`DisconnectPeerCalled`) | `Disconnected(Local)` |
 | Any other LiteNetLib reason | `Disconnected(Error)` |
-| Receive path above `MaxPendingMessages` bounded wait | `Disconnected(FlowControl)` (fail-closed) |
-| DTLS inbound record queue above `MaxPendingRecords`/`MaxPendingBytes` | `Disconnected(FlowControl)` (fail-closed) |
+| Receive path above `MaxPendingMessages` bounded wait | `Disconnected(FlowControl)` (fail-closed) — `Exception` carries the cap that was exceeded |
+| DTLS inbound record queue above `MaxPendingRecords`/`MaxPendingBytes` | `Disconnected(FlowControl)` (fail-closed) — `InvalidOperationException` names both caps and the offending record size, and is latched with the reason, so it survives racing the pipeline's own flow-control path |
 | DTLS receive pump hits an unexpected exception | `Disconnected(Error)` — the pump fails closed instead of leaving a half-alive session |
 | Excess or wrong-key connect request | silently `Reject()`ed — **no `Accepted` fires** |
 | Oversized inbound (reassembled > 64 MB) | fail-closed: connection dropped |

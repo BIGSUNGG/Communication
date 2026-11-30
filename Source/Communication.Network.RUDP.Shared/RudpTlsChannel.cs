@@ -64,7 +64,7 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
     public event Action<ReadOnlyMemory<byte>>? MessageReceived;
 
     /// <summary>Re-exposes the inner channel's peer disconnect — <see cref="RudpSession"/> subscribes to this.</summary>
-    internal event Action<SharedDisconnectReason>? TransportDisconnected;
+    internal event Action<SharedDisconnectReason, Exception?>? TransportDisconnected;
 
     /// <summary>
     /// Sends a single payload with the given delivery method — wrapped into DTLS records and
@@ -231,19 +231,19 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
     }
 
     /// <summary>Proxy for latch consumption right after subscribing — a disconnect at the session-creation window is not lost.</summary>
-    bool IRudpTransportEvents.TryConsumeLatchedDisconnect(out SharedDisconnectReason reason)
-        => ((IRudpTransportEvents)_inner).TryConsumeLatchedDisconnect(out reason);
+    bool IRudpTransportEvents.TryConsumeLatchedDisconnect(out SharedDisconnectReason reason, out Exception? exception)
+        => ((IRudpTransportEvents)_inner).TryConsumeLatchedDisconnect(out reason, out exception);
 
     /// <summary>Test seam — the DTLS transport under this wrapper (raw record injection for fail-closed coverage).</summary>
     internal RudpDtlsTransport TransportForTests => _transport;
 
     /// <summary>Proxy for adding a session subscription — attaches to the inner event.</summary>
-    void IRudpTransportEvents.AddTransportDisconnectedHandler(Action<SharedDisconnectReason> handler)
+    void IRudpTransportEvents.AddTransportDisconnectedHandler(Action<SharedDisconnectReason, Exception?> handler)
         => TransportDisconnected += handler;
 
-    private void OnInnerDisconnected(SharedDisconnectReason reason)
+    private void OnInnerDisconnected(SharedDisconnectReason reason, Exception? exception)
     {
-        TransportDisconnected?.Invoke(reason);
+        TransportDisconnected?.Invoke(reason, exception);
         _transport.Close(); // do not send close_notify to a dead peer — just close the transport immediately (the pump exits here too)
     }
 
@@ -337,7 +337,7 @@ internal sealed class RudpTlsChannel : IMessageChannel, IRudpTransportEvents
 
         try
         {
-            TransportDisconnected?.Invoke(SharedDisconnectReason.Error);
+            TransportDisconnected?.Invoke(SharedDisconnectReason.Error, error);
         }
         finally
         {

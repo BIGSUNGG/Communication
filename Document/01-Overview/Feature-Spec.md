@@ -30,7 +30,7 @@ updated: 2026-11-30
 | ---- | ------ | ------ |
 | F2-1 | 큐잉 송신 | `SendAsync(message, SendOptions?)` — fire-and-forget 큐잉 |
 | F2-2 | 완료 대기 송신 | `SendAndFlushAsync` — 큐잉 후 **wire 기록까지** await |
-| F2-3 | 끊김 통지 | `Disconnected(DisconnectedEventArgs)` 1회 — **늦은 구독자(이미 끊긴 후 구독)에게도 구독 즉시 1회 재생**(2.4.0+, 구독당 1회). `Reason = Local / Remote / Error / Timeout / FlowControl`. Error는 원인 예외, TCP 경로 Timeout(`TimeoutException`)·FlowControl(`InvalidOperationException`)도 예외 포함 (ADR 0003, [[../05-Decisions/0003-connection-lifecycle-options]]) |
+| F2-3 | 끊김 통지 | `Disconnected(DisconnectedEventArgs)` 1회 — **늦은 구독자(이미 끊긴 후 구독)에게도 구독 즉시 1회 재생**(2.4.0+, 구독당 1회). `Reason = Local / Remote / Error / Timeout / FlowControl`. Error는 원인 예외, TCP 경로 Timeout(`TimeoutException`)·FlowControl(`InvalidOperationException`)도 예외 포함 — **전송 기원 FlowControl(RUDP DTLS 수신 큐 상한 초과)도 같은 규칙**: 상한 값과 초과 레코드 크기를 담은 예외가 사유와 함께 래치되어 어느 생산자가 먼저 래치하든 동일 계약 (ADR 0003, [[../05-Decisions/0003-connection-lifecycle-options]]) |
 | F2-4 | 연결 상태 | `IsConnected()` = 로컬 끊김 플래그 AND transport 상태 |
 | F2-5 | 명시 끊김 | `Disconnect()` — 로컬 주도, `Reason=Local` 통지 |
 | F2-6 | 리소스 정리·끊김 후 송신 | Session/파이프라인 Dispose; 끊김·Dispose 후 송신은 **예외로 완료된 Task** 반환 (동기 throw 아님) |

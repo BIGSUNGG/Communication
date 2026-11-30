@@ -18,6 +18,7 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
     private readonly RudpNetHost _host;
     private readonly bool _ownsHost; // true only on the client channel — tears down the host (polling thread + NetManager) too
     private SharedDisconnectReason _latchedReason; // latched disconnect reason from before session creation — written before the flag
+    private Exception? _latchedException; // latched transport cause — published with the reason, also before the flag
     private int _latchedDisconnect; // 0 = none, 1 = a disconnect happened with no subscriber
     private int _disposed; // 0 = usable, 1 = disposed
 
@@ -44,12 +45,13 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
     /// <summary>
     /// Peer disconnect notification. <c>RudpSession</c> subscribes and forwards it to
     /// <c>Session.Disconnected</c> — the message-channel path has no receive loop, so this
-    /// notification is what delivers remote disconnects.
+    /// notification is what delivers remote disconnects. The exception is the transport-side
+    /// cause when one exists (fail-closed cap, pump failure).
     /// </summary>
-    internal event Action<SharedDisconnectReason>? TransportDisconnected;
+    internal event Action<SharedDisconnectReason, Exception?>? TransportDisconnected;
 
     /// <summary>Proxy for adding a session subscription — explicit <see cref="IRudpTransportEvents"/> implementation.</summary>
-    void IRudpTransportEvents.AddTransportDisconnectedHandler(Action<SharedDisconnectReason> handler)
+    void IRudpTransportEvents.AddTransportDisconnectedHandler(Action<SharedDisconnectReason, Exception?> handler)
         => TransportDisconnected += handler;
 
     internal int PeerId => _peer.Id;
@@ -174,25 +176,28 @@ public sealed class RudpMessageChannel : IMessageChannel, IRudpTransportEvents
     internal void DeliverReceived(ReadOnlyMemory<byte> payload) => MessageReceived?.Invoke(payload);
 
     /// <summary>Delivers a peer disconnect from the host. The <c>Session</c>-side guard ensures once per session.</summary>
-    internal void NotifyTransportDisconnected(SharedDisconnectReason reason)
+    internal void NotifyTransportDisconnected(SharedDisconnectReason reason, Exception? exception = null)
     {
-        _latchedReason = reason; // latch so it isn't lost when no subscriber exists yet — covers the session-creation window race
+        _latchedReason = reason;
+        _latchedException = exception; // latch the cause too, so the session-creation window does not downgrade it to null
         Volatile.Write(ref _latchedDisconnect, 1);
-        TransportDisconnected?.Invoke(reason);
+        TransportDisconnected?.Invoke(reason, exception);
     }
 
     /// <summary>Called right after subscribing — consumes a disconnect that happened before subscription (exactly once across the event and latch paths).</summary>
-    bool IRudpTransportEvents.TryConsumeLatchedDisconnect(out SharedDisconnectReason reason)
+    bool IRudpTransportEvents.TryConsumeLatchedDisconnect(out SharedDisconnectReason reason, out Exception? exception)
     {
         // Consume the flag first: the writer publishes the reason *before* setting the flag, so
         // reading the reason after a successful exchange can never return the default value (R40).
         if (Interlocked.Exchange(ref _latchedDisconnect, 0) != 1)
         {
             reason = SharedDisconnectReason.Local; // not consumed — the caller ignores it
+            exception = null;
             return false;
         }
 
         reason = _latchedReason;
+        exception = _latchedException;
         return true;
     }
 

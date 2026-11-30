@@ -10,6 +10,20 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — RUDP 전송 기원 FlowControl 단절의 예외 전파 (CI 플레이크 근본 수정)
+
+Linux CI `Publish NuGet` run 46364773749의 verify에서 `RudpLoopbackTests.ReceiveOverflow_OnMessageChannel_DisconnectsFailClosed`가 `RudpLoopbackTests.cs:599` `Assert.NotNull(serverError)`에서 실패했는데 `serverReason == FlowControl`은 통과했다. round-1 감사에서도 13회 중 1회 같은 실패가 관측된 상태다. **테스트를 늦추거나 단언을 빼지 않고** 계약과 구현을 확인해 닫았다.
+
+**원인 1 — 전송 기원 단절은 예외를 구조적으로 잃었다(결정적 결함).** 단절 사유는 예외와 함께 `Session.MarkDisconnected(reason, exception)`에 도달하지만, 전송 계층이 스스로 단절을 알리는 경로는 `RudpDtlsTransport.FailClosed` → `RudpMessageChannel.NotifyTransportDisconnected(reason)` → `RudpTlsChannel.OnInnerDisconnected(reason)` → `RudpSession.OnTransportDisconnected(reason) => MarkDisconnected(reason, null)`로 **예외 매개가 아예 없었다**. `Session`은 `_disconnectGate`로 exactly-once 래치하므로 파이프라인의 흐름 제어 경로(`InvalidOperationException` 포함)와 전송 경로(`null`)가 같은 세션에서 경쟁하면 **먼저 래치한 쪽이 계약을 결정**했다. 계측 실험(로컬 임시 로깅, `Session.cs` 원복) 근거: 수정 전 Release 전체 스위트 2병렬 16회에서 `FlowControl` 래치 16건이 전부 `exc=NULL`(스택: `FailClosed` ← `OnRecordReceived` ← `InjectRecord`), 파이프라인 경로 16건은 전부 `InvalidOperationException`이었다 — TLS 경로에서 예외 손실은 확률이 아니라 **100% 재현**이었다.
+
+**원인 2 — 테스트가 두 필드를 따로 게시해 관측 창을 만들었다.** 이 테스트는 `serverReason`과 `serverError`를 각각 다른 시점에 쓰고 폴링 스레드가 따로 읽어, 사유는 보이는데 예외는 아직 보이지 않는 순간이 이론적으로 가능하다. CI 실패가 `Reason` 통과 + `Exception` null로 나타난 정확한 증상이다. 이제 단절 인자를 **한 스냅숏(`DisconnectedEventArgs`)으로 `Volatile.Write`/`Volatile.Read`** 해 사유와 예외를 항상 함께 관측한다(단언은 그대로: `FlowControl` + 비null + `"flow control"` 포함).
+
+**수정 (8 파일).** ①`IRudpTransportEvents`: `AddTransportDisconnectedHandler(Action<DisconnectReason, Exception?>)`, `TryConsumeLatchedDisconnect(out DisconnectReason, out Exception?)` — 내부 인터페이스라 공개 표면 불변. ②`RudpMessageChannel`: `_latchedException` 필드, `TransportDisconnected` 이벤트 2-인자화, `NotifyTransportDisconnected(reason, exception = null)` 기본 인자로 기존 호출부 호환. ③`RudpTlsChannel`: 프록시·`OnInnerDisconnected`·`FailReceivePump`가 예외 전달. ④`RudpDtlsTransport.FailClosed`: `InvalidOperationException("RUDP DTLS inbound queue exceeded its cap ({records} records / {bytes} bytes, next record {n} bytes); disconnecting (flow control, fail-closed).")`을 만들어 추적 로그·래치에 함께 전달 — **상한 초과 시 원인 메시지 포함** 요구 충족. ⑤`RudpNetHost.ReleaseChannel(reason, exception = null)`: 정상 종료(Stop·피어 종료)는 종전대로 null. ⑥`RudpSession`: 래치 소비 시 예외도 함께 `MarkDisconnected`.
+
+**회귀.** 신규 `RudpTlsTests.InboundQueueOverflow_DisconnectedEventCarriesTransportCause` — DTLS 수신 큐 상한을 넘기면 `FlowControl` + `InvalidOperationException` + 상한·레코드 크기 문구를 단일 스냅숏으로 단언한다. 되돌림 프로브: 소스 6파일만 `git stash`로 되돌린 빌드에서 이 테스트가 `Assert.NotNull() Failure: Value is null`로 실패(CI와 동일 증상)했고, 복원 후 통과. 계측 재실행(3회 전체 스위트)에서는 `FlowControl` 래치 9건 **전부 예외 포함, null 0건**.
+
+**게이트 실측**: Release build 0경고/0오류 · 전체 363/363 통과(3회 반복) · `--filter ReceiveOverflow` 20회 0실패 · `--filter RudpLoopback` 3회 각 23/23 통과. 문서 동기화: `DisconnectedEventArgs` XML, [[../03-Reference/Public-API|Public-API]], [[../01-Overview/Feature-Spec|Feature-Spec]] F2-3, [[../02-Architecture/Data-Flow|Data-Flow]], [[../03-Reference/Configuration|Configuration]], [[../04-Guides/Security|Security]], `README.md`, `skills/communication-shared`·`skills/communication-rudp`. 이로써 2026-11-30 이전 항목 「RUDP 전송 끊김 통지는 null」 서술은 **폐기**(그 항목은 당시 사실 기록으로 남긴다).
+
 ## 2026-11-30 — mTLS 실패 사유 정규화 (Linux CI 거부 사유 회귀)
 
 Linux 러너의 `TcpMtlsRotationTests.MutualTls_ClientCertificateRejectedByValidation_FailsClosedAndRecordsReason` 실패를 원인부터 확인해 **계약을 느슨하게 만들지 않고 코드를 계약에 맞췄다**. 두 가지가 섞여 있었다.

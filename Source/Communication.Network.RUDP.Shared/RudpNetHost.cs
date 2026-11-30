@@ -255,9 +255,11 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     /// <summary>
     /// Reclaims the channel from the registry and notifies the session of the disconnect.
     /// The <c>TryRemove</c> is the exactly-once guard — even when local Dispose and remote
-    /// disconnect race, the count and notification happen only once.
+    /// disconnect race, the count and notification happen only once. <paramref name="exception"/>
+    /// is the transport-side cause when the transport has one, and stays <c>null</c> for a
+    /// normal close.
     /// </summary>
-    internal void ReleaseChannel(RudpMessageChannel channel, SharedDisconnectReason reason)
+    internal void ReleaseChannel(RudpMessageChannel channel, SharedDisconnectReason reason, Exception? exception = null)
     {
         // Peer ids are reused after reclaim (GetNextPeerId pool). Removing by id alone,
         // without an owner check, would let a late Dispose from a previous channel wrongly
@@ -281,7 +283,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         }
 
         _reservedSlots.TryRemove(channel.PeerId, out _); // a reservation can never outlive the channel (R15)
-        channel.NotifyTransportDisconnected(reason);
+        channel.NotifyTransportDisconnected(reason, exception);
     }
 
     /// <summary>

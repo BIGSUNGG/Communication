@@ -157,8 +157,8 @@ updated: 2026-11-30
 
 | 옵션 | 설명 | 기본 |
 | ------ | ------ | ------ |
-| `MaxPendingRecords` | DTLS 수신 레코드 큐의 최대 개수. 큐는 폴링 스레드가 적재하고 세션 펌프가 소비하므로, 소비가 느리면 원격 트래픽만으로 메모리가 늘어난다. 초과 시 **fail-closed** — `DisconnectReason.FlowControl`로 단절(조용한 계속 없음) | `256` |
-| `MaxPendingBytes` | 같은 큐의 바이트 상한. 개수와 함께 둘 중 하나라도 넘으면 위와 동일하게 `FlowControl` 단절 | `1048576`(1MB) |
+| `MaxPendingRecords` | DTLS 수신 레코드 큐의 최대 개수. 큐는 폴링 스레드가 적재하고 세션 펌프가 소비하므로, 소비가 느리면 원격 트래픽만으로 메모리가 늘어난다. 초과 시 **fail-closed** — `DisconnectReason.FlowControl`로 단절(조용한 계속 없음), 초과를 일으킨 레코드 크기와 이 상한 값을 담은 `InvalidOperationException`이 `DisconnectedEventArgs.Exception`으로 전달된다 | `256` |
+| `MaxPendingBytes` | 같은 큐의 바이트 상한. 개수와 함께 둘 중 하나라도 넘으면 위와 동일하게 `FlowControl` 단절(원인 예외 포함) | `1048576`(1MB) |
 
 **잔여**: DTLS 대형 메시지 암호화는 동기(BouncyCastle)이고 봉투 재조립 상한은 내부 64MB 상수다 — 메시지를 적당한 크기로 유지하고 큰 페이로드는 앱이 분할한다.
 

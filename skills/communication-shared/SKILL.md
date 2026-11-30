@@ -66,7 +66,8 @@ You never derive from `Session` yourself (transports do: `TcpSession`, `RudpSess
 session.Disconnected += (_, e) =>
 {
     // e.Reason: DisconnectReason { Local, Remote, Error, Timeout, FlowControl }
-    // e.Exception: non-null for Error / FlowControl / TCP-path Timeout; null otherwise
+    // e.Exception: non-null for Error, for FlowControl on every path (pipeline receive cap or a
+    // transport-raised cap, e.g. the RUDP DTLS inbound queue), and for TCP-path Timeout; null otherwise
 };
 ```
 
@@ -297,7 +298,7 @@ session.StreamOpened += (_, e) => _ = Task.Run(async () =>   // fires on the rec
 | `Remote` | peer closed cleanly (TCP FIN; RUDP `RemoteConnectionClose`) |
 | `Error` | I/O error, protocol violation, deserialization failure — `Exception` attached |
 | `Timeout` | `FrameTimeout` expiry (TCP), `IdleTimeout` absolute silence (byte channels), or `DisconnectTimeout` silence (RUDP) |
-| `FlowControl` | message-channel receive path exceeded its bounded-wait limit |
+| `FlowControl` | message-channel receive path exceeded its bounded-wait limit, or a transport-level cap failed closed (RUDP DTLS inbound queue) — `Exception` names the cap |
 
 Transport-specific triggers and mappings live in the sibling skills.
 
