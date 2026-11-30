@@ -11,6 +11,19 @@ updated: 2026-11-30
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 
+## 2026-11-30 — Public-API 참조가 보안 관련 공개 옵션 4종을 빠뜨리고 있었다
+
+`Document/03-Reference/Public-API.md`는 타입별 공개 계약 참조인데, 코드에 있는 다음 멤버가 어디에도 없었다(대조: `Source/**/*Options.cs`의 공개 `{ get; set; }` 프로퍼티를 문서 본문과 1:1로 비교).
+
+| 멤버 | 의미·기본값 | 코드 |
+|---|---|---|
+| `SocketKeepAliveOptions.RetryCount` | 무응답 probe 횟수(TCP_KEEPCNT), 0 = 플랫폼 기본 | `Source/Communication.Network.TCP.Shared/TcpTransportOptions.cs:100-106`, 적용 `:171`·`:192-193` |
+| `TcpTlsOptions.CheckCertificateRevocation` | 기본 false — true면 체인 검증에 CRL/OCSP 조회 포함(해지 거부·조회 불가 시 실패), 양쪽 적용 | `TcpTlsOptions.cs:52-62` |
+| `RudpTransportOptions.AllowInsecurePlaintextDefaults` | 기본 false — 루프백/개발용 평문 기본값 수용 옵트인 | `Source/Communication.Network.RUDP.Shared/RudpTransportOptions.cs:28-36` |
+| `IpcListenerOptions.CurrentUserOnly`·`MaxInstances` | true(생성 계정만 접속, Unix 무시)·-1(무제한, Unix는 이름당 1개) | `Source/Communication.IPC.Stream/IpcTransportOptions.cs:67-92`, `IpcListener.cs:82`·`:362` |
+
+`skills/communication-{tcp,rudp,ipc-stream}`·`README.md`·`Document/04-Guides/Security.md`에는 이미 서술돼 있었고, 정작 타입 참조만 비어 있었다 — 보안 옵션을 API 참조에서 찾지 못하면 기본값(특히 `CheckCertificateRevocation = false`·`CurrentUserOnly = true`)을 오해하게 된다. 네 블록에 실제 시그니처·기본값·플랫폼 주의를 추가했고, IPC는 `IpcListenerOptions` 블록 자체가 없어 새로 넣었다(코드 변경 없음).
+
 ## 2026-11-30 — IPC 인스턴스 예산(`MaxInstances`)의 대기·재생성 계약을 테스트로 고정
 
 `IpcListenerOptions.MaxInstances`(문서 `Source/Communication.IPC.Stream/IpcTransportOptions.cs:79-92`: "양수를 주면 리스너가 인스턴스가 반환될 때까지 기다린다, Unix는 이름당 1개로 고정")는 Doxygen 계약만 있고 `Test/`에 그 경로를 지나는 테스트가 없었다. 특히 인스턴스가 전부 반환된 뒤 **같은 이름으로 인스턴스를 다시 만드는** 경로(`IpcListener.CreateServerInstance`가 매번 `MaxInstances`를 `maxNumberOfServerInstances`로 넘긴다)는 회귀 시 조용히 수용이 멈출 수 있는 자리다.

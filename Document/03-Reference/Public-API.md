@@ -42,6 +42,7 @@ class SocketKeepAliveOptions
     bool Enabled;
     TimeSpan IdleTime;      // 유휴 후 첫 probe (OS 지원 범위)
     TimeSpan Interval;      // probe 간격
+    int RetryCount;         // 무응답 probe 횟수(TCP_KEEPCNT), 0 = 플랫폼 기본 — 미지원 플랫폼은 무시
 }
 
 class TcpTransportOptions
@@ -59,6 +60,7 @@ class TcpTlsOptions
     string? TargetHost;                             // 클라이언트 SNI·이름 검증, null = ConnectAsync의 host
     RemoteCertificateValidationCallback? RemoteCertificateValidation; // 클라이언트 검증 콜백, null = OS 기본
     int HandshakeTimeout;                           // 핸드셰이크 상한(ms), 기본 15000
+    bool CheckCertificateRevocation;                // 기본 false — true면 체인 검증에 CRL/OCSP 조회 포함(해지 거부·조회 불가 시 실패), 양쪽 적용
 
     // 상호 TLS · 회전 · 만료 경고 (2026-11-29, 3.0.0)
     bool RequireClientCertificate;                              // 서버 전용, 기본 false = 기존 동작(클라이언트 인증서 요청 안 함)
@@ -246,6 +248,7 @@ class RudpTransportOptions
     bool Crc32cEnabled;             // 패킷 무결성(CRC32c) 검사, 기본 false — 양단 같은 설정 필요(와이어 비호환)
     int? ConnectTimeout;            // 연결 시도 상한(ms), null = LiteNetLib 기본(≈5초)
     RudpTlsOptions? Tls;            // 전송 TLS(DTLS 1.2, BouncyCastle), 기본 null = 평문 — 양단 같은 설정 필요
+    bool AllowInsecurePlaintextDefaults; // 기본 false — true면 루프백/개발용으로 평문 기본값 수용(공인망에서는 Tls/ConnectionKey 사용)
 }
 
 delegate bool RudpRemoteCertificateValidation(byte[] serverCertificateDer);
@@ -324,6 +327,13 @@ class IpcTransportOptions
 {
     int? ConnectTimeout;                        // 클라 연결 상한(ms), null = 무한 대기(플랫폼 기본). 0·음수 거부 — UDS도 같은 옵션을 쓴다
     int? MaxConnections;                        // 리스너 동시 수락 상한, null = 무제한. 0·음수 거부 — UDS도 같은 옵션을 쓴다
+}
+
+class IpcListenerOptions
+{
+    bool CurrentUserOnly;                       // 기본 true — 생성 계정만 접속(PipeOptions.CurrentUserOnly). Unix에서는 무시(소켓 파일·디렉터리 권한이 담당)
+    int MaxInstances;                           // 리스너 동시 서버 인스턴스 상한, 기본 -1(무제한). 양수면 인스턴스가 반환될 때까지 수용 대기 — Unix는 이름당 1개로 고정
+                                                // 라이브러리는 이름만 다룬다: ACL·인증은 앱 책임(IpcListenerOptions 요약 참고)
 }
 
 // Unix domain socket (3.0.0+, 경로 기반 — Linux/macOS/Windows AF_UNIX; Windows는 피어 UID 옵션 미지원)
