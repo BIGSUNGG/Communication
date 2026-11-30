@@ -160,6 +160,8 @@ public class ReconnectPolicyTests
         Assert.Equal(2.0, policy.Multiplier);
         Assert.Equal(0.2, policy.JitterFactor);
         Assert.Null(policy.MaxAttempts);
+        Assert.Null(policy.CircuitBreaker); // the breaker stays opt-in
+        Assert.Null(new ReconnectPolicy().CircuitBreaker);
     }
 
     [Fact]

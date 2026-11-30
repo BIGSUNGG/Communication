@@ -1,10 +1,13 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 using Communication.Shared.Connection;
 using Communication.Shared.Messages;
+using Communication.Shared.Streaming;
 using Xunit;
 
 namespace Communication.Tests;
@@ -41,6 +44,14 @@ public class ReceiveRateLimitTests
     private static MessageQueueOptions Limited(ReceiveRateLimitOptions limit) => new() { ReceiveRateLimit = limit };
 
     private static string NewTransport() => "test-" + Guid.NewGuid().ToString("N");
+
+    /// <summary>"Default off" also means no limiter object exists — a limiter wired by default is a regression.</summary>
+    private static void AssertNoReceiveLimiter(MessagePipeline pipeline)
+    {
+        FieldInfo? field = typeof(MessagePipeline).GetField("_receiveLimiter", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        Assert.Null(field!.GetValue(pipeline));
+    }
 
     [Fact]
     public async Task MessageRate_OverBurst_DropsAndKeepsTheConnection()
@@ -98,6 +109,7 @@ public class ReceiveRateLimitTests
 
         Assert.Equal(1, pipeline.DroppedCount);
         Assert.True(tap.Any("communication.rate_limit.rejected", transport, "reason", "bytes"));
+        Assert.True(tap.Any("communication.rate_limit.rejected", transport, "action", "drop"));
     }
 
     [Fact]
@@ -125,6 +137,8 @@ public class ReceiveRateLimitTests
     [Fact]
     public async Task DisconnectPolicy_OverLimit_DisconnectsWithRateLimitReason()
     {
+        string transport = NewTransport();
+        using var tap = new MetricTap();
         var channel = new FakeByteChannel();
         var handler = new RecordingHandler();
         DisconnectReason? disconnect = null;
@@ -134,7 +148,10 @@ public class ReceiveRateLimitTests
             MessagesPerSecond = 0.001,
             MessageBurst = 1,
             Policy = ReceiveLimitPolicy.Disconnect,
-        }));
+        }))
+        {
+            Transport = transport,
+        };
         pipeline.Disconnected += (reason, error) =>
         {
             disconnect = reason;
@@ -151,6 +168,9 @@ public class ReceiveRateLimitTests
         Assert.NotNull(exception);
         Assert.Equal(1, pipeline.DroppedCount);
         Assert.Single(handler.Messages);
+        Assert.Equal(1, tap.Count("communication.rate_limit.rejected", transport));
+        Assert.True(tap.Any("communication.rate_limit.rejected", transport, "reason", "messages"));
+        Assert.True(tap.Any("communication.rate_limit.rejected", transport, "action", "disconnect"));
     }
 
     [Fact]
@@ -163,14 +183,17 @@ public class ReceiveRateLimitTests
         DisconnectReason? disconnect = null;
         using var pipeline = new MessagePipeline(channel, new StringConverter(), handler) { Transport = transport };
         pipeline.Disconnected += (reason, _) => disconnect = reason;
+
+        AssertNoReceiveLimiter(pipeline);
         pipeline.Start();
 
-        for (int i = 0; i < 100; i++)
+        // Twice the burst a rate of 100/s would derive, so even an accidentally installed limiter drops.
+        for (int i = 0; i < 200; i++)
         {
             FeedFrame(channel, "unlimited");
         }
 
-        await WaitUntilAsync(() => handler.Messages.Count == 100);
+        await WaitUntilAsync(() => handler.Messages.Count == 200);
 
         Assert.Equal(0, pipeline.DroppedCount);
         Assert.Null(disconnect);
@@ -178,15 +201,215 @@ public class ReceiveRateLimitTests
     }
 
     [Fact]
-    public async Task MessageChannelPath_DropsOverLimit_WithoutDisconnecting()
+    public void MessageChannelPipeline_DefaultOptions_HasNoReceiveLimiter()
     {
-        var channel = new FakeMessageChannel();
+        using var pipeline = new MessagePipeline(new FakeMessageChannel(), new StringConverter(), new RecordingHandler());
+
+        AssertNoReceiveLimiter(pipeline);
+    }
+
+    [Fact]
+    public async Task ByteRefusal_DoesNotConsumeTheMessageBudget()
+    {
+        var channel = new FakeByteChannel();
         var handler = new RecordingHandler();
         using var pipeline = new MessagePipeline(channel, new StringConverter(), handler, Limited(new ReceiveRateLimitOptions
         {
             MessagesPerSecond = 0.001,
-            MessageBurst = 1,
+            MessageBurst = 10,
+            BytesPerSecond = 1,
+            ByteBurst = 30,
         }));
+        pipeline.Start();
+
+        FeedFrame(channel, new string('x', 40)); // refused by bytes: must spend no message token either
+        for (int i = 0; i < 10; i++)
+        {
+            FeedFrame(channel, "y");
+        }
+
+        await WaitUntilAsync(() => handler.Messages.Count + pipeline.DroppedCount >= 11);
+
+        Assert.Equal(10, handler.Messages.Count); // a partial spend would leave only 9
+        Assert.Equal(1, pipeline.DroppedCount);
+    }
+
+    [Fact]
+    public async Task DerivedMessageBurst_IsOneSecondsWorth()
+    {
+        var channel = new FakeByteChannel();
+        var handler = new RecordingHandler();
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler, Limited(new ReceiveRateLimitOptions
+        {
+            MessagesPerSecond = 3, // no explicit burst: three fit, the fourth is over the limit
+        }));
+        pipeline.Start();
+
+        for (int i = 0; i < 4; i++)
+        {
+            FeedFrame(channel, "x");
+        }
+
+        await WaitUntilAsync(() => handler.Messages.Count + pipeline.DroppedCount >= 4);
+
+        Assert.Equal(3, handler.Messages.Count);
+        Assert.Equal(1, pipeline.DroppedCount);
+    }
+
+    [Fact]
+    public async Task DerivedMessageBurst_OfASubOneRate_IsStillOne()
+    {
+        var channel = new FakeByteChannel();
+        var handler = new RecordingHandler();
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler, Limited(new ReceiveRateLimitOptions
+        {
+            MessagesPerSecond = 0.4,
+        }));
+        pipeline.Start();
+
+        FeedFrame(channel, "x");
+        FeedFrame(channel, "y");
+
+        await WaitUntilAsync(() => handler.Messages.Count + pipeline.DroppedCount >= 2);
+
+        Assert.Single(handler.Messages);
+        Assert.Equal(1, pipeline.DroppedCount);
+    }
+
+    [Fact]
+    public async Task ByteBurst_UpToTheCapacity_IsAccepted_AndTheNextFrameIsDropped()
+    {
+        var channel = new FakeByteChannel();
+        var handler = new RecordingHandler();
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler, Limited(new ReceiveRateLimitOptions
+        {
+            BytesPerSecond = 1,
+            ByteBurst = 30,
+        }));
+        pipeline.Start();
+
+        for (int i = 0; i < 3; i++)
+        {
+            FeedFrame(channel, new string('x', 10)); // exactly 30 bytes of burst
+        }
+
+        FeedFrame(channel, new string('y', 10));
+
+        await WaitUntilAsync(() => handler.Messages.Count + pipeline.DroppedCount >= 4);
+
+        Assert.Equal(3, handler.Messages.Count);
+        Assert.Equal(1, pipeline.DroppedCount);
+    }
+
+    [Fact]
+    public async Task DerivedByteBurst_IsOneSecondsWorth()
+    {
+        var channel = new FakeByteChannel();
+        var handler = new RecordingHandler();
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler, Limited(new ReceiveRateLimitOptions
+        {
+            BytesPerSecond = 3, // no explicit burst: three one-byte frames fit
+        }));
+        pipeline.Start();
+
+        for (int i = 0; i < 4; i++)
+        {
+            FeedFrame(channel, "x");
+        }
+
+        await WaitUntilAsync(() => handler.Messages.Count + pipeline.DroppedCount >= 4);
+
+        Assert.Equal(3, handler.Messages.Count);
+        Assert.Equal(1, pipeline.DroppedCount);
+    }
+
+    [Fact]
+    public void Limiter_ConcurrentCalls_NeverAdmitMoreThanTheBurst()
+    {
+        var limiter = new ReceiveRateLimiter(new ReceiveRateLimitOptions
+        {
+            MessagesPerSecond = 0.001,
+            MessageBurst = 100,
+        });
+        int allowed = 0;
+
+        Parallel.For(0, 400, _ =>
+        {
+            if (limiter.TryAcquire(1) == ReceiveLimitResult.Allowed)
+            {
+                Interlocked.Increment(ref allowed);
+            }
+        });
+
+        Assert.Equal(100, allowed);
+    }
+
+    [Fact]
+    public async Task StreamFrames_DoNotConsumeTheMessageBudget()
+    {
+        var left = new FakeByteChannel();
+        var right = new FakeByteChannel();
+        int leftCursor = 0;
+        int rightCursor = 0;
+        left.OnWrite = () =>
+        {
+            while (leftCursor < left.Writes.Count)
+            {
+                right.Feed(left.Writes[leftCursor++]);
+            }
+        };
+        right.OnWrite = () =>
+        {
+            while (rightCursor < right.Writes.Count)
+            {
+                left.Feed(right.Writes[rightCursor++]);
+            }
+        };
+
+        var options = new MessageQueueOptions
+        {
+            Streams = new StreamOptions(),
+            ReceiveRateLimit = new ReceiveRateLimitOptions { MessagesPerSecond = 0.001, MessageBurst = 1 },
+        };
+        var handler = new RecordingHandler();
+        var opened = new ConcurrentQueue<IStreamHandle>();
+        using var opener = new MessagePipeline(left, new StringConverter(), new RecordingHandler(), options);
+        using var accepter = new MessagePipeline(right, new StringConverter(), handler, options);
+        accepter.StreamOpened += (_, e) => opened.Enqueue(e.Stream);
+        accepter.Start();
+        opener.Start();
+
+        using IStreamHandle outgoing = await opener.OpenStreamAsync("feed");
+        await outgoing.WriteAsync(Encoding.UTF8.GetBytes("ping"));
+        await WaitUntilAsync(() => !opened.IsEmpty);
+
+        await opener.SendAsync("one");
+        await opener.SendAsync("two");
+
+        await WaitUntilAsync(() => handler.Messages.Count + accepter.DroppedCount >= 2);
+
+        Assert.True(opened.TryPeek(out _)); // the open frame itself was not rate-limited
+        Assert.Equal(1, accepter.DroppedCount); // only the second message
+        Assert.Equal("one", Assert.Single(handler.Messages));
+    }
+
+    [Fact]
+    public async Task MessageChannelPath_DropsOverLimit_WithoutDisconnecting()
+    {
+        string transport = NewTransport();
+        using var tap = new MetricTap();
+        var channel = new FakeMessageChannel();
+        var handler = new RecordingHandler();
+        DisconnectReason? disconnect = null;
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler, Limited(new ReceiveRateLimitOptions
+        {
+            MessagesPerSecond = 0.001,
+            MessageBurst = 1,
+        }))
+        {
+            Transport = transport,
+        };
+        pipeline.Disconnected += (reason, _) => disconnect = reason;
         pipeline.Start();
 
         channel.RaiseReceived(Encoding.UTF8.GetBytes("hello"));
@@ -197,6 +420,47 @@ public class ReceiveRateLimitTests
         Assert.Equal(1, pipeline.DroppedCount);
         Assert.Single(handler.Messages);
         Assert.Equal("hello", handler.Messages[0]);
+        Assert.Null(disconnect);
+        Assert.True(tap.Any("communication.rate_limit.rejected", transport, "reason", "messages"));
+        Assert.True(tap.Any("communication.rate_limit.rejected", transport, "action", "drop"));
+    }
+
+    [Fact]
+    public async Task MessageChannelPath_DisconnectPolicy_DisconnectsWithRateLimitReason()
+    {
+        string transport = NewTransport();
+        using var tap = new MetricTap();
+        var channel = new FakeMessageChannel();
+        var handler = new RecordingHandler();
+        DisconnectReason? disconnect = null;
+        Exception? exception = null;
+        using var pipeline = new MessagePipeline(channel, new StringConverter(), handler, Limited(new ReceiveRateLimitOptions
+        {
+            MessagesPerSecond = 0.001,
+            MessageBurst = 1,
+            Policy = ReceiveLimitPolicy.Disconnect,
+        }))
+        {
+            Transport = transport,
+        };
+        pipeline.Disconnected += (reason, error) =>
+        {
+            disconnect = reason;
+            exception = error;
+        };
+        pipeline.Start();
+
+        channel.RaiseReceived(Encoding.UTF8.GetBytes("hello"));
+        channel.RaiseReceived(Encoding.UTF8.GetBytes("again"));
+
+        await WaitUntilAsync(() => disconnect is not null);
+
+        Assert.Equal(DisconnectReason.RateLimit, disconnect);
+        Assert.NotNull(exception);
+        Assert.Equal(1, pipeline.DroppedCount);
+        Assert.Single(handler.Messages);
+        Assert.True(tap.Any("communication.rate_limit.rejected", transport, "reason", "messages"));
+        Assert.True(tap.Any("communication.rate_limit.rejected", transport, "action", "disconnect"));
     }
 
     [Fact]

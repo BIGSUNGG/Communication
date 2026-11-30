@@ -221,7 +221,7 @@ updated: 2026-11-30
 | `CircuitBreakerPolicy.FailureThreshold` | 연속 실패가 이 값에 도달하면 회로를 연다. 1 미만 거부 | `5` |
 | `CircuitBreakerPolicy.Cooldown` | 회로가 열린 뒤 시도를 시작하지 않는 시간. 0 이하·`ReconnectPolicy.MaxDelayLimit` 초과 거부 | `30s` |
 
-동작: 임계 도달 → `ReconnectPhase.CircuitOpen` 상태(`ReconnectState.NextDelay` = 남은 쿨다운) → 쿨다운 만료 후 **반개방 프로브 1건** → 성공하면 회로를 닫고 `Reconnected`(`Attempt` 0), 실패하면 다시 쿨다운. `Attempt`는 **실제로 시도한 횟수**만 세고 쿨다운 대기는 세지 않으며, `MaxAttempts`는 그대로 시도 상한이다. 쿨다운 동안에는 `NextDelay` 백오프가 진행되지 않으므로, 회로가 닫힌 뒤 첫 재시도는 다시 `NextDelay(0)`부터다. 계측: `communication.reconnect.circuit_opened`(열린 횟수), `communication.reconnect.blocked`(회로 때문에 시작하지 못한 시도 수 — `transport` 태그는 커넥터에 전달했을 때만).
+동작: 임계 도달 → `ReconnectPhase.CircuitOpen` 상태(`ReconnectState.NextDelay` = 남은 쿨다운, `Reason` = 쿨다운을 연 실패 사유) → 쿨다운 만료 후 **반개방 프로브 1건** → 성공하면 회로를 닫고 `Reconnected`(`Attempt` 0), 실패하면 다시 쿨다운. `Attempt`는 **실제로 시도한 횟수**만 세고 쿨다운 대기는 세지 않으며, `MaxAttempts`는 그대로 시도 상한이다. 쿨다운 동안에는 `NextDelay` 백오프가 진행되지 않으므로, 회로가 닫힌 뒤 첫 재시도는 다시 `NextDelay(0)`부터다. 계측: `communication.reconnect.circuit_opened`(열린 횟수), `communication.reconnect.blocked`(**쿨다운에 들어가 시도를 시작하지 못한 횟수** — 열림 1회당 정확히 1회이며, `MaxAttempts`로 그 자리에서 `Stopped`가 된 열림은 세지 않으므로 `circuit_opened` 이하일 수 있다. `transport` 태그는 커넥터에 전달했을 때만).
 
 ```csharp
 await using var reconnection = new ReconnectingConnector<ClientConnection>(new ReconnectPolicy { MaxAttempts = 5 });
@@ -245,10 +245,11 @@ ClientConnection? connection = await reconnection.ConnectAsync(async ct => { /* 
 
 - 두 축을 모두 `0`으로 둔 옵션 객체를 넣으면 파이프라인 생성이 `ArgumentException` — "리밋을 켠다"와 "아무 축도 설정하지 않음"을 조용히 같은 뜻으로 만들지 않는다.
 - 버킷은 **가득 찬 상태로 시작**하고 유휴 시간이 길어도 용량을 넘지 않는다. `MessageBurst`/`ByteBurst`가 곧 허용 버스트이며, 오래 쉰 피어가 무제한으로 몰아 보낼 수는 없다.
+- ⚠️ **`ByteBurst`(또는 `BytesPerSecond`에서 유도된 1초분)보다 큰 정상 프레임은 영원히 거부된다** — 바이트 버킷은 용량을 넘게 리필되지 않으므로 그 프레임은 `Drop` 정책에서 매번 드롭되고(세션은 유지) 절대 통과하지 못한다. 가장 큰 정상 프레임보다 크게 `ByteBurst`를 잡아라.
 - 거부 판정에서 토큰을 **부분 소모하지 않는다** — 바이트가 모자라 거부된 프레임이 메시지 버킷을 잠식하지 않는다.
 - **스트림 프레임은 제외**된다(스트림은 `StreamOptions`의 수신 윈도우가 바이트를 제한하고, 조각 거부는 스트림 회계·순서를 깬다).
 - 계측: 거부마다 `communication.rate_limit.rejected{reason=messages|bytes, action=drop|disconnect}`와 `communication.messages.dropped{reason=rate_limit}`.
-- 기본 off에서 코드 경로·와이어·동작은 3.2.2와 동일하며, 100건 폭주가 전부 수용되는 것을 테스트가 고정한다. 결정·기각 대안: [[../05-Decisions/0018-rate-limit-and-circuit-breaker|ADR 0018]].
+- 기본 off에서 코드 경로·와이어·동작은 3.2.2와 동일하며, 리미터 객체가 만들어지지 않고, 200건 폭주(리밋이 기본 on이면 파생 버스트 100에서 드롭이 시작되므로 그 두 배)가 전부 수용되며 `communication.rate_limit.rejected`가 0건인 것을 테스트가 고정한다. 결정·기각 대안: [[../05-Decisions/0018-rate-limit-and-circuit-breaker|ADR 0018]].
 
 ```csharp
 new MessageQueueOptions

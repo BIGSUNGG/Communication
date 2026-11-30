@@ -34,7 +34,7 @@ updated: 2026-11-30
 8. **브레이커는 `MaxAttempts`·백오프와 직교한다.** `Attempt`는 여전히 **실제로 시도한 횟수**만 센다(쿨다운 대기는 세지 않는다). 회로가 열려 있는 동안 루프는 `NextDelay` 대신 쿨다운을 기다리므로 두 대기가 겹치지 않고, `MaxAttempts`는 그대로 시도 횟수 상한으로 동작한다. 회로가 열린 상태는 `ReconnectPhase.CircuitOpen` + 남은 쿨다운(`ReconnectState.NextDelay`)으로 통지한다.
 9. **계측은 기존 이름 규약(`communication.<영역>.<사건>`)을 따른다.**
    - `communication.rate_limit.rejected` — 태그 `reason`(`messages`\|`bytes`), `action`(`drop`\|`disconnect`), `transport`, `session_id`
-   - `communication.reconnect.blocked` — 회로가 열려 시작하지 못한 시도 1건당 1회, `transport`(커넥터에 전달된 경우)
+   - `communication.reconnect.blocked` — 회로가 열려 **쿨다운에 들어간** 시도 1건당 1회(= 열림 1회당 1회), `transport`(커넥터에 전달된 경우). `MaxAttempts`로 그 자리에서 `Stopped`가 된 열림은 시작하지 못한 시도가 없으므로 계상하지 않는다 — 따라서 값은 `circuit_opened`와 같거나 작다.
    - `communication.reconnect.circuit_opened` — 회로가 열리거나 반개방 프로브 실패로 다시 열린 횟수
    기존 `communication.messages.dropped{reason=rate_limit}`도 함께 기록해 드롭 집계가 한 축으로 유지된다.
 10. **기본값에서는 코드 경로·와이어·동작이 3.2.2와 동일하다.** `ReceiveRateLimit=null`, `CircuitBreaker=null`이면 버킷·브레이커 객체가 만들어지지 않고, 수신 루프는 `null` 검사 한 번만 한다.
@@ -58,4 +58,14 @@ updated: 2026-11-30
 - **얻은 것**: 연결별 수신 상한(메시지·바이트)과 그 정책 선택, 재연결 폭주에 대한 실제 휴지(쿨다운)와 반개방 프로브, 세 가지 신규 카운터, 그리고 **기본 off에서 와이어·동작 불변**. 공격적 피어는 자기 연결의 예산만 소모하고, 드롭은 계측으로 관측 가능하다.
 - **비용**: 리밋을 켜면 프레임마다 `lock` 1회와 `Stopwatch.GetTimestamp()` 1회, 버킷 두 개의 실수 연산이 추가된다(프레임당 나노초 수준). 파이프라인마다 버킷 두 개(수십 바이트)를 잡는다. 브레이커를 켜면 루프가 쿨다운 대기를 한 번 더 갖는다.
 - **제약**: (1) 리밋은 **프레임 단위**다 — 한 프레임이 부분적으로 수용되지 않는다. (2) 스트림 프레임은 제외되므로 스트림 트래픽 상한은 `StreamOptions`가 담당한다. (3) `transport` 태그는 커넥터 생성자에 전달했을 때만 브레이커 지표에 붙는다(커넥터는 전송을 모른다). (4) 회로는 **프로세스·커넥터 인스턴스 단위**이며 여러 커넥터가 상태를 공유하지 않는다. (5) 쿨다운 중에는 `NextDelay` 백오프가 진행되지 않는다 — 회로가 닫힌 뒤 첫 재시도는 다시 `NextDelay(0)`부터다.
-- **롤백 프로브**: 기본 옵션에서 (1) 100건 폭주가 전부 수용되고 `communication.rate_limit.rejected`가 0건인지(`ReceiveRateLimitTests.DefaultOff_FloodIsAccepted_WithoutRateLimitInstrumentation`), (2) 브레이커 없이 백오프 일정대로 재시도하고 `CircuitOpen` 상태·재연결 지표가 0건인지(`CircuitBreakerTests.DefaultOff_RetriesOnTheBackoffSchedule_WithoutCircuitStates`) 테스트가 고정한다.
+- **롤백 프로브**: 기본 옵션에서 (1) 200건 폭주(리밋이 기본 on이면 파생 버스트 100에서 드롭이 시작되므로 그 두 배)가 전부 수용되고 `communication.rate_limit.rejected`가 0건이며 파이프라인의 리미터 필드가 `null`인지(`ReceiveRateLimitTests.DefaultOff_FloodIsAccepted_WithoutRateLimitInstrumentation` — 리밋을 기본 on으로 되돌리면 100건째부터 드롭되고 리플렉션 단언이 실패한다), (2) `ReconnectPolicy.Default`/새 정책의 `CircuitBreaker`가 `null`이고(`ReconnectPolicyTests.Default_IsTheDocumentedPolicy`) 브레이커 없이 백오프 일정대로 재시도하며 `CircuitOpen` 상태·재연결 지표가 0건인지(`CircuitBreakerTests.DefaultOff_RetriesOnTheBackoffSchedule_WithoutCircuitStates`) 테스트가 고정한다.
+
+## 리뷰 후속 (2026-11-30)
+
+Wave 4 리뷰(`.crew/reviews/lwave4-COM.md`)의 NOTE를 닫으면서 **계약 문언을 실측에 맞췄다**(결정·기본값·와이어는 불변):
+
+- `communication.reconnect.blocked`는 "회로 때문에 시작하지 못한 시도"가 아니라 위 9항의 정의(쿨다운 진입 1회당 1회, `MaxAttempts` 종료 열림 제외)로 고정했다. 종전 문언은 값이 항상 `circuit_opened`와 같다는 오해를 낳았다 — 실제로는 `MaxAttempts`로 루프가 끝난 열림이 빠져 작을 수 있다(`MaxAttempts_StopsOnTheOpeningFailure_WithoutCountingABlockedAttempt`).
+- `ReconnectPhase.CircuitOpen`의 `ReconnectState.Reason`은 종전 항상 `Error`였으나 이제 쿨다운을 연 실패의 사유(`TimeoutException` → `Timeout`)를 담는다(`CircuitOpenState_ReportsTheFailureThatOpenedIt`).
+- 바이트 버킷보다 큰 정상 프레임은 `Drop` 정책에서 영원히 거부된다는 함정을 Configuration·옵션 XML 문서에 명시했다.
+- 커넥터 생성자 `(ReconnectPolicy? policy = null, string? transport = null)`는 **소스 호환·바이너리 비호환**이다 — 3.2.2로 컴파일한 어셈블리는 재컴파일해야 한다(Public-API·Changelog).
+- 파생 버스트는 메시지·바이트 모두 `max(1, ceil(rate))`임을 테스트로 고정했다(두 축 동시 부분 소모 금지 포함).

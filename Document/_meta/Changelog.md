@@ -10,6 +10,22 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — COM-F09 리뷰 NOTE 해소 (3.3.0 후속)
+
+Wave 4 리뷰(`.crew/reviews/lwave4-COM.md`)의 NOTE 9건을 닫았다. **계약·기본값·와이어는 불변**이고, 테스트 탐지력과 문언만 실측에 맞췄다. 결정 문언 정정은 [[../05-Decisions/0018-rate-limit-and-circuit-breaker|ADR 0018]] "리뷰 후속"에 남겼다.
+
+**탐지력 복구(F1·F2).** 기본 off 폭주 테스트는 100건이 곧 파생 버스트 100이라 리밋을 "항상 on"으로 되돌려도 통과했다 — 200건으로 늘리고 파이프라인의 리미터 필드가 `null`이라는 리플렉션 단언을 넣어, 기본 on 되돌림이 즉시 실패한다. `ReconnectPolicy.Default`/새 정책의 `CircuitBreaker`가 `null`이라는 단언을 `Default_IsTheDocumentedPolicy`에 넣어 브레이커 기본 on 되돌림이 실패한다. 메시지 채널 생성자 경로의 기본 off도 별도 테스트로 고정했다.
+
+**커버리지(F3·F6·F9).** 두 축을 동시에 켠 부분 소모 테스트(바이트 거부가 메시지 토큰을 쓰면 실패), 파생 버스트 테스트(3/s → 3건, 0.4/s → 1건; 바이트 축 3B/s → 3건), 바이트 버스트 30 용량의 정확 소진, 메시지 채널 `Disconnect` 정책(사유·예외·`action=disconnect`), 정책별 `action`/`reason` 태그 단언(Framed Drop/Disconnect·바이트 축 포함), 리미터 동시 호출 400건이 버스트 100을 넘지 않는지, 스트림 프레임이 메시지 예산을 쓰지 않는지(스트림 개설·데이터 뒤 메시지 2건 중 1건만 수용), 반개방 동시 프로브(동시 `ConnectAsync` 8건 → 시도 3회·열림 1·blocked 1), `MaxAttempts`+브레이커 조합(열림 1·blocked 0·`Stopped`).
+
+**문언·동작 정정(F4·F7).** `communication.reconnect.blocked`는 "회로 때문에 시작하지 못한 시도"가 아니라 **쿨다운에 들어간 횟수**(열림 1회당 1회)이며 `MaxAttempts`로 즉시 종료된 열림은 세지 않는다 — Configuration·Observability·ADR 문언을 그렇게 고치고 `MaxAttempts` 조합 테스트로 고정했다(값이 `circuit_opened`와 항상 같지는 않다). `ReconnectPhase.CircuitOpen`의 `Reason`은 종전 항상 `Error`였으나 이제 쿨다운을 연 실패의 사유(`Timeout` 등)를 담는다.
+
+**문서(F8·F9).** 커넥터 생성자 `(policy = null, transport = null)`는 **소스 호환·바이너리 비호환**임을 Public-API·Changelog에 명시했다(3.2.2로 컴파일한 어셈블리는 재컴파일). `ByteBurst`보다 큰 정상 프레임이 바이트 리밋 중 `Drop`에서 영구 거부되는 함정을 [[../03-Reference/Configuration|Configuration]]에 경고로 추가했다.
+
+**탐지 근거(기능 제거 → 테스트 실패).** 리밋 기본 on → 기본 off 테스트, 브레이커 기본 on → 정책 기본값 테스트, 바이트 거부에서 메시지 토큰 소모 → 두 축 테스트, 파생 버스트 2배 → 파생 버스트 테스트, 바이트 축 `Has` 제거 → 바이트 테스트, framed `Disconnect`→`Drop` → Disconnect 테스트, 메시지 채널 `Disconnect`→`Drop` → 메시지 채널 Disconnect 테스트, `CircuitOpen` 사유 상수화 → 사유 테스트, blocked를 `MaxAttempts` 검사 앞으로 이동 → MaxAttempts 테스트, 스트림 분기를 리밋 뒤로 이동 → 스트림 예산 테스트가 각각 실패함을 실측했다.
+
+**게이트 실측.** Release build 경고 0 / 오류 0 · 전체 `389/389` 통과(직전 377 + 12) · 신규/수정 필터 3회 `41/41` 통과 · `git status` clean. 문서 동기화: [[../03-Reference/Configuration|Configuration]](blocked 문언·바이트 버스트 경고·기본 off 문장), [[../03-Reference/Observability|Observability]](blocked 행), [[../05-Decisions/0018-rate-limit-and-circuit-breaker|ADR 0018]], [[../03-Reference/Public-API|Public-API]](`CircuitOpen.Reason`·바이너리 호환), `skills/communication-shared`, 이 Changelog. README는 공개 기능 변화가 없어 그대로다.
+
 ## 2026-11-30 — COM-F09 수신 레이트 리밋·서킷 브레이커 (3.3.0)
 
 레이트 리밋도 서킷 브레이커도 없던 3.2.2에 두 보호를 **옵트인**으로 넣었다. `MessageQueueOptions.ReceiveRateLimit`과 `ReconnectPolicy.CircuitBreaker`가 둘 다 `null`(기본)이면 리밋 객체·브레이커 객체가 만들어지지 않고 수신 루프는 null 검사 한 번만 하므로 **와이어 바이트와 동작이 3.2.2와 동일**하다. 결정과 기각 대안은 [[../05-Decisions/0018-rate-limit-and-circuit-breaker|ADR 0018]].
@@ -18,11 +34,11 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 **표준 API 검토.** `System.Threading.RateLimiting`은 `netstandard2.1` 인박스가 아니다 — 실측 프로브 결과 `P.cs(1,24): error CS0234: 'System.Threading' 네임스페이스에 'RateLimiting' 형식 또는 네임스페이스 이름이 없습니다. 어셈블리 참조가 있는지 확인하세요.`였고 `NETStandard.Library.Ref 2.1.0` 참조 어셈블리에도 해당 어셈블리가 없다. NuGet 패키지를 더하면 "추가 의존성 금지" 요구와 충돌하므로 필요한 두 카운터만 담은 토큰 버킷을 직접 구현했다(패키지의 큐·리스 추상화는 수신 루프에 맞지 않는다).
 
-**서킷 브레이커.** `ReconnectPolicy.CircuitBreaker`(`CircuitBreakerPolicy.FailureThreshold` 기본 5, `Cooldown` 기본 30초)를 켜면 `ReconnectingConnector`가 임계 연속 실패에서 회로를 열고 쿨다운 동안 **시도를 시작하지 않는다** — 지수 백오프는 간격을 늘릴 뿐 쉬게 하지는 않는다. 쿨다운 만료 뒤 **반개방 프로브 1건**이 나가고, 성공하면 회로를 닫아 `Reconnected`(`Attempt` 0), 실패하면 재쿨다운한다. 열린 상태는 `ReconnectPhase.CircuitOpen` + 남은 쿨다운(`ReconnectState.NextDelay`)으로 통지한다. `Attempt`는 실제 시도만 세고, `MaxAttempts`는 그대로 시도 상한이며, 쿨다운은 `NextDelay` 대기를 **대체**한다(겹치지 않는다). 커넥터 생성자의 `transport` 인자는 선택이라 기존 호출부는 그대로다.
+**서킷 브레이커.** `ReconnectPolicy.CircuitBreaker`(`CircuitBreakerPolicy.FailureThreshold` 기본 5, `Cooldown` 기본 30초)를 켜면 `ReconnectingConnector`가 임계 연속 실패에서 회로를 열고 쿨다운 동안 **시도를 시작하지 않는다** — 지수 백오프는 간격을 늘릴 뿐 쉬게 하지는 않는다. 쿨다운 만료 뒤 **반개방 프로브 1건**이 나가고, 성공하면 회로를 닫아 `Reconnected`(`Attempt` 0), 실패하면 재쿨다운한다. 열린 상태는 `ReconnectPhase.CircuitOpen` + 남은 쿨다운(`ReconnectState.NextDelay`)으로 통지한다. `Attempt`는 실제 시도만 세고, `MaxAttempts`는 그대로 시도 상한이며, 쿨다운은 `NextDelay` 대기를 **대체**한다(겹치지 않는다). 커넥터 생성자의 `transport` 인자는 선택이라 기존 **소스** 호출부는 그대로지만, 생성자 시그니처가 바뀌어 3.2.2로 컴파일한 어셈블리는 재컴파일해야 한다(2026-11-30 리뷰 후속).
 
 **계측.** `communication.rate_limit.rejected`(`reason`, `action`), `communication.reconnect.blocked`, `communication.reconnect.circuit_opened`를 추가하고 드롭 집계는 기존 `communication.messages.dropped{reason=rate_limit}`로 유지했다. `communication.<영역>.<사건>` 이름 규약, `Instrument.Enabled` 게이트, 소문자 스네이크 태그를 그대로 따르며 `DocumentedInstruments` 테스트에 세 이름을 추가했다.
 
-**회귀 14건.** `ReceiveRateLimitTests` 9건 — 메시지 한도, 바이트 한도, 버스트 허용, `Disconnect` 정책(`RateLimit` + 예외), 기본 off 폭주 100건 수용, 메시지 채널 경로 드롭, 옵션 검증, 축 없는 옵션 거부, 버킷 리필·상한. `CircuitBreakerTests` 5건 — 정책 검증, 임계 도달·쿨다운 중 시도 차단, 반개방 성공으로 닫힘, 프로브 실패 재개방, 기본 off 백오프 불변. 되돌림 프로브 2건이 기본값 불변을 고정한다: `DefaultOff_FloodIsAccepted_WithoutRateLimitInstrumentation`, `DefaultOff_RetriesOnTheBackoffSchedule_WithoutCircuitStates`.
+**회귀 14건.** `ReceiveRateLimitTests` 9건 — 메시지 한도, 바이트 한도, 버스트 허용, `Disconnect` 정책(`RateLimit` + 예외), 기본 off 폭주 100건 수용, 메시지 채널 경로 드롭, 옵션 검증, 축 없는 옵션 거부, 버킷 리필·상한. `CircuitBreakerTests` 5건 — 정책 검증, 임계 도달·쿨다운 중 시도 차단, 반개방 성공으로 닫힘, 프로브 실패 재개방, 기본 off 백오프 불변. 되돌림 프로브 2건이 기본값 불변을 고정한다: `DefaultOff_FloodIsAccepted_WithoutRateLimitInstrumentation`, `DefaultOff_RetriesOnTheBackoffSchedule_WithoutCircuitStates` — 2026-11-30 리뷰 후속에서 200건 폭주·리미터 null 단언·정책 기본값 단언으로 탐지력을 강화했다(위 항목).
 
 **게이트 실측.** Release build 경고 0 / 오류 0 · 전체 `377/377` 통과(직전 363 + 14) · 신규 필터 3회 `14/14` 통과 · `git status` clean. 문서 동기화: ADR 0018, Configuration(옵션 행 + 레이트 리밋 절 + 서킷 브레이커 절), Observability(3 인스트루먼트 + `action` 태그), Public-API(옵션·정책·`DisconnectReason.RateLimit`·`ReconnectPhase.CircuitOpen`·ctor), Security(가드 표·남은 구멍·체크리스트), Pipeline·Data-Flow, README, `skills/communication-shared`, 이 Changelog. 버전 3.3.0(8개 Source 패키지).
 

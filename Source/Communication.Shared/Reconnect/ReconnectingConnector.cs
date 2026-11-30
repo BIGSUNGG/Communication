@@ -173,6 +173,7 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
         CancellationToken token = linked.Token;
         int failedAttempts = 0;
+        DisconnectReason lastReason = DisconnectReason.Error;
 
         while (true)
         {
@@ -186,7 +187,7 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
             // backoff wait of the failure that opened it, so the loop never waits twice.
             if (_breaker?.CooldownRemaining(Stopwatch.GetTimestamp()) is { } cooldown)
             {
-                Raise(new ReconnectState(ReconnectPhase.CircuitOpen, failedAttempts, DisconnectReason.Error, null, cooldown));
+                Raise(new ReconnectState(ReconnectPhase.CircuitOpen, failedAttempts, lastReason, null, cooldown));
                 try
                 {
                     await Task.Delay(cooldown, token).ConfigureAwait(false);
@@ -243,6 +244,7 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
             failedAttempts++;
             Interlocked.Exchange(ref _attempt, failedAttempts);
             DisconnectReason reason = MapReason(error);
+            lastReason = reason; // the cooldown this failure may open reports the same reason
             Raise(new ReconnectState(ReconnectPhase.AttemptFailed, failedAttempts, reason, error));
 
             if (_breaker is { } breaker && breaker.RecordFailure(Stopwatch.GetTimestamp()))

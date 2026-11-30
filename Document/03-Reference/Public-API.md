@@ -477,7 +477,8 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable where T : IAsync
 - `connect` 델리게이트가 `null`을 반환하거나 예외를 던지면 실패로 보고 `NextDelay`만큼 **취소 가능한** 대기 후 재시도한다(대기 중 취소 → `Stopped`, 예외 없이 `null` 반환).
 - **취소는 성공과의 경합에서 이긴다**: 루프가 연결을 인계받기 전에 취소가 관측되면 그 시도가 만든 연결은 Dispose되고 호출자는 `null`(과 `Stopped`)을 받는다 — 취소한 호출자가 살아 있는 연결을 돌려받지 않는다. 인계·`Reconnected` 통지 뒤에 도착한 취소는 성공을 뒤집지 않는다.
 - 성공 시 `Attempt = 0`, `IsConnected = true`, `Reconnected` 이벤트. 이전 연결은 반환하지 않는다 — 델리게이트가 소유권을 갖는다.
-- `StateChanged`의 `AttemptFailed`는 `ReconnectState.Reason`(`DisconnectReason`: `Timeout`/`Error`/`Local`)과 원인 예외를 담는다.
+- `StateChanged`의 `AttemptFailed`는 `ReconnectState.Reason`(`DisconnectReason`: `Timeout`/`Error`/`Local`)과 원인 예외를 담는다. `CircuitOpen`도 `Reason`을 담는다 — 쿨다운을 시작한 실패의 사유이며, 타임아웃 실패면 `Timeout`이다(2026-11-30 정정, 종전 항상 `Error`).
+- **바이너리 호환**: 3.3.0에서 생성자 시그니처가 `(ReconnectPolicy? policy = null, string? transport = null)`로 바뀌었다. 소스 호출부(`new ReconnectingConnector<T>(policy)`)는 그대로지만 **3.2.2로 컴파일한 어셈블리는 재컴파일해야 한다**.
 - **동시 호출**: 진행 중인 루프가 있으면 새 루프를 만들지 않고 같은 Task를 돌려준다(단일 비행). 루프는 시작한 호출자의 것이므로 **합류 호출의 토큰은 그 루프를 멈추지 않는다** — 대기를 끝내려면 `DisposeAsync`를 호출한다.
 - `DisposeAsync`는 대기 중이면 즉시 종료하고 예외를 흘리지 않는다. 보유 중인 연결(`T`)도 함께 Dispose한다.
 - `T`는 `IAsyncDisposable`이어야 한다 — 세션 계층(`IDisposable`)은 앱이 어댑터로 감싼다(Sandbox `Sandbox/Chat.RUDP` 예시).
