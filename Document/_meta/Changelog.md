@@ -10,6 +10,14 @@ updated: 2026-11-30
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-11-30 — COM-F09 재검토 잔여(F7) 보강
+
+`ReconnectPhase.CircuitOpen`의 `Reason`이 **호출 경계를 넘어** 유지된다. 종전에는 실패 사유가 `RunAsync` 지역 변수라, 회로가 쿨다운 중일 때 새 `ConnectAsync`가 시작되면 그 호출에는 시도가 없으므로 사유가 `Error`로 되돌아갔다 — 문서화된 계약(`Configuration`·`Public-API`: "쿨다운을 연 실패의 사유")과 어긋났다. 사유를 커넥터 필드(`_lastFailureReason`)로 올려, 쿨다운을 연 실패가 어느 호출에서 났든 `CircuitOpen`이 그 사유(`Timeout` 등)를 보고한다. 공개 API·기본값·와이어 불변.
+
+**탐지.** `CircuitOpenState_ReportsTheOpeningFailure_FromAnEarlierCall` — 임계 1·쿨다운 3초·`MaxAttempts` 1로 첫 호출에서 `TimeoutException` 열림 → 100ms 취소로 두 번째 호출(시도 없음). 수정 전 코드에서 `Expected: Timeout / Actual: Error`로 실패함을 일회용 스냅샷에서 실측했고, 수정 후 통과한다.
+
+**게이트 실측.** Release build 경고 0 / 오류 0 · 전체 `391/391` 통과(직전 390 + 1) · `CircuitBreakerTests` 9/9 ×3회 · `git status` clean. 동작이 기존 문언과 일치하게 된 변경이라 Configuration·Public-API·Observability·ADR·`skills/`는 손대지 않았다.
+
 ## 2026-11-30 — COM-F09 재검토 잔여(F5) 보강
 
 Wave 4 재검토(`.crew/reviews/lwave4-COM-rereview.md`, PASS_WITH_NOTES)가 남긴 F5 잔여를 닫았다. 파생 메시지 버스트가 **소수** rate에서 `ceil`로 올림되는지 고정하는 테스트(`DerivedMessageBurst_OfAFractionalRate_IsRoundedUp`, `MessagesPerSecond = 2.5` → 3건 수용·1건 드롭)를 추가했다. `Math.Ceiling`→`Math.Floor` 변이에서 이 테스트가 `Expected: 3 / Actual: 2`로 실패함을 실측했고(보강 전 변이는 0건 검출), `Max(1, …)` 절은 rate > 0이면 `ceil ≥ 1`이라 테스트로 관측할 수 없어 그대로 둔다. F7의 교차 호출 사유 잔여(새 `ConnectAsync` 시작 시 `Reason`이 `Error`로 초기화)는 이번 범위 밖으로 남긴다.

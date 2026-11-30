@@ -48,6 +48,10 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
     private int _attempt;
     private int _disposed;
 
+    // The reason of the last failed attempt. It outlives one ConnectAsync call on purpose: an open
+    // circuit keeps its cooldown, so a later call must still report why it is holding back.
+    private DisconnectReason _lastFailureReason = DisconnectReason.Error;
+
     /// <param name="policy">
     /// Backoff policy; <c>null</c> uses <see cref="ReconnectPolicy.Default"/>. Set
     /// <see cref="ReconnectPolicy.CircuitBreaker"/> to hold attempts back while the endpoint stays down.
@@ -173,7 +177,6 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
         CancellationToken token = linked.Token;
         int failedAttempts = 0;
-        DisconnectReason lastReason = DisconnectReason.Error;
 
         while (true)
         {
@@ -187,7 +190,7 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
             // backoff wait of the failure that opened it, so the loop never waits twice.
             if (_breaker?.CooldownRemaining(Stopwatch.GetTimestamp()) is { } cooldown)
             {
-                Raise(new ReconnectState(ReconnectPhase.CircuitOpen, failedAttempts, lastReason, null, cooldown));
+                Raise(new ReconnectState(ReconnectPhase.CircuitOpen, failedAttempts, _lastFailureReason, null, cooldown));
                 try
                 {
                     await Task.Delay(cooldown, token).ConfigureAwait(false);
@@ -244,7 +247,7 @@ public sealed class ReconnectingConnector<T> : IAsyncDisposable
             failedAttempts++;
             Interlocked.Exchange(ref _attempt, failedAttempts);
             DisconnectReason reason = MapReason(error);
-            lastReason = reason; // the cooldown this failure may open reports the same reason
+            _lastFailureReason = reason; // the cooldown this failure opens (or re-opens) reports this reason, from any later call too
             Raise(new ReconnectState(ReconnectPhase.AttemptFailed, failedAttempts, reason, error));
 
             if (_breaker is { } breaker && breaker.RecordFailure(Stopwatch.GetTimestamp()))

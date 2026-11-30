@@ -108,6 +108,36 @@ public class CircuitBreakerTests
     }
 
     [Fact]
+    public async Task CircuitOpenState_ReportsTheOpeningFailure_FromAnEarlierCall()
+    {
+        var states = new ConcurrentQueue<ReconnectState>();
+        var policy = FastPolicy(new CircuitBreakerPolicy
+        {
+            FailureThreshold = 1,
+            Cooldown = TimeSpan.FromSeconds(3),
+        }) with { MaxAttempts = 1 };
+        await using var connector = new ReconnectingConnector<TestConnection>(policy);
+        connector.StateChanged += states.Enqueue;
+
+        TestConnection? first = await connector.ConnectAsync(
+            _ => throw new TimeoutException("timed out"),
+            CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Null(first);
+
+        // A second call starts while the circuit is still cooling down: no attempt runs, so the only
+        // reason it can report is the one that opened the circuit in the previous call.
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        TestConnection? second = await connector.ConnectAsync(
+            _ => throw new InvalidOperationException("the cooldown must hold the attempt back"),
+            cts.Token).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Null(second);
+        ReconnectState open = Assert.Single(states, s => s.Phase == ReconnectPhase.CircuitOpen);
+        Assert.Equal(DisconnectReason.Timeout, open.Reason);
+    }
+
+    [Fact]
     public async Task MaxAttempts_StopsOnTheOpeningFailure_WithoutCountingABlockedAttempt()
     {
         string transport = NewTransport();
