@@ -110,7 +110,7 @@ updated: 2026-11-30
 | F4-7·F4-12 TCP TLS·상호 TLS·회전 | 구현 — `SslStream` 핸드셰이크 선행, `RequireClientCertificate`·클라이언트 인증서·`RotateCertificate`(신규 연결부터 적용)·만료 임박 훅, 상호 인증 성공/실패·만료 거부·회전 중 기존 연결 유지 테스트 10건 통과 — [ADR 0015](../05-Decisions/0015-uds-transport-and-mtls-rotation.md) |
 | F4-2~F4-5 RUDP 전송 옵션·분배·poll·MTU 가드 | 구현 — `RudpSendOptions`/`RudpDeliveryMethod` 5방식 왕복 테스트, 폴링 스레드 1개, 분할 불가 방식 MTU 초과 `ArgumentException` 테스트 |
 | F5 플랫폼·패키지 | 구현 — netstandard2.1, TCP·RUDP 3분할 + IPC.Stream 단일 패키지, `IByteChannel`+`IMessageChannel` |
-| F6 검증 (Shared·TCP·RUDP·IPC.Stream 범위) | 충족 — `Test/Communication.Tests` **414건 통과**, `Sandbox/Chat.TCP`·`Sandbox/Chat.RUDP`·`Sandbox/Chat.IPC`(`--selftest`, exit 0) 실행 확인 |
+| F6 검증 (Shared·TCP·RUDP·IPC.Stream 범위) | 충족 — `Test/Communication.Tests` **433건 통과**, `Sandbox/Chat.TCP`·`Sandbox/Chat.RUDP`·`Sandbox/Chat.IPC`(`--selftest`, exit 0) 실행 확인 |
 | F1-3 (TCP_IOCP), F4-1의 IOCP keep-alive | 미착수 — 로드맵 6단계(보류) |
 
 ## 관련

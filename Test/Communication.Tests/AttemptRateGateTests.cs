@@ -150,8 +150,11 @@ public class AttemptRateGateTests
     }
 
     [Fact]
-    public void FullyRefilledTable_StillGivesANewAddressItsOwnBucket_WhenTheHeadStaysDrained()
+    public void SaturatedTable_DoesOneFullSweepEvery256Misses()
     {
+        // COM-F6-01: the per-attempt budget only reclaims inside its window, so the periodic full
+        // sweep is what eventually frees a drained head. Nothing refills here (the clock never
+        // advances), so the sweep is observable only as probes — remove it and this drops to 256x8.
         FakeClock clock = new();
         AttemptRateGate gate = new(attemptsPerSecond: 1, clock.Timestamp);
 
@@ -160,9 +163,17 @@ public class AttemptRateGateTests
             Assert.True(gate.TryAcquire(new IPAddress(new byte[] { 10, (byte)(i >> 16), (byte)(i >> 8), (byte)i })));
         }
 
-        clock.AdvanceSeconds(1); // every tracked bucket is fully refilled → lossless to drop
+        clock.AdvanceSeconds(0.5); // buckets stay below full capacity: nothing is reclaimable
 
-        Assert.True(gate.TryAcquire(new IPAddress(new byte[] { 12, 0, 0, 1 })));
+        long before = gate.EvictionProbes;
+        for (int i = 0; i < 256; i++)
+        {
+            gate.TryAcquire(new IPAddress(new byte[] { 11, (byte)(i >> 8), (byte)i, 1 }));
+        }
+
+        long probes = gate.EvictionProbes - before;
+        Assert.True(probes >= AttemptRateGate.MaxTrackedAddresses, $"probes={probes} must contain one full sweep of {AttemptRateGate.MaxTrackedAddresses}");
+        Assert.True(probes <= 255L * AttemptRateGate.ProbeBudget + AttemptRateGate.MaxTrackedAddresses, $"probes={probes} must be 255 budgets plus a single sweep");
         Assert.Equal(AttemptRateGate.MaxTrackedAddresses, gate.TrackedAddresses);
     }
 }

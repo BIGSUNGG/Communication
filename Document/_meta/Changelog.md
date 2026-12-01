@@ -121,7 +121,7 @@ R24는 "`TcpListener.Dispose()`는 수용 세션을 남기고 `RudpListener.Stop
 
 수정: 표가 차면 **토큰이 가득 찬 유휴 항목을 먼저 제거**(`TryEvictIdle`)하고, 유휴 항목이 하나도 없을 때만 공유 버킷을 쓴다. 유휴 항목은 토큰이 이미 최대라 제거가 무손실이다.
 
-검증: 신규 `AttemptRateGateTests.IdleAddresses_AreEvicted_SoTheSharedBucketCannotChokeEveryNewPeer`(가짜 시계 — 4096개 채움 → 1초 침묵으로 전부 리필 → 공격자가 공유 버킷 4토큰 소진 → 새 피어가 **자기 버킷**을 받아 수락). 탐지력: `!TryEvictIdle(now)` 호출을 빼는 변이에서 이 테스트가 `Assert.True() Failure`(line 121)로 실패, 원복 후 통과. 기존 `DistinctAddressFlood_KeepsTheTableBounded_AndStillRefuses`(유휴 없음)는 그대로 통과. 전체 431/431. `Document/04-Guides/Security.md:71`·ADR 0020 결정 5와 트레이드오프 절에 규칙과 보정 이유를 남겼다.
+검증: 신규 `AttemptRateGateTests.IdleAddresses_AreEvicted_SoTheSharedBucketCannotChokeEveryNewPeer`(가짜 시계 — 4096개 채움 → 1초 침묵으로 전부 리필 → 공격자가 공유 버킷 4토큰 소진 → 새 피어가 **자기 버킷**을 받아 수락). 탐지력: `!TryEvictIdle(now)` 호출을 빼는 변이에서 이 테스트가 `Assert.True() Failure`(line 121)로 실패, 원복 후 통과. 기존 `DistinctAddressFlood_KeepsTheTableBounded_AndStillRefuses`(유휴 없음)는 그대로 통과. 이 커밋 시점 전체 431/431(이후 테스트가 늘어 현재는 433). `Document/04-Guides/Security.md:71`·ADR 0020 결정 5와 트레이드오프 절에 규칙과 보정 이유를 남겼다.
 
 ## 2026-12-01 — 압축 폭탄 경로가 실소켓에서 검증된 적이 없었다
 
@@ -137,7 +137,7 @@ R24는 "`TcpListener.Dispose()`는 수용 세션을 남기고 `RudpListener.Stop
 
 수정: 요청 경로의 검사를 **최대 8개 버킷**으로 예산을 걸고(`ProbeBudget`), 만충 항목을 찾으면 그 자리에서 제거한다. 점 샘플링이 영영 닿지 못하는 항목은 포화 시도 **256회마다 1회** 전체 회수 패스(`FullSweepEvery`)가 걷어낸다. 요청 경로 비용이 표 크기와 무관해졌고, 회수 지연은 최대 수백 건의 시도로 한정된다.
 
-검증: 신규 `SaturatedTable_CostsTheSameProbesPerAttempt_NoMatterHowFullItIs`(포화·전부 미만충 상태에서 200회 시도 → 검사 수 ≤ 200×8, 표 크기 4096 유지)와 `FullyRefilledTable_StillGivesANewAddressItsOwnBucket_WhenTheHeadStaysDrained`. 되돌림 프로브: 검사 예산을 무제한으로 두면 첫 테스트가 실패(1/1). 전체 **433/433** 통과, Release 경고 0/오류 0.
+검증: 신규 `SaturatedTable_CostsTheSameProbesPerAttempt_NoMatterHowFullItIs`(포화·전부 미만충 상태에서 200회 시도 → 검사 수 ≤ 200×8, 표 크기 4096 유지)와 `SaturatedTable_DoesOneFullSweepEvery256Misses`(256회 포화 미스에서 검사 수가 255×8 + 표 전체 — 전체 회수 패스 1회). 되돌림 프로브 2종: 검사 예산을 무제한으로 → 첫 테스트 실패(1/1), 전체 회수를 없애 `budget`을 항상 8로 → 두 번째 테스트 실패(`probes=2048 must contain one full sweep of 4096`). 이 커밋 시점 전체 **433/433** 통과, Release 경고 0/오류 0.
 
 문서 정정(COM-F5-02/F5-03): ADR 0020의 검증 수치를 실제 파일과 맞추고(8건·프로브 3종), `Infinity`를 거부값 목록에 추가하고, "시도 1회 = 토큰 1개(재시도 포함)" 문장을 `Security.md`·`Configuration.md`·`RUDP.md`·`SKILL.md`에 넣었다.
 
@@ -155,7 +155,7 @@ R24는 "`TcpListener.Dispose()`는 수용 세션을 남기고 `RudpListener.Stop
 
 구현은 내부 `AttemptRateGate`(주소별 토큰 버킷)로 분리했다. 커넥트 요청의 출발 주소는 인증 전 값이라 **주소 폭주가 곧 메모리 폭주**이므로, 추적 주소 수를 4096개로 묶고 그 이상은 오버플로 버킷 하나를 공유해 상한을 유지하면서도 레이트 제한을 계속 건다. 시계는 주입 가능해 창 경과·회복을 잠 없이 결정적으로 검증한다.
 
-검증: `AttemptRateGateTests` 8건(버스트 통과·초과 거절·1초 창 회복·주소별 독립·주소 폭주 시 표 크기 상한)과 `RudpPerIpCapTests.AttemptRate_RefusesASecondAttemptFromTheSameAddress_WithoutBookingASlot`(rate 0.001/s → 같은 창의 두 번째 시도 거절, `rate_limited_per_ip` 계상, 거절이 슬롯을 잡지 않음 확인). 되돌림 프로브: `OnConnectionRequest`의 게이트 호출을 비활성화하면 통합 테스트가 198ms에 실패하고, 원복하면 전체 429/429가 통과한다. 게이트가 없으면 `MaxConnectionsPerIp` 회귀(`RudpPerIpCapTests`)와 이 테스트가 서로 다른 축을 재는지도 함께 확인했다. README의 "Bounded resources" 항목에도 이 축을 한 줄로 올렸다(패키지 README가 NuGet에 실리므로 소비자가 보는 목록). 실시간 창 회복은 `RudpPerIpCapTests.AttemptRate_AdmitsAgainAfterTheWindowElapses`가 고정한다(rate 1/s — 첫 시도가 버스트를 소진하고 1.2초 뒤 토큰이 다시 차면 수락; 토큰 리필을 0으로 만드는 변이에서 이 테스트만 실패해 거절 테스트와 중복이 아님을 확인).
+검증: `AttemptRateGateTests` 8건(버스트 통과·초과 거절·1초 창 회복·주소별 독립·주소 폭주 시 표 크기 상한)과 `RudpPerIpCapTests.AttemptRate_RefusesASecondAttemptFromTheSameAddress_WithoutBookingASlot`(rate 0.001/s → 같은 창의 두 번째 시도 거절, `rate_limited_per_ip` 계상, 거절이 슬롯을 잡지 않음 확인). 되돌림 프로브: `OnConnectionRequest`의 게이트 호출을 비활성화하면 통합 테스트가 198ms에 실패하고, 원복하면 이 시점 기준 전체 429/429가 통과한다(이후 테스트가 늘어 현재는 433). 게이트가 없으면 `MaxConnectionsPerIp` 회귀(`RudpPerIpCapTests`)와 이 테스트가 서로 다른 축을 재는지도 함께 확인했다. README의 "Bounded resources" 항목에도 이 축을 한 줄로 올렸다(패키지 README가 NuGet에 실리므로 소비자가 보는 목록). 실시간 창 회복은 `RudpPerIpCapTests.AttemptRate_AdmitsAgainAfterTheWindowElapses`가 고정한다(rate 1/s — 첫 시도가 버스트를 소진하고 1.2초 뒤 토큰이 다시 차면 수락; 토큰 리필을 0으로 만드는 변이에서 이 테스트만 실패해 거절 테스트와 중복이 아님을 확인).
 
 ## 2026-12-01 — RUDP 전송 가이드가 공개 옵션 11개 중 7개만 문서화하고 있었다
 
