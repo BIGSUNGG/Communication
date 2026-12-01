@@ -179,6 +179,16 @@ ADR 0017 스트리밍은 `StreamMultiplexer` 유닛 테스트(FakeByteChannel)�
 
 ## 2026-12-01
 
+### 문서 — `CONTEXT.md` 진입 문서의 끊김 예외 계약·테스트 수 정정
+
+AGENTS.md가 모든 세션에 최우선으로 읽으라고 지정한 `Document/00-AI/CONTEXT.md:15`가 실제와 어긋나 있었다.
+
+- **예외 계약**: `DisconnectedEventArgs.Exception`의 비-null 사유를 `Error`·TCP 경로 `Timeout`·`FlowControl`로만
+  적고 **`RateLimit`이 빠져** 있었다(앞선 커밋 `f9b2f0a`가 XML 주석·Public-API는 고쳤지만 이 문서는 남았다).
+  `RateLimit`은 `ReceiveLimitPolicy.Disconnect`에서 `InvalidOperationException`을 동반한다.
+- **테스트 수**: `423`으로 적혀 있었으나 실측 **431**(`dotnet test Test/Communication.Tests -c Release`,
+  2026-12-01, 실패 0·건너뜀 0). 수치는 계약이 아니라 측정값이므로 날짜와 함께 갱신한다.
+
 ### 문서 — `DisconnectedEventArgs.Exception` 계약 정정 (RateLimit 누락)
 
 `Exception`이 언제 채워지는지가 패키지에 실리는 XML 주석
