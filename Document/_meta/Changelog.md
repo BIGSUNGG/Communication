@@ -10,6 +10,10 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — 위험 스캔 R24 서술·근거 정정(리스너 종료는 이미 대칭)
+
+R24는 "`TcpListener.Dispose()`는 수용 세션을 남기고 `RudpListener.Stop()`은 전부 끊는다"를 `[해결]`로 표시했지만, 현재 코드는 `TcpListener.Stop()`이 수용 채널을 `StopAcceptedConnection`으로 정리한다(`Source/Communication.Network.TCP.Server/TcpListener.cs:171-226`, "Symmetric with RUDP" 주석). 즉 행의 문제 서술이 이미 사라진 상태를 현재형으로 적고 있었고, 인용(`TcpListener.cs:57-92`, `RudpNetHost.cs:127-160`)도 `Start` 구간·무관 구간을 가리켰다. 서술을 "과거 문제 + 제거 방식"으로 바꾸고 실제 위치로 인용을 고쳤다. 같은 점검에서 `[해결]` 39행의 `파일:줄` 인용은 전수 확인(존재·범위 초과 0)했다.
+
 ## 2026-12-01 — 위험 스캔 R10 근거 정정(연결당 선할당은 16KB)
 
 `Document/01-Overview/Commercial-Risk-Scan.md`의 R10은 "세션당 수신 버퍼 64KB 선할당"의 해결 근거로 `LengthPrefixFrameReader.DefaultBufferSize = 64*1024`를 인용했지만, 파이프라인은 항상 `MessageQueueOptions.InitialReceiveBufferSize`(기본 16KB, `MessageQueueOptions.cs:24`)를 넘기므로(`MessagePipeline.cs:86`) 실제 선할당은 16KB이고 64KB 상수는 인자 생략 시 폴백이다. 행의 해결 상태는 유지하고 근거만 실제 경로로 고쳤다. 표본 대조에서 R20(축소 히스테리시스 `:369`)·R21(수신 버퍼 ArrayPool 대여 `RudpTlsChannel.cs:258`)은 서술대로 구현돼 있었다.

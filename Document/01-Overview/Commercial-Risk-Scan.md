@@ -44,7 +44,7 @@ updated: 2026-11-30
 | R21 | 속도 | 중간 | **DTLS 세션당 65,507B 비풀 버퍼를 수립 직후 즉시 할당** — 1만 CCU면 ~640MB | `RudpTlsChannel.cs:197` `new byte[MaxRecordSize]` [해결] |
 | R22 | 구조 | 중간 | **세션 ctor 예외 시 channel/host 누수** — `handlerFactory`가 `AttachPipeline`보다 먼저 평가되어 throw 시 채널 미정리(RUDP는 폴링 스레드+소켓 잔류) | `TcpSession.cs:28`, `RudpSession.cs:44`, `IpcSession.cs:28` [해결] |
 | R23 | 구조 | 중간 | **`Disconnected` 통지·teardown이 전송 스레드에서 인라인 실행** — RUDP는 호스트당 공유 폴링 스레드라 앱 구독자가 전 세션 수신을 정지시킬 수 있음 | `Session.cs:171`, `RudpNetHost.cs:349-358`, `RudpMessageChannel.cs:128-170` [수용] 앱 가이드: [Shared 스킬](../../skills/communication-shared/SKILL.md) |
-| R24 | 구조 | 중간 | **리스너 종료 계약 비대칭** — `TcpListener.Dispose()`는 수용 세션을 남기고, `RudpListener.Stop()`은 전부 끊는다 | `TcpListener.cs:57-92` vs `RudpNetHost.cs:127-160` [해결] |
+| R24 | 구조 | 중간 | **리스너 종료 계약 비대칭(과거)** — `TcpListener.Dispose()`가 수용 세션을 남기고 `RudpListener.Stop()`은 전부 끊던 문제 | **2026-12-01 근거·서술 정정**: 비대칭은 제거됐다 — `TcpListener.Stop()`이 수용 채널 목록을 모아 `StopAcceptedConnection`으로 정리하고(`Source/Communication.Network.TCP.Server/TcpListener.cs:171-226`, 주석 "Symmetric with RUDP"), `Dispose()`는 `Stop()` 위임(`:229`). RUDP 쪽은 `RudpListener.Stop()` → `RudpNetHost.Dispose()`(`Source/Communication.Network.RUDP.Server/RudpListener.cs:162-169`, `RudpNetHost.cs:249`). 이전 인용(`TcpListener.cs:57-92`, `RudpNetHost.cs:127-160`)은 `Start` 구간과 무관한 줄을 가리키고 있었다 |
 | R25 | 운영 | 중간 | **`SendAsync` 격리된 송신 실패를 관측할 신호 없음** — 4MB 초과·직렬화 실패 항목이 Trace 한 줄 외에 사라짐 | `MessagePipeline.cs:264-290,626-631` [해결] |
 | R26 | 보안 | 낮음 | IPC 커넥터 기본 타임아웃이 무한 + `Task.Run` 블로킹 → 재접속 루프에서 스레드풀 고갈 | `IpcConnector.cs:53-54` [해결] |
 | R27 | 보안 | 낮음 | DTLS 송신 청크 버퍼의 평문이 `ArrayPool`에 잔류(clearArray 없이 반납) | `RudpTlsChannel.cs:127,140` [해결] |
