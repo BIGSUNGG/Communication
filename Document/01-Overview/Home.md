@@ -32,7 +32,7 @@ updated: 2026-12-01
 5. [[../02-Architecture/Components|Components]]
 6. [[Session]] · [[Pipeline]] · [[Channel]] · [[Handler]]
 7. [[../03-Reference/Public-API|Public-API]] · [[../04-Guides/Getting-Started|Getting-Started]] · [[Implementation-Roadmap]] · [[../03-Reference/Packages|Packages]]
-8. [[../04-Guides/Security|Security & Production Checklist]]
+8. [[../04-Guides/Security|Security & Production Checklist]] · [[../04-Guides/Troubleshooting|Troubleshooting]] — 단절 사유 진단
 9. ADR [[0001-transport-channel-abstraction]] … [[0007-rudp-three-way-split-and-polling]] · [[0008-tcp-tls-sslstream|0008 TCP TLS]] · [[0009-rudp-tls-dtls|0009 RUDP TLS]] · [[0013-ipc-stream-named-pipe|0013 IPC.Stream]] · [[0014-commercial-hardening-batch|0014 경화]] · [[0015-uds-transport-and-mtls-rotation|0015 UDS·mTLS 회전]] · [[0016-qos-and-payload-compression|0016 QoS·압축]] · [[0017-streaming-channel|0017 스트리밍]] · [[0018-rate-limit-and-circuit-breaker|0018 리밋·브레이커]] · [[0019-windows-uds-local-user-boundary|0019 Windows UDS 경계]] · [[0020-connection-attempt-rate-limit|0020 시도 레이트]]
 
 AI·에이전트: [[../00-AI/CONTEXT|CONTEXT]]부터.
