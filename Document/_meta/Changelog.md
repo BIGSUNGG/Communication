@@ -10,6 +10,10 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — Implementation-Roadmap: UDS "추후" 표기 정정
+
+`Document/02-Architecture/Implementation-Roadmap.md:31`이 "UDS는 필요 시 추후 전송으로 추가"라고 적고 있었으나, 3.0.0에서 Unix 도메인 소켓이 구현됐다(`Source/Communication.IPC.Stream/UdsListener.cs:45`, ADR 0015). 해당 문장을 현재 상태로 정정하고 남은 위키링크 6건을 마크다운 링크로 바꿨다(코드 블록 안 3건은 링크가 렌더되지 않으므로 "ADR 0005/0007/0013" 텍스트로). frontmatter `updated`도 2026-12-01로.
+
 ## 2026-12-01 — Audit-Full-Scan 3건 정정(낡은 스캔 수치)
 
 `Document/01-Overview/Audit-Full-Scan.md`는 2026-09-09 스캔 기준이라 세 곳이 현재 코드와 어긋났다. ①`MessagePipeline`을 "최대 클래스(~600줄)"로 적었으나 실제 **1,760줄**(`Source/Communication.Shared/Messages/MessagePipeline.cs`) — 다음이 `RudpNetHost.cs` 818줄. ②"인증·권한·메시지 레벨 속도 제한은 앱 책임"에 연결 **시도** 레이트는 전송 계층 옵트인(`RudpTransportOptions.ConnectionAttemptsPerSecond`, ADR 0020)이 담당한다는 정정 추가. ③"IPC 전송(로드맵 이후) 보류"는 3.0.0에서 이미 구현(`Source/Communication.IPC.Stream/IpcListener.cs:33`, `UdsListener.cs:45`, ADR 0013·0015, CI `--selftest`/`--uds-selftest`). 항목은 지우지 않고 정정 표시로 남겼다.

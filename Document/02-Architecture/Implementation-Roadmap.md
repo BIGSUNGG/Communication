@@ -3,7 +3,7 @@ project: DS_Communication
 type: architecture
 status: draft
 tags: [architecture, roadmap]
-updated: 2026-10-01
+updated: 2026-12-01
 ---
 
 # Implementation Roadmap
@@ -17,10 +17,10 @@ updated: 2026-10-01
 2. Test (Shared 단위 — Pipeline 계약·큐·Framing·DisconnectReason 등)  ✅
 3. Communication.Network.TCP  (Shared/Server/Client 3분할)      ✅
    → Test (TCP) + Sandbox/Chat.TCP (간단 채팅)                  ✅
-4. Communication.Network.RUDP  (LiteNetLib — [[0005-rudp-litenetlib-interim]],
-   Shared/Server/Client 3분할·폴링 스레드 1개 — [[0007-rudp-three-way-split-and-polling]])  ✅
+4. Communication.Network.RUDP  (LiteNetLib — ADR 0005,
+   Shared/Server/Client 3분할·폴링 스레드 1개 — ADR 0007)  ✅
    → Test (RUDP) + Sandbox/Chat.RUDP                           ✅
-5. Communication.IPC.Stream  (Named Pipe — System.IO.Pipes, [[0013-ipc-stream-named-pipe|ADR 0013]])  ✅
+5. Communication.IPC.Stream  (Named Pipe — System.IO.Pipes, ADR 0013)  ✅
    → Test (IPC) + Sandbox/Chat.IPC                             ✅
 6. Communication.Network.TCP_IOCP  ← **보류** (2026-09-08 결정, IPC 선행으로 2026-10-01 후순 조정)
    → Test (TCP_IOCP) + Sandbox/Chat.TCP_IOCP
@@ -28,7 +28,7 @@ updated: 2026-10-01
 
 현재: **1~5단계 완료**. TCP_IOCP는 니즈 확인 전까지 보류한다 — 기존 TCP 스택도 .NET 비동기 소켓(IOCP 기반) 위에서 돌므로 순수 이점이 불명확하다. 실측 니즈·벤치마크 근거가 확보되면 재검토.
 
-IPC.SharedMemory·UDS 확장·자체 RUDP 교체는 이 로드맵 **이후** ([[0013-ipc-stream-named-pipe|ADR 0013]] — UDS는 필요 시 추후 전송으로 추가).
+IPC.SharedMemory·자체 RUDP 교체는 이 로드맵 **이후** ([ADR 0013](../05-Decisions/0013-ipc-stream-named-pipe.md)). **2026-12-01 정정**: "UDS는 필요 시 추후"는 더 이상 예정이 아니다 — 3.0.0에서 Unix 도메인 소켓이 구현됐다(`Source/Communication.IPC.Stream/UdsListener.cs:45`, [ADR 0015](../05-Decisions/0015-uds-transport-and-mtls-rotation.md)).
 
 ## 단계별 완료 기준
 
@@ -53,8 +53,8 @@ IPC.SharedMemory·UDS 확장·자체 RUDP 교체는 이 로드맵 **이후** ([[
 
 ## 관련
 
-- [[../01-Overview/Scope|Scope]]
-- [[../03-Reference/Packages|Packages]]
-- [[0005-rudp-litenetlib-interim]]
-- [[0007-rudp-three-way-split-and-polling]]
-- [[../03-Reference/Public-API|Public-API]]
+- [Scope](../01-Overview/Scope.md)
+- [Packages](../03-Reference/Packages.md)
+- [ADR 0005](../05-Decisions/0005-rudp-litenetlib-interim.md)
+- [ADR 0007](../05-Decisions/0007-rudp-three-way-split-and-polling.md)
+- [Public-API](../03-Reference/Public-API.md)
