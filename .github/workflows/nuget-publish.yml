@@ -76,6 +76,8 @@ jobs:
     needs: verify
     if: ${{ !contains(github.ref_name, '/') }}
     runs-on: ubuntu-latest
+    # Pack + push only: a stalled feed request must not hold the runner for hours.
+    timeout-minutes: 15
     steps:
       - name: Checkout
         # actions/checkout v6.1.0
@@ -134,6 +136,8 @@ jobs:
     needs: verify
     if: ${{ startsWith(github.ref_name, 'tcp/') }}
     runs-on: ubuntu-latest
+    # Pack + push only: a stalled feed request must not hold the runner for hours.
+    timeout-minutes: 15
     steps:
       - name: Checkout
         # actions/checkout v6.1.0
@@ -194,6 +198,8 @@ jobs:
     needs: verify
     if: ${{ startsWith(github.ref_name, 'rudp/') }}
     runs-on: ubuntu-latest
+    # Pack + push only: a stalled feed request must not hold the runner for hours.
+    timeout-minutes: 15
     steps:
       - name: Checkout
         # actions/checkout v6.1.0
@@ -254,6 +260,8 @@ jobs:
     needs: verify
     if: ${{ startsWith(github.ref_name, 'ipc/') }}
     runs-on: ubuntu-latest
+    # Pack + push only: a stalled feed request must not hold the runner for hours.
+    timeout-minutes: 15
     steps:
       - name: Checkout
         # actions/checkout v6.1.0

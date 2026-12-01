@@ -10,6 +10,10 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — NuGet 게시 잡에도 실행 상한(15분)
+
+`.github/workflows/nuget-publish.yml`의 `publish-shared`·`publish-tcp`·`publish-rudp`·`publish-ipc` 잡에 `timeout-minutes: 15`를 걸었다. 이 잡들은 `verify`가 끝난 뒤 `dotnet pack`과 `dotnet nuget push`만 하므로 테스트 스위트가 없지만, 피드가 응답하지 않으면 기본 360분까지 러너를 잡는다. YAML 파싱으로 다섯 잡 모두 상한(verify 20, publish 15)이 걸린 것을 확인했고, 스텝 수는 그대로(각 5개)다.
+
 ## 2026-12-01 — CI 잡에 `timeout-minutes: 20` 추가
 
 `.github/workflows/ci.yml`의 `build-test`(ubuntu·windows 두 레그)와 `.github/workflows/nuget-publish.yml`의 `verify` 잡에 `timeout-minutes: 20`을 걸었다. 이 두 잡은 전체 스위트와 소켓을 여는 셀프테스트 5종을 돌리는데, 상한이 없으면 멈춘 소켓 테스트가 GitHub 기본값(360분)까지 러너를 잡는다. 로컬 전체 스위트가 약 1분이고 셀프테스트까지 몇 초이므로 20분은 정지 감지용 여유이고, 정상 실행 시간을 제약하지 않는다. YAML 파싱으로 두 잡의 스텝 수(각 10개)가 그대로임을 확인했다.
