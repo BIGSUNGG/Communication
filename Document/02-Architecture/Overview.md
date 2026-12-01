@@ -63,7 +63,7 @@ flowchart TB
 | 2 | Network.TCP + Test + Sandbox 채팅 ✅ |
 | 3 | Network.RUDP (LiteNetLib) + Test + Sandbox ✅ |
 | 4 | Network.RUDP (LiteNetLib) + Test + Sandbox ✅ |
-| 5 | IPC.Stream (Named Pipe) + Test + Sandbox ✅ — [[0013-ipc-stream-named-pipe | ADR 0013]] |
+| 5 | IPC.Stream (Named Pipe) + Test + Sandbox ✅ — [ADR 0013](../05-Decisions/0013-ipc-stream-named-pipe.md) |
 | 6 | Network.TCP_IOCP — 보류(니즈 확인 전까지). 이후: IPC.SharedMemory·UDS 확장·자체 RUDP는 별 프로젝트 |
 
 결정 근거: [[0001-transport-channel-abstraction]], [[0002-tcp-backend-selection]], [[0003-connection-lifecycle-options]], [[0004-send-options-and-handler-api]], [[0005-rudp-litenetlib-interim]], [[0006-session-ownership-and-converter]], [[0007-rudp-three-way-split-and-polling]]

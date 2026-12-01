@@ -10,6 +10,10 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — 표 안 위키링크 별칭 14건을 마크다운 링크로
+
+볼트 표 행 안의 `[[경로|별칭]]`은 셀 구분자로 파싱돼 열이 밀리고(MD056/MD060) 비-Obsidian 렌더러에서 별칭이 별도 열로 보인다. 7개 문서의 14건을 `[별칭](상대경로.md)`로 바꿨다 — `Document/00-AI/CONTEXT.md:50`(2), `Document/01-Overview/Feature-Spec.md:68,69,70(2),106,110`, `Document/02-Architecture/Components.md:63`, `Document/02-Architecture/Overview.md:66`, `Document/03-Reference/Configuration.md:151`, `Document/03-Reference/Observability.md:34`, `Document/04-Guides/Security.md:46(2),48`. 상대 경로는 각 파일 위치 기준으로 계산했고 해석 스크립트로 미해결 0건을 확인했다. 셀 안의 열거형 `\|`(예: `DisconnectReason` 값 목록)는 그대로 둔다 — 이스케이프된 파이프는 셀을 나누지 않는다.
+
 ## 2026-12-01 — 주소별 연결 시도 레이트 상한 (3.4.3)
 
 `RudpTransportOptions.ConnectionAttemptsPerSecond`(기본 null = 무제한, 기존 동작)를 추가했다. 동시 연결 수 상한은 짧은 폭주로 슬롯을 점유·회수시키는 공격을 막지 못한다 — 시도 레이트 축이 그 앞에서 거절한다. 버킷 테이블은 4096 주소로 상한을 두고 초과 주소는 공용 버킷을 공유한다(비인증 출발지 주소로 메모리를 소진시키는 벡터 차단). 결정 기록: `Document/05-Decisions/0020-connection-attempt-rate-limit.md`.

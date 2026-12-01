@@ -47,7 +47,7 @@ updated: 2026-12-01
 | `Communication.Network.RUDP.Shared` | RudpSession·RudpMessageChannel·RudpSendOptions/RudpDeliveryMethod·RudpTransportOptions·내부 RudpNetHost (LiteNetLib 2.1.4) |
 | `Communication.Network.RUDP.Server` | RudpListener 수락 (호스트당 폴링 스레드 1개) |
 | `Communication.Network.RUDP.Client` | RudpConnector 연결 |
-| `Communication.IPC.Stream` | IpcConnector·IpcListener·IpcSession·NamedPipeByteChannel — Named Pipe(System.IO.Pipes), Windows 다중 인스턴스·Unix 단일 인스턴스 ([[../05-Decisions/0013-ipc-stream-named-pipe|ADR 0013]]). 3.0.0+: `UdsConnector`·`UdsListener`·`UdsSocketByteChannel`·`UdsListenerOptions`·`UdsPeerCredentials` — Unix domain socket(경로 기반, Linux·macOS·Windows AF_UNIX; 0600·피어 UID는 Unix 전용, Windows는 피어 UID 옵션 설정 시 fail-closed 거부) ([[../05-Decisions/0015-uds-transport-and-mtls-rotation|ADR 0015]]) |
+| `Communication.IPC.Stream` | IpcConnector·IpcListener·IpcSession·NamedPipeByteChannel — Named Pipe(System.IO.Pipes), Windows 다중 인스턴스·Unix 단일 인스턴스 ([ADR 0013](../05-Decisions/0013-ipc-stream-named-pipe.md)). 3.0.0+: `UdsConnector`·`UdsListener`·`UdsSocketByteChannel`·`UdsListenerOptions`·`UdsPeerCredentials` — Unix domain socket(경로 기반, Linux·macOS·Windows AF_UNIX; 0600·피어 UID는 Unix 전용, Windows는 피어 UID 옵션 설정 시 fail-closed 거부) ([ADR 0015](../05-Decisions/0015-uds-transport-and-mtls-rotation.md)) |
 | `Communication.IPC.SharedMemory` | `ISharedMemoryChannel` 어댑터 (후속) |
 
 상세: [[../03-Reference/Packages|Packages]], [[../02-Architecture/Overview|Overview]], [[../02-Architecture/Code-Structure|Code-Structure]]

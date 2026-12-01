@@ -31,7 +31,7 @@ updated: 2026-11-30
 | `communication.handshakes.failed` | Counter&lt;long&gt; | `{handshake}` | transport, reason | 핸드셰이크 실패. `reason`: `timeout`, `tls_handshake`, `client_certificate`(서버측 − `RequireClientCertificate`에서 피어 인증서로 실패: 콜백 거부·인증서 부재·OS 기본 검증 거부), `server_certificate`(클라이언트측 − `RemoteCertificateValidation` 콜백 거부), `dtls_handshake`, `handshake_limit` |
 | `communication.sessions.active` | UpDownCounter&lt;long&gt; | `{session}` | transport | 세션 생성(+1) / 종료(−1). 파이프라인 부착 시점에 +1, 마지막 단절 정리 시 −1 |
 | `communication.queue.pending_messages` | UpDownCounter&lt;long&gt; | `{message}` | transport, session_id, direction | 큐 점유 건수. `direction` = `send` \| `receive` |
-| `communication.queue.pending_bytes` | UpDownCounter&lt;long&gt; | `By` | transport, session_id, direction | 큐 점유 바이트. `direction=send`은 **예산 모드에서만**(`MaxPendingBytes` 설정 시) 값이 있다 — [[../03-Reference/Configuration|Configuration]] |
+| `communication.queue.pending_bytes` | UpDownCounter&lt;long&gt; | `By` | transport, session_id, direction | 큐 점유 바이트. `direction=send`은 **예산 모드에서만**(`MaxPendingBytes` 설정 시) 값이 있다 — [Configuration](Configuration.md) |
 | `communication.handshake.duration` | Histogram&lt;double&gt; | `ms` | transport | TLS(TCP)·DTLS(RUDP) 핸드셰이크 소요(성공·실패 모두 기록) |
 | `communication.send.duration` | Histogram&lt;double&gt; | `ms` | transport, session_id | 채널 write 1회(바이트 채널은 코얼레스 배치 1회) 소요 |
 | `communication.compression.sent` | Counter&lt;long&gt; | `{message}` | transport, session_id | **신규(2026-11-30)** — 압축해서 내보낸 프레임 수(임계 미만·결과가 더 크면 압축하지 않으므로 미계상) |
