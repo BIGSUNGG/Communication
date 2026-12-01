@@ -23,11 +23,21 @@ internal sealed class AttemptRateGate
     /// <summary>Upper bound on tracked addresses — beyond it, new addresses share the overflow bucket.</summary>
     internal const int MaxTrackedAddresses = 4096;
 
+    /// <summary>Buckets inspected per saturated attempt — the request-path cost, independent of table size.</summary>
+    internal const int ProbeBudget = 8;
+
+    /// <summary>One complete reclaim pass every this many saturated misses, so point-sampling cannot starve idle entries.</summary>
+    internal const int FullSweepEvery = 256;
+
     private readonly double _capacity;
     private readonly double _refillPerTick;
     private readonly Func<long> _timestamp;
     private readonly ConcurrentDictionary<IPAddress, Bucket> _buckets = new();
     private readonly Bucket _overflow;
+    private int _saturatedMisses;
+
+    /// <summary>Buckets inspected by eviction so far — the request-path cost, exposed for tests.</summary>
+    internal long EvictionProbes;
 
     /// <param name="attemptsPerSecond">Sustained attempt rate per address; must be finite and positive.</param>
     /// <param name="timestamp">Clock seam — ticks at <see cref="Stopwatch.Frequency"/> per second. Tests pass a fake clock.</param>
@@ -80,14 +90,32 @@ internal sealed class AttemptRateGate
     }
 
     /// <summary>
-    /// Drops one fully refilled bucket so a new address can have its own. A refilled bucket carries no
+    /// Drops fully refilled buckets so a new address can have its own. A refilled bucket carries no
     /// information (its tokens are at capacity), so evicting it is lossless — and it keeps 4096 idle or
     /// spoofed addresses from forcing every later peer into the drained shared overflow bucket.
     /// </summary>
+    /// <remarks>
+    /// COM-F5-01: the scan is budgeted. Inspecting the whole table on every miss made the defence a CPU
+    /// amplifier — a spoofed flood keeps the table full, so every later attempt paid 4096 comparisons on
+    /// the polling thread. A saturated attempt now inspects at most <see cref="ProbeBudget"/> buckets, and
+    /// one complete pass every <see cref="FullSweepEvery"/> saturated misses reclaims what point sampling
+    /// would otherwise never reach.
+    /// </remarks>
     private bool TryEvictIdle(long now)
     {
+        int miss = Interlocked.Increment(ref _saturatedMisses);
+        bool fullSweep = miss % FullSweepEvery == 0;
+        int budget = fullSweep ? int.MaxValue : ProbeBudget;
+        bool removed = false;
+
         foreach (KeyValuePair<IPAddress, Bucket> entry in _buckets)
         {
+            if (budget-- <= 0)
+            {
+                break;
+            }
+
+            Interlocked.Increment(ref EvictionProbes);
             Bucket candidate = entry.Value;
             lock (candidate)
             {
@@ -98,12 +126,17 @@ internal sealed class AttemptRateGate
                 if (tokens >= _capacity)
                 {
                     _buckets.TryRemove(entry.Key, out _);
-                    return true;
+                    if (!fullSweep)
+                    {
+                        return true;
+                    }
+
+                    removed = true;
                 }
             }
         }
 
-        return false;
+        return removed;
     }
 
     private sealed class Bucket

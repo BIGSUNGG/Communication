@@ -121,4 +121,48 @@ public class AttemptRateGateTests
         Assert.True(gate.TryAcquire(new IPAddress(new byte[] { 12, 0, 0, 1 })));
         Assert.True(gate.TrackedAddresses <= AttemptRateGate.MaxTrackedAddresses);
     }
+
+    [Fact]
+    public void SaturatedTable_CostsTheSameProbesPerAttempt_NoMatterHowFullItIs()
+    {
+        // COM-F5-01: a spoofed flood keeps the table saturated with drained buckets, so the eviction
+        // path must not scale with the table. 200 fresh addresses on a full, permanently drained table
+        // may not inspect more than the per-attempt budget.
+        FakeClock clock = new();
+        AttemptRateGate gate = new(attemptsPerSecond: 1, clock.Timestamp);
+
+        for (int i = 0; i < AttemptRateGate.MaxTrackedAddresses; i++)
+        {
+            Assert.True(gate.TryAcquire(new IPAddress(new byte[] { 10, (byte)(i >> 16), (byte)(i >> 8), (byte)i })));
+        }
+
+        clock.AdvanceSeconds(0.5); // buckets stay below full capacity: nothing is reclaimable
+
+        long before = gate.EvictionProbes;
+        for (int i = 0; i < 200; i++)
+        {
+            gate.TryAcquire(new IPAddress(new byte[] { 11, (byte)(i >> 8), (byte)i, 1 }));
+        }
+
+        long probes = gate.EvictionProbes - before;
+        Assert.True(probes <= 200L * AttemptRateGate.ProbeBudget, $"probes={probes} must stay within 200 x {AttemptRateGate.ProbeBudget}");
+        Assert.Equal(AttemptRateGate.MaxTrackedAddresses, gate.TrackedAddresses);
+    }
+
+    [Fact]
+    public void FullyRefilledTable_StillGivesANewAddressItsOwnBucket_WhenTheHeadStaysDrained()
+    {
+        FakeClock clock = new();
+        AttemptRateGate gate = new(attemptsPerSecond: 1, clock.Timestamp);
+
+        for (int i = 0; i < AttemptRateGate.MaxTrackedAddresses; i++)
+        {
+            Assert.True(gate.TryAcquire(new IPAddress(new byte[] { 10, (byte)(i >> 16), (byte)(i >> 8), (byte)i })));
+        }
+
+        clock.AdvanceSeconds(1); // every tracked bucket is fully refilled → lossless to drop
+
+        Assert.True(gate.TryAcquire(new IPAddress(new byte[] { 12, 0, 0, 1 })));
+        Assert.Equal(AttemptRateGate.MaxTrackedAddresses, gate.TrackedAddresses);
+    }
 }

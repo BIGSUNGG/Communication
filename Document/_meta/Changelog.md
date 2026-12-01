@@ -95,6 +95,16 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 검증: 로컬 3회 exit 0(왕복 단계 121바이트·saved 262,066, 폭탄 단계 거절 확인). 폭탄 단계는 **보낸 쪽이 끊김을 관측하는지**까지 본다(실측 사유 `Remote` — 상대는 사유를 받지 못하고 원격 종료만 본다). 그 대기가 없으면 '앱에 전달되지 않음'만으로는 연결이 그대로 살아 있는 경우를 놓친다. 탐지력 — 서버 상한을 기본값(4MB)으로 올리는 변이에서 `a frame over MaxDecompressedFrameBytes was not refused as a bomb` + **exit 1**, 원복 exit 0. `Configuration.md` 압축 절의 실행 명령 설명과 샌드박스 헤더 주석을 함께 갱신했다.
 
+## 2026-12-01 — 포화된 시도 표가 방어를 CPU 증폭기로 바꿨다(COM-F5-01)
+
+`AttemptRateGate`는 표가 4096으로 찬 뒤 **주소 미스마다** 유휴 제거를 위해 표 전체를 순회했다. 스푸핑한 4096개 출발지로 표를 채우고 각 버킷을 만충 미만으로 유지하면(초당 4096×rate 패킷), 새 출발지의 패킷 한 건마다 4096회 비교가 폴링 스레드에서 돌아 방어 자체가 증폭기가 된다 — 거절은 유지되므로 보안 우회는 아니고 가용성·비용 문제다.
+
+수정: 요청 경로의 검사를 **최대 8개 버킷**으로 예산을 걸고(`ProbeBudget`), 만충 항목을 찾으면 그 자리에서 제거한다. 점 샘플링이 영영 닿지 못하는 항목은 포화 시도 **256회마다 1회** 전체 회수 패스(`FullSweepEvery`)가 걷어낸다. 요청 경로 비용이 표 크기와 무관해졌고, 회수 지연은 최대 수백 건의 시도로 한정된다.
+
+검증: 신규 `SaturatedTable_CostsTheSameProbesPerAttempt_NoMatterHowFullItIs`(포화·전부 미만충 상태에서 200회 시도 → 검사 수 ≤ 200×8, 표 크기 4096 유지)와 `FullyRefilledTable_StillGivesANewAddressItsOwnBucket_WhenTheHeadStaysDrained`. 되돌림 프로브: 검사 예산을 무제한으로 두면 첫 테스트가 실패(1/1). 전체 **433/433** 통과, Release 경고 0/오류 0.
+
+문서 정정(COM-F5-02/F5-03): ADR 0020의 검증 수치를 실제 파일과 맞추고(8건·프로브 3종), `Infinity`를 거부값 목록에 추가하고, "시도 1회 = 토큰 1개(재시도 포함)" 문장을 `Security.md`·`Configuration.md`·`RUDP.md`·`SKILL.md`에 넣었다.
+
 ## 2026-12-01 — 새 공개 옵션에 결정 기록(ADR)이 없었다
 
 `ConnectionAttemptsPerSecond`를 추가하면서 형제 축(수신 레이트 리밋·서킷 브레이커, ADR 0018)과 달리 **결정 기록을 남기지 않았다**. 옵트인 기본값·슬롯 예약 전 거절·주소별 버킷·추적 주소 4096 상한 같은 판단이 Changelog 한 줄과 코드 주석에만 흩어져 있었다.
@@ -109,7 +119,7 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 구현은 내부 `AttemptRateGate`(주소별 토큰 버킷)로 분리했다. 커넥트 요청의 출발 주소는 인증 전 값이라 **주소 폭주가 곧 메모리 폭주**이므로, 추적 주소 수를 4096개로 묶고 그 이상은 오버플로 버킷 하나를 공유해 상한을 유지하면서도 레이트 제한을 계속 건다. 시계는 주입 가능해 창 경과·회복을 잠 없이 결정적으로 검증한다.
 
-검증: `AttemptRateGateTests` 5건(버스트 통과·초과 거절·1초 창 회복·주소별 독립·주소 폭주 시 표 크기 상한)과 `RudpPerIpCapTests.AttemptRate_RefusesASecondAttemptFromTheSameAddress_WithoutBookingASlot`(rate 0.001/s → 같은 창의 두 번째 시도 거절, `rate_limited_per_ip` 계상, 거절이 슬롯을 잡지 않음 확인). 되돌림 프로브: `OnConnectionRequest`의 게이트 호출을 비활성화하면 통합 테스트가 198ms에 실패하고, 원복하면 전체 429/429가 통과한다. 게이트가 없으면 `MaxConnectionsPerIp` 회귀(`RudpPerIpCapTests`)와 이 테스트가 서로 다른 축을 재는지도 함께 확인했다. README의 "Bounded resources" 항목에도 이 축을 한 줄로 올렸다(패키지 README가 NuGet에 실리므로 소비자가 보는 목록). 실시간 창 회복은 `RudpPerIpCapTests.AttemptRate_AdmitsAgainAfterTheWindowElapses`가 고정한다(rate 1/s — 첫 시도가 버스트를 소진하고 1.2초 뒤 토큰이 다시 차면 수락; 토큰 리필을 0으로 만드는 변이에서 이 테스트만 실패해 거절 테스트와 중복이 아님을 확인).
+검증: `AttemptRateGateTests` 8건(버스트 통과·초과 거절·1초 창 회복·주소별 독립·주소 폭주 시 표 크기 상한)과 `RudpPerIpCapTests.AttemptRate_RefusesASecondAttemptFromTheSameAddress_WithoutBookingASlot`(rate 0.001/s → 같은 창의 두 번째 시도 거절, `rate_limited_per_ip` 계상, 거절이 슬롯을 잡지 않음 확인). 되돌림 프로브: `OnConnectionRequest`의 게이트 호출을 비활성화하면 통합 테스트가 198ms에 실패하고, 원복하면 전체 429/429가 통과한다. 게이트가 없으면 `MaxConnectionsPerIp` 회귀(`RudpPerIpCapTests`)와 이 테스트가 서로 다른 축을 재는지도 함께 확인했다. README의 "Bounded resources" 항목에도 이 축을 한 줄로 올렸다(패키지 README가 NuGet에 실리므로 소비자가 보는 목록). 실시간 창 회복은 `RudpPerIpCapTests.AttemptRate_AdmitsAgainAfterTheWindowElapses`가 고정한다(rate 1/s — 첫 시도가 버스트를 소진하고 1.2초 뒤 토큰이 다시 차면 수락; 토큰 리필을 0으로 만드는 변이에서 이 테스트만 실패해 거절 테스트와 중복이 아님을 확인).
 
 ## 2026-12-01 — RUDP 전송 가이드가 공개 옵션 11개 중 7개만 문서화하고 있었다
 
