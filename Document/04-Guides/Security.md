@@ -68,6 +68,7 @@ updated: 2026-11-30
 | TLS 프로토콜 집합 | 핸드셰이크가 `SslProtocols.None`(OS 기본)이나 구 프로토콜로 나가지 않고 TLS 1.2 이상을 요구한다. 기본 집합은 TLS 1.2 + TLS 1.3 — 최신 프로토콜이 기본 설정에서 조용히 꺼지지 않는다(1.3 미지원 런타임은 1.2만) | `TcpTlsOptions.MinimumTlsVersion` = `Tls12 \| Tls13`. OS TLS 공급자가 TLS 1.3을 지원하지 않아 기본 집합의 핸드셰이크가 거부되면 TLS 1.2 단독으로 1회 재시도하고, 성공 시 이후 연결은 TLS 1.2로 시작한다(경고 1줄) — 1.3을 기본으로 유지하면서 1.3 미지원 호스트의 연결 실패를 막는다 |
 | 접속 수 상한(기본 활성) | TCP `MaxConnections`와 RUDP `MaxConnections`의 기본이 무제한 → **1000**. RUDP는 접속 요청 시점에 슬롯을 예약하므로 한 폴링 배치의 다수 요청이 상한을 함께 넘지 못한다 | TCP·RUDP `MaxConnections` = `1000` |
 | IP당 접속 상한 | 한 호스트가 전체 슬롯을 독점하지 못하게 한다(IPv4-mapped IPv6 정규화 후 집계) | `RudpTransportOptions.MaxConnectionsPerIp`(`null` = 제한 없음) |
+| IP당 **시도 레이트** | 연결→즉시 끊기로 슬롯 예약·회수를 계속 돌리는 폭주를 슬롯을 잡기 전에 거절(초과는 `rate_limited_per_ip`) | `RudpTransportOptions.ConnectionAttemptsPerSecond`(`null` = 제한 없음, 버스트 `ceil(rate)`) |
 | 핸드셰이크 동시성 상한 | DTLS 핸드셰이크는 전용 long-running 스레드 + 상한(기본 `ProcessorCount*2`) — 폭주·지연 피어로 스레드풀이 고갈되지 않는다 | `MaxConcurrentHandshakes` |
 | 재조립 상한 노출 | LiteNetLib 재조립 상한(기본 ≒90MB)을 프레임 상한 근처로 낮출 수 있다 — 파이프라인 4MB 검사보다 아래 계층의 메모리 증폭을 막는 유일한 수단 | `MaxFragmentsCount`(`null` = 4MB 프레임 예산에서 유도한 ≈3503 분할) |
 | DTLS 수신 큐 상한 | 폴링 스레드가 적재하고 세션 펌프가 소비하는 레코드 큐를 개수(256)·바이트(1MB)로 제한 — 초과 시 **조용히 버티지 않고** `FlowControl`로 단절, 원인 예외가 상한 값·초과 레코드 크기를 명시 | `RudpTlsOptions.MaxPendingRecords`/`MaxPendingBytes` |
@@ -85,7 +86,7 @@ updated: 2026-11-30
 - DTLS `SecureRandom`은 **여전히 연결당 생성**된다(R13 잔여) — BouncyCastle이 스레드 안전성을 보장하지 않고 인스턴스가 핸드셰이크 이후까지 TLS 객체 안에서 살아남아, 공유하려면 전송 계층 차원의 대여·반납 훅이 필요하다. 핸드셰이크율이 높은 서버에서는 접속당 비용으로 남는다.
 - DTLS 봉투 재조립 상한은 **내부 64MB 상수**다 — `RudpTlsOptions.MaxMessageLength`는 존재하지 않는다. 4MB `MaxFrameLength` 검사는 재조립 뒤에 온다.
 - DTLS 대형 메시지 암호화는 **동기**(BouncyCastle)다 — 한 세션의 큰 메시지가 그 세션의 송신 루프를 점유한다.
-- 라이브러리에 **인증 개념이 없다** — 상한(`MaxConnections`, `MaxConnectionsPerIp`, `MaxConcurrentHandshakes`, `MaxFrameLength`)으로 자원은 묶었고 3.3.0부터 **옵트인 수신 레이트 리밋**까지 제공하지만, 둘 다 "속도·량"을 제한할 뿐 **누가** 말하는지는 모른다. 인증 전 역직렬화는 여전히 허용되고, 레이트 리밋을 켜지 않으면 연결당 처리율 상한도 없다.
+- 라이브러리에 **인증 개념이 없다** — 상한(`MaxConnections`, `MaxConnectionsPerIp`, `ConnectionAttemptsPerSecond`, `MaxConcurrentHandshakes`, `MaxFrameLength`)으로 자원은 묶었고 3.3.0부터 **옵트인 수신 레이트 리밋**까지 제공하지만, 둘 다 "속도·량"을 제한할 뿐 **누가** 말하는지는 모른다. 인증 전 역직렬화는 여전히 허용되고, 레이트 리밋을 켜지 않으면 연결당 처리율 상한도 없다.
 
 ## 앱이 반드시 이행할 것 (2026-11-10)
 

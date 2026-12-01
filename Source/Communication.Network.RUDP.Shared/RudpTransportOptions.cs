@@ -94,6 +94,32 @@ public sealed class RudpTransportOptions
     }
 
     /// <summary>
+    /// Cap on connection <b>attempts per remote IP address per second</b> — the rate axis next to
+    /// the concurrent ceiling <see cref="MaxConnectionsPerIp"/>. A peer that connects and drops
+    /// immediately keeps its slot count low while churning bookings; this gate refuses the attempt
+    /// <b>before any slot is booked</b>, so a flood cannot cycle the per-address and global budgets.
+    /// Burst capacity is <c>ceil(rate)</c> attempts (a sub-1/s rate still admits one) and tokens
+    /// refill continuously at the configured rate. Over-limit attempts are rejected without
+    /// accepting a peer and are counted as <c>communication.connect.rejected</c> with reason
+    /// <c>rate_limited_per_ip</c>. <c>null</c> (default) = no attempt-rate limit, so existing
+    /// deployments keep their behavior. Meaningful on the server side only.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is zero, negative, NaN or infinite.</exception>
+    public double? ConnectionAttemptsPerSecond
+    {
+        get => _connectionAttemptsPerSecond;
+        set
+        {
+            if (value is { } v && (!(v > 0) || double.IsInfinity(v)))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value));
+            }
+
+            _connectionAttemptsPerSecond = value;
+        }
+    }
+
+    /// <summary>
     /// Default cap on packets already waiting in a peer's reliable send queue — see
     /// <see cref="MaxPendingReliablePackets"/>.
     /// </summary>
@@ -235,6 +261,7 @@ public sealed class RudpTransportOptions
 
     private int? _maxConnections = DefaultMaxConnections;
     private int? _maxConnectionsPerIp;
+    private double? _connectionAttemptsPerSecond;
     private int? _maxPendingReliablePackets = DefaultMaxPendingReliablePackets;
     private int? _maxFragmentsCount;
     private int _disconnectTimeout = DefaultDisconnectTimeoutMs;

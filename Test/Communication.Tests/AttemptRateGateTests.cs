@@ -1,0 +1,97 @@
+using System.Diagnostics;
+using System.Net;
+using Communication.Network.RUDP;
+using Xunit;
+
+namespace Communication.Tests;
+
+/// <summary>
+/// Contract pins for <see cref="AttemptRateGate"/> (R4 rate axis): the bucket admits its burst,
+/// refuses the next attempt, and refills with time. The clock is injected so the window is
+/// exercised without sleeping — the wall-clock wiring is covered by
+/// <c>RudpPerIpCapTests.AttemptRate_…</c>.
+/// </summary>
+public class AttemptRateGateTests
+{
+    private sealed class FakeClock
+    {
+        internal long Now;
+
+        internal long Timestamp() => Now;
+
+        internal void AdvanceSeconds(double seconds) => Now += (long)(seconds * Stopwatch.Frequency);
+    }
+
+    [Fact]
+    public void BelowTheRate_AdmitsTheBurst_AndRefusesTheNextAttempt()
+    {
+        FakeClock clock = new();
+        AttemptRateGate gate = new(attemptsPerSecond: 3, clock.Timestamp);
+        IPAddress address = IPAddress.Parse("10.0.0.1");
+
+        Assert.True(gate.TryAcquire(address));
+        Assert.True(gate.TryAcquire(address));
+        Assert.True(gate.TryAcquire(address));
+        Assert.False(gate.TryAcquire(address));
+    }
+
+    [Fact]
+    public void RefusedAttempt_IsAdmittedAfterTheWindowRefills()
+    {
+        FakeClock clock = new();
+        AttemptRateGate gate = new(attemptsPerSecond: 2, clock.Timestamp);
+        IPAddress address = IPAddress.Parse("10.0.0.2");
+
+        Assert.True(gate.TryAcquire(address));
+        Assert.True(gate.TryAcquire(address));
+        Assert.False(gate.TryAcquire(address));
+
+        clock.AdvanceSeconds(1); // one second of refill = the full burst for a 2/s rate
+        Assert.True(gate.TryAcquire(address));
+    }
+
+    [Fact]
+    public void SubOnePerSecondRate_StillAdmitsOneBurstAttempt()
+    {
+        FakeClock clock = new();
+        AttemptRateGate gate = new(attemptsPerSecond: 0.001, clock.Timestamp);
+        IPAddress address = IPAddress.Parse("10.0.0.3");
+
+        Assert.True(gate.TryAcquire(address));
+        clock.AdvanceSeconds(10); // 0.01 tokens — still under the single-token burst
+        Assert.False(gate.TryAcquire(address));
+    }
+
+    [Fact]
+    public void SeparateAddresses_HaveSeparateBuckets()
+    {
+        FakeClock clock = new();
+        AttemptRateGate gate = new(attemptsPerSecond: 1, clock.Timestamp);
+
+        Assert.True(gate.TryAcquire(IPAddress.Parse("10.0.0.4")));
+        Assert.False(gate.TryAcquire(IPAddress.Parse("10.0.0.4")));
+        Assert.True(gate.TryAcquire(IPAddress.Parse("10.0.0.5")));
+    }
+
+    [Fact]
+    public void DistinctAddressFlood_KeepsTheTableBounded_AndStillRefuses()
+    {
+        FakeClock clock = new();
+        AttemptRateGate gate = new(attemptsPerSecond: 1, clock.Timestamp);
+
+        for (int i = 0; i < AttemptRateGate.MaxTrackedAddresses; i++)
+        {
+            Assert.True(gate.TryAcquire(new IPAddress(new byte[] { 10, (byte)(i >> 16), (byte)(i >> 8), (byte)i })));
+        }
+
+        Assert.Equal(AttemptRateGate.MaxTrackedAddresses, gate.TrackedAddresses);
+
+        // Beyond the bound, unseen addresses share one overflow bucket: memory stays bounded and the
+        // flood is still rate limited instead of being admitted for free.
+        IPAddress firstOverflow = new(new byte[] { 11, 0, 0, 1 });
+        IPAddress secondOverflow = new(new byte[] { 11, 0, 0, 2 });
+        Assert.True(gate.TryAcquire(firstOverflow));
+        Assert.False(gate.TryAcquire(secondOverflow));
+        Assert.Equal(AttemptRateGate.MaxTrackedAddresses, gate.TrackedAddresses);
+    }
+}

@@ -82,4 +82,59 @@ public class RudpPerIpCapTests
             done.Dispose();
         }
     }
+
+    /// <summary>
+    /// Attempt-rate axis (<c>RudpTransportOptions.ConnectionAttemptsPerSecond</c>): a second attempt
+    /// from the same address inside the burst window is refused before a slot is booked. The rate is
+    /// deliberately tiny (0.001/s → burst 1), so the refusal cannot depend on how fast the test runs;
+    /// window recovery is pinned deterministically by <see cref="AttemptRateGateTests"/>.
+    /// </summary>
+    [Fact]
+    public async Task AttemptRate_RefusesASecondAttemptFromTheSameAddress_WithoutBookingASlot()
+    {
+        ConcurrentBag<string> rejectReasons = new();
+        using MeterListener meter = new();
+        meter.InstrumentPublished = (instrument, l) =>
+        {
+            if (instrument.Name == "communication.connect.rejected") l.EnableMeasurementEvents(instrument);
+        };
+        meter.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+        {
+            foreach (KeyValuePair<string, object?> tag in tags)
+            {
+                if (tag.Key == "reason") rejectReasons.Add(tag.Value?.ToString() ?? "?");
+            }
+        });
+        meter.Start();
+
+        using RudpListener listener = new(IPAddress.Loopback, 0);
+        ConcurrentQueue<Communication.Shared.Channels.IMessageChannel> accepted = new();
+        listener.Accepted += accepted.Enqueue;
+        listener.Start(new RudpTransportOptions
+        {
+            AllowInsecurePlaintextDefaults = true,
+            ConnectionAttemptsPerSecond = 0.001,
+        });
+        int port = listener.LocalPort;
+
+        RudpConnector first = new();
+        Assert.True(await first.ConnectAsync(Loopback, port, PlainOptions()));
+        await WaitUntilAsync(() => listener.ActiveConnectionCount == 1, 5000);
+
+        RudpConnector second = new();
+        RudpTransportOptions secondOptions = PlainOptions();
+        secondOptions.ConnectTimeout = 300; // every retry is refused by the rate gate — do not wait 5s
+        bool secondConnected = await second.ConnectAsync(Loopback, port, secondOptions);
+        second.Channel?.Dispose();
+
+        Assert.False(secondConnected, "the second attempt is inside the burst window, so it must be refused");
+        Assert.Contains("rate_limited_per_ip", rejectReasons);
+        Assert.Equal(1, listener.ActiveConnectionCount); // the refused attempt booked nothing
+
+        first.Channel?.Dispose();
+        while (accepted.TryDequeue(out Communication.Shared.Channels.IMessageChannel? done))
+        {
+            done.Dispose();
+        }
+    }
 }

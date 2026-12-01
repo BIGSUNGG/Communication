@@ -51,6 +51,16 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 검증: 빌드 경고 0/오류 0, 전체 스위트 **414/414**, `Chat.IPC --uds-selftest` 3/3. 샌드박스·샌드박스 self-test·8개 패키지 버전(3.3.1 → **3.4.0**)·README·스킬 3종(TCP·Shared·IPC.Stream)을 같은 회차에 동기화했다. 버전 판단: 새 공개 멤버(`AllowAnyLocalUser`) + `init` 전용 전환(대입하던 소스가 컴파일 실패) + Windows UDS 동작 변경이므로 패치가 아니라 마이너.
 
 
+## 2026-12-01 — RUDP 연결 시도 레이트 축이 없어 슬롯 예약·회수를 폭주시킬 수 있었다
+
+`RudpTransportOptions`에는 동시 연결 상한(`MaxConnections`)과 주소별 동시 연결 상한(`MaxConnectionsPerIp`)만 있었고 **시도 레이트** 축은 없었다. 연결→즉시 끊기를 반복하면 슬롯 수는 상한 아래로 유지된 채 예약·회수만 계속 돌아, 주소별·전역 예산이 무의미해지는 구조였다(위험 스캔 R4의 남은 절반).
+
+`ConnectionAttemptsPerSecond`(기본 `null` = 제한 없음, 기존 동작 불변)를 추가하고, 거절을 **슬롯 예약 전에** 수행하도록 `RudpNetHost.OnConnectionRequest`의 첫 단계에 두었다. 버스트 허용량은 수신 레이트 리밋과 같은 유도식(`ceil(rate)`)이고 토큰은 초당 rate로 연속 충전한다. 거절은 기존 경로·명명 규칙을 그대로 써서 `communication.connect.rejected` 사유 `rate_limited_per_ip`로 계상한다(문서 사유 집합 동시 갱신).
+
+구현은 내부 `AttemptRateGate`(주소별 토큰 버킷)로 분리했다. 커넥트 요청의 출발 주소는 인증 전 값이라 **주소 폭주가 곧 메모리 폭주**이므로, 추적 주소 수를 4096개로 묶고 그 이상은 오버플로 버킷 하나를 공유해 상한을 유지하면서도 레이트 제한을 계속 건다. 시계는 주입 가능해 창 경과·회복을 잠 없이 결정적으로 검증한다.
+
+검증: `AttemptRateGateTests` 5건(버스트 통과·초과 거절·1초 창 회복·주소별 독립·주소 폭주 시 표 크기 상한)과 `RudpPerIpCapTests.AttemptRate_RefusesASecondAttemptFromTheSameAddress_WithoutBookingASlot`(rate 0.001/s → 같은 창의 두 번째 시도 거절, `rate_limited_per_ip` 계상, 거절이 슬롯을 잡지 않음 확인). 되돌림 프로브: `OnConnectionRequest`의 게이트 호출을 비활성화하면 통합 테스트가 198ms에 실패하고, 원복하면 전체 429/429가 통과한다. 게이트가 없으면 `MaxConnectionsPerIp` 회귀(`RudpPerIpCapTests`)와 이 테스트가 서로 다른 축을 재는지도 함께 확인했다.
+
 ## 2026-12-01 — RUDP 전송 가이드가 공개 옵션 11개 중 7개만 문서화하고 있었다
 
 `RUDP.md`의 옵션 표는 실제 `RudpTransportOptions` 공개 프로퍼티 11개 중 7개만 다뤘고, 빠진 넷 중 셋이 자원·보안 상한이었다: 주소별 동시 연결 상한(`MaxConnectionsPerIp`), DTLS 동시 핸드셰이크 상한(`MaxConcurrentHandshakes`, 기본 `ProcessorCount × 2`), 신뢰성 큐 패킷 백프레셔(`MaxPendingReliablePackets`, 기본 2048), 그리고 평문 리스너가 공개 기본 키로 시작하는 것을 막는 fail-closed 스위치(`AllowInsecurePlaintextDefaults`). 넷 다 코드에 구현돼 있고 넷 중 셋은 위험 스캔이 "상한 없음"으로 잘못 계상했던 항목 계열이다.

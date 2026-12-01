@@ -66,6 +66,7 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
     // OnConnectionRequest, so a disconnect before channel creation returns it exactly once (R15).
     private readonly ConcurrentDictionary<int, byte> _reservedSlots = new();
     private readonly SemaphoreSlim _handshakeGate; // bounds simultaneous DTLS handshakes (R17)
+    private readonly AttemptRateGate? _attemptRateGate; // bounds connection attempts per source address (R4 rate axis)
     private readonly string _connectionKey;
     private readonly int? _maxConnections;
     private readonly int? _maxConnectionsPerIp;
@@ -115,6 +116,12 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         // capped — a connect flood waits for a permit instead of spawning unbounded blocking work.
         int maxHandshakes = options?.MaxConcurrentHandshakes ?? RudpTransportOptions.DefaultMaxConcurrentHandshakes;
         _handshakeGate = new SemaphoreSlim(maxHandshakes, maxHandshakes);
+
+        // Attempt-rate axis: refused before any slot is booked, so connect/drop churn cannot cycle
+        // the per-address and global budgets.
+        _attemptRateGate = options?.ConnectionAttemptsPerSecond is { } attemptsPerSecond
+            ? new AttemptRateGate(attemptsPerSecond)
+            : null;
     }
 
     /// <summary>The actual bound port. Used for tests/registration when accepting/connecting on port 0 (ephemeral port).</summary>
@@ -480,6 +487,16 @@ internal sealed class RudpNetHost : INetEventListener, IDisposable
         // Book the request against its remote address before accepting, so several requests in the
         // same polling batch cannot race past the per-address ceiling together (R4).
         IPAddress remoteAddress = NormalizeAddress(request.RemoteEndPoint.Address);
+
+        // Rate axis first: an attempt over the per-address rate is refused before a slot or a
+        // booking exists, so connect/drop churn cannot cycle the budgets (R4).
+        if (_attemptRateGate is { } attemptRate && !attemptRate.TryAcquire(remoteAddress))
+        {
+            CommunicationMetrics.RecordConnectRejected("rate_limited_per_ip", CommunicationMetrics.TransportRudp);
+            request.Reject();
+            return;
+        }
+
         int perIpActive = BookAddress(remoteAddress);
 
         // Reserve a slot before accepting — prevents several requests in the same polling batch from racing past the cap together.
