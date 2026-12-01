@@ -10,6 +10,10 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — `MaxPendingReceiveBytes` 적용 범위 서술 정정
+
+`Document/03-Reference/Configuration.md`의 `MaxPendingReceiveBytes` 행이 "바이트 스트림 채널(TCP·IPC)은 수신 루프가 디스패치를 인라인 대기하므로 큐 깊이가 1을 넘지 않는다"고 적었으나, 이는 `InlineDispatch = true`일 때만 참이고 **기본값은 `false`**다. 코드 확인: 바이트 회계 `_pendingReceiveBytes`(`Source/Communication.Shared/Messages/MessagePipeline.cs:66`)는 원시 프레임 큐 경로(`:1135-1155`)에서만 갱신되고, 바이트 스트림 경로(`:1125`)는 개수 상한만 적용한다. 실제 적용 범위와 남은 한계(기본 설정 TCP/IPC는 최대 `MaxPendingMessages`건 보유, 메모리는 프레임 크기 비례)를 문서에 적고, 바이트 스트림 경로에 바이트 예산을 적용하는 것은 미결정 변경으로 표시했다.
+
 ## 2026-12-01 — Getting-Started에 설치 절 추가
 
 진입 가이드인 `Document/04-Guides/Getting-Started.md`가 곧바로 코드 예시(§1 Converter·Handler)로 시작해, 무엇을 설치해야 하는지가 빠져 있었다. §0을 추가해 패키지 6종 `dotnet add package` 명령·대상 프레임워크(`netstandard2.1`, `Source/Directory.Build.props:3`)·전이 의존(`Server`/`Client`→`.Shared`)·버전 고정 방법을 적고, 현재 게시 버전은 [Packages] 표를 기준으로 삼았다(IPC.Stream 3.x 미게시 주의 포함). 같은 파일의 남은 위키링크 9건도 마크다운 링크로 바꿨다(타깃 누락 0).
