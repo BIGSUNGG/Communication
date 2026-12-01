@@ -10,6 +10,10 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — 위험 스캔 R10 근거 정정(연결당 선할당은 16KB)
+
+`Document/01-Overview/Commercial-Risk-Scan.md`의 R10은 "세션당 수신 버퍼 64KB 선할당"의 해결 근거로 `LengthPrefixFrameReader.DefaultBufferSize = 64*1024`를 인용했지만, 파이프라인은 항상 `MessageQueueOptions.InitialReceiveBufferSize`(기본 16KB, `MessageQueueOptions.cs:24`)를 넘기므로(`MessagePipeline.cs:86`) 실제 선할당은 16KB이고 64KB 상수는 인자 생략 시 폴백이다. 행의 해결 상태는 유지하고 근거만 실제 경로로 고쳤다. 표본 대조에서 R20(축소 히스테리시스 `:369`)·R21(수신 버퍼 ArrayPool 대여 `RudpTlsChannel.cs:258`)은 서술대로 구현돼 있었다.
+
 ## 2026-12-01 — 위험 스캔 R34 재정정 기록(해결 표기가 문서에 안 붙었다)
 
 `Document/01-Overview/Commercial-Risk-Scan.md`의 R34는 "바이트 채널 경로가 `MaxPendingReceiveBytes`를 계수하지 않는데 문서는 전 경로 상한으로 서술"을 `[해결]`로 닫았지만, 그 정정이 `Configuration.md`·`Pipeline.md`에는 반영되지 않아 두 문서가 다시 잘못된 서술을 갖고 있었다(같은 날 두 문서를 고쳤다). R34 행에 재정정 사실과 실제 회계 경로(`Source/Communication.Shared/Messages/MessagePipeline.cs:1135-1155`)를 남겨, 다음 스캔이 같은 항목을 다시 열지 않게 했다.
