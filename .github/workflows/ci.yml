@@ -20,8 +20,8 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     name: build-test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # A socket test that hangs would otherwise run to GitHub's 360-minute default.
-    # Local full suite is ~1 min plus five selftests, so 20 minutes is generous headroom.
+    # A hung socket test would otherwise run to GitHub's 360-minute default;
+    # the suite plus five selftests takes ~1 min locally, so 20 is generous.
     timeout-minutes: 20
     steps:
       - name: Checkout
