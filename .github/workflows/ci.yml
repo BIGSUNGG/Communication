@@ -70,3 +70,8 @@ jobs:
         # across chunk and window boundaries, half-close, compare the echo.
         run: >
           dotnet run --project Sandbox/Chat.TCP -c Release -- --stream-selftest
+
+      - name: Compression selftest (TCP)
+        run: |
+          dotnet run --project Sandbox/Chat.TCP -c Release -- \
+            --compression-selftest

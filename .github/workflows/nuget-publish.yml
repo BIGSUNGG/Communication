@@ -65,6 +65,11 @@ jobs:
         run: >
           dotnet run --project Sandbox/Chat.TCP -c Release -- --stream-selftest
 
+      - name: Compression selftest (TCP)
+        run: |
+          dotnet run --project Sandbox/Chat.TCP -c Release -- \
+            --compression-selftest
+
   publish-shared:
     needs: verify
     if: ${{ !contains(github.ref_name, '/') }}

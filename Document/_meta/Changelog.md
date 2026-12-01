@@ -55,6 +55,14 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 검증: 빌드 경고 0/오류 0, 전체 스위트 **414/414**, `Chat.IPC --uds-selftest` 3/3. 샌드박스·샌드박스 self-test·8개 패키지 버전(3.3.1 → **3.4.0**)·README·스킬 3종(TCP·Shared·IPC.Stream)을 같은 회차에 동기화했다. 버전 판단: 새 공개 멤버(`AllowAnyLocalUser`) + `init` 전용 전환(대입하던 소스가 컴파일 실패) + Windows UDS 동작 변경이므로 패치가 아니라 마이너.
 
 
+## 2026-12-01 — 압축(3.1.0)이 실제 소켓 위에서 검증된 적이 없었다
+
+`CompressionEnabled`·`CompressionThresholdBytes`·`MaxDecompressedFrameBytes`는 3.1.0 공개 기능이고 와이어 프레임 플래그(길이 접두사 최상위 비트)를 바꾸는데, 테스트는 전부 `FakeByteChannel` 유닛 수준이었다. 즉 "프레임 플래그 → 압축 → 전송 → 해제 → 역직렬화"가 **한 연결에서 함께** 도는지는 아무도 실행해 보지 않았다.
+
+`Sandbox/Chat.TCP --compression-selftest`를 추가했다: 양쪽 파이프라인에 압축을 켜고 256KB 반복 텍스트를 보내 (a) 수신 텍스트가 바이트 단위로 동일한지, (b) `communication.compression.sent`/`received`가 각각 1 이상인지(압축이 실제로 돌았는지), (c) `payload.bytes_sent`가 절반 아래이고 `compression.bytes_saved`가 절반 위인지(전선이 실제로 줄었는지)를 확인한다. 실측: 262,144바이트 → 전선 121바이트, saved 262,066.
+
+검증: 로컬 3회 exit 0. 탐지력 — 클라이언트 파이프라인만 압축을 끄는 변이에서 `compression did not run — compressedSent=0, compressedReceived=0` + **exit 1**, 원복 후 exit 0. CI(`ci.yml`·`nuget-publish.yml` verify)에 `Compression selftest (TCP)` 스텝, `README.md` 샌드박스 표, `Document/03-Reference/Configuration.md` 압축 절에 실행 명령을 추가했다.
+
 ## 2026-12-01 — 새 공개 옵션에 결정 기록(ADR)이 없었다
 
 `ConnectionAttemptsPerSecond`를 추가하면서 형제 축(수신 레이트 리밋·서킷 브레이커, ADR 0018)과 달리 **결정 기록을 남기지 않았다**. 옵트인 기본값·슬롯 예약 전 거절·주소별 버킷·추적 주소 4096 상한 같은 판단이 Changelog 한 줄과 코드 주석에만 흩어져 있었다.
