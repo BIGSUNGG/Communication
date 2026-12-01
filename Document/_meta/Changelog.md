@@ -63,6 +63,14 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 검증: 로컬 3회 exit 0. 탐지력 — 클라이언트 파이프라인만 압축을 끄는 변이에서 `compression did not run — compressedSent=0, compressedReceived=0` + **exit 1**, 원복 후 exit 0. CI(`ci.yml`·`nuget-publish.yml` verify)에 `Compression selftest (TCP)` 스텝, `README.md` 샌드박스 표, `Document/03-Reference/Configuration.md` 압축 절에 실행 명령을 추가했다.
 
+## 2026-12-01 — 주소별 시도 레이트 표가 공유 버킷으로 새 피어를 전부 막을 수 있었다
+
+`AttemptRateGate`(어제 추가한 `ConnectionAttemptsPerSecond`)는 주소 표를 4096개로 묶고 넘치면 **공유 버킷 하나**로 보냈다. 그런데 공유 버킷도 같은 rate로 소모되므로, 스푸핑한 4096개 출발지가 표를 채운 뒤 공유 버킷을 계속 쓰면 **그 뒤에 오는 새 주소 전부**가 거절된다 — 표 상한이 단일 병목으로 바뀌는 가용성 결함이다(공격자는 UDP 출발지를 위조할 수 있다).
+
+수정: 표가 차면 **토큰이 가득 찬 유휴 항목을 먼저 제거**(`TryEvictIdle`)하고, 유휴 항목이 하나도 없을 때만 공유 버킷을 쓴다. 유휴 항목은 토큰이 이미 최대라 제거가 무손실이다.
+
+검증: 신규 `AttemptRateGateTests.IdleAddresses_AreEvicted_SoTheSharedBucketCannotChokeEveryNewPeer`(가짜 시계 — 4096개 채움 → 1초 침묵으로 전부 리필 → 공격자가 공유 버킷 4토큰 소진 → 새 피어가 **자기 버킷**을 받아 수락). 탐지력: `!TryEvictIdle(now)` 호출을 빼는 변이에서 이 테스트가 `Assert.True() Failure`(line 121)로 실패, 원복 후 통과. 기존 `DistinctAddressFlood_KeepsTheTableBounded_AndStillRefuses`(유휴 없음)는 그대로 통과. 전체 431/431. `Document/04-Guides/Security.md:71`·ADR 0020 결정 5와 트레이드오프 절에 규칙과 보정 이유를 남겼다.
+
 ## 2026-12-01 — 압축 폭탄 경로가 실소켓에서 검증된 적이 없었다
 
 `MaxDecompressedFrameBytes`는 해제 폭탄을 막는 **보안 상한**인데(초과 시 부분 결과를 버리고 `reason=decompression_bomb` + `DisconnectReason.Error` 단절, fail-closed), 이 판정이 실제 전선에서 온 압축 프레임에 대해 도는지는 확인된 적이 없었다 — 유닛 테스트는 `FakeByteChannel`로 프레임을 직접 밀어 넣는다.

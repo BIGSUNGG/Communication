@@ -94,4 +94,31 @@ public class AttemptRateGateTests
         Assert.False(gate.TryAcquire(secondOverflow));
         Assert.Equal(AttemptRateGate.MaxTrackedAddresses, gate.TrackedAddresses);
     }
+
+    [Fact]
+    public void IdleAddresses_AreEvicted_SoTheSharedBucketCannotChokeEveryNewPeer()
+    {
+        FakeClock clock = new();
+        AttemptRateGate gate = new(attemptsPerSecond: 4, clock.Timestamp);
+
+        for (int i = 0; i < AttemptRateGate.MaxTrackedAddresses; i++)
+        {
+            Assert.True(gate.TryAcquire(new IPAddress(new byte[] { 10, (byte)(i >> 16), (byte)(i >> 8), (byte)i })));
+        }
+
+        // Silence refills every tracked bucket: none of them holds state worth keeping.
+        clock.AdvanceSeconds(1);
+
+        // An attacker with fresh source addresses spends the shared overflow bucket...
+        for (int i = 0; i < 4; i++)
+        {
+            Assert.True(gate.TryAcquire(new IPAddress(new byte[] { 11, 0, 0, (byte)(i + 1) })));
+        }
+
+        // ...and a peer that appears now must still get a bucket of its own. Without eviction it would
+        // land in the drained shared bucket and be refused, so 4096 spoofed sources would silence every
+        // new address for as long as the attacker keeps spending.
+        Assert.True(gate.TryAcquire(new IPAddress(new byte[] { 12, 0, 0, 1 })));
+        Assert.True(gate.TrackedAddresses <= AttemptRateGate.MaxTrackedAddresses);
+    }
 }

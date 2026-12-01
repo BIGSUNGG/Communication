@@ -51,7 +51,7 @@ internal sealed class AttemptRateGate
         {
             bucket = existing;
         }
-        else if (_buckets.Count >= MaxTrackedAddresses)
+        else if (_buckets.Count >= MaxTrackedAddresses && !TryEvictIdle(now))
         {
             bucket = _overflow; // bounded table: a source-address flood cannot grow memory
         }
@@ -77,6 +77,33 @@ internal sealed class AttemptRateGate
             bucket.Tokens -= 1;
             return true;
         }
+    }
+
+    /// <summary>
+    /// Drops one fully refilled bucket so a new address can have its own. A refilled bucket carries no
+    /// information (its tokens are at capacity), so evicting it is lossless — and it keeps 4096 idle or
+    /// spoofed addresses from forcing every later peer into the drained shared overflow bucket.
+    /// </summary>
+    private bool TryEvictIdle(long now)
+    {
+        foreach (KeyValuePair<IPAddress, Bucket> entry in _buckets)
+        {
+            Bucket candidate = entry.Value;
+            lock (candidate)
+            {
+                double elapsed = now - candidate.LastTimestamp;
+                double tokens = elapsed > 0
+                    ? Math.Min(_capacity, candidate.Tokens + elapsed * _refillPerTick)
+                    : candidate.Tokens;
+                if (tokens >= _capacity)
+                {
+                    _buckets.TryRemove(entry.Key, out _);
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private sealed class Bucket
