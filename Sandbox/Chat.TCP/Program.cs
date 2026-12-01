@@ -532,8 +532,10 @@ static async Task<int> RunCompressionSelfTestAsync()
         return 1;
     }
 
+    ConcurrentQueue<DisconnectReason> bombClientDisconnects = new();
     using (TcpSession bombClient = new(bombConnector.Channel!, new JsonChatConverter(), s => new SelfTestHandler(s, bombReceived), CompressionOptions()))
     {
+        bombClient.Disconnected += (_, e) => bombClientDisconnects.Enqueue(e.Reason);
         try
         {
             await bombClient.SendAndFlushAsync(new ChatMessage { Sender = "compression-selftest", Text = payload });
@@ -548,12 +550,26 @@ static async Task<int> RunCompressionSelfTestAsync()
         {
             await Task.Delay(10);
         }
-    }
 
-    if (Interlocked.Read(ref droppedBomb) == 0)
-    {
-        Console.Error.WriteLine("compression-selftest: a frame over MaxDecompressedFrameBytes was not refused as a bomb");
-        return 1;
+        if (Interlocked.Read(ref droppedBomb) == 0)
+        {
+            Console.Error.WriteLine("compression-selftest: a frame over MaxDecompressedFrameBytes was not refused as a bomb");
+            return 1;
+        }
+
+        // The peer must learn about the refusal: a fail-closed close that leaves the sender hanging is
+        // not fail-closed from the peer's point of view.
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (bombClientDisconnects.IsEmpty && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        if (bombClientDisconnects.IsEmpty)
+        {
+            Console.Error.WriteLine("compression-selftest: the fail-closed close did not reach the peer");
+            return 1;
+        }
     }
 
     if (!bombReceived.IsEmpty)
@@ -581,7 +597,8 @@ static async Task<int> RunCompressionSelfTestAsync()
 
     Console.WriteLine(
         $"compression-selftest OK — {payloadSize} bytes round-tripped through compression (sent {roundTripSent}, saved {roundTripSaved}, compressed={roundTripCompressed}, decompressed={roundTripDecompressed})");
-    Console.WriteLine("compression-selftest OK — an over-limit frame was refused as a bomb (decompression_bomb) and never reached the application");
+    Console.WriteLine(
+        $"compression-selftest OK — an over-limit frame was refused as a bomb (decompression_bomb, peer saw {bombClientDisconnects.FirstOrDefault()}) and never reached the application");
     return 0;
 }
 

@@ -77,7 +77,7 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 `Sandbox/Chat.TCP --compression-selftest`의 두 번째 단계로 넣었다: 상한을 8KB로 낮춘 서버에 256KB 프레임을 보내 (a) `communication.messages.dropped{reason=decompression_bomb}`가 1 이상 오르고 (b) 그 프레임이 애플리케이션 핸들러에 **한 건도** 도달하지 않는지 확인한다. 실패 시 exit 1.
 
-검증: 로컬 3회 exit 0(왕복 단계 121바이트·saved 262,066, 폭탄 단계 거절 확인). 탐지력 — 서버 상한을 기본값(4MB)으로 올리는 변이에서 `a frame over MaxDecompressedFrameBytes was not refused as a bomb` + **exit 1**, 원복 exit 0. `Configuration.md` 압축 절의 실행 명령 설명과 샌드박스 헤더 주석을 함께 갱신했다.
+검증: 로컬 3회 exit 0(왕복 단계 121바이트·saved 262,066, 폭탄 단계 거절 확인). 폭탄 단계는 **보낸 쪽이 끊김을 관측하는지**까지 본다(실측 사유 `Remote` — 상대는 사유를 받지 못하고 원격 종료만 본다). 그 대기가 없으면 '앱에 전달되지 않음'만으로는 연결이 그대로 살아 있는 경우를 놓친다. 탐지력 — 서버 상한을 기본값(4MB)으로 올리는 변이에서 `a frame over MaxDecompressedFrameBytes was not refused as a bomb` + **exit 1**, 원복 exit 0. `Configuration.md` 압축 절의 실행 명령 설명과 샌드박스 헤더 주석을 함께 갱신했다.
 
 ## 2026-12-01 — 새 공개 옵션에 결정 기록(ADR)이 없었다
 
