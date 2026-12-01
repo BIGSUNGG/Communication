@@ -137,4 +137,42 @@ public class RudpPerIpCapTests
             done.Dispose();
         }
     }
+
+    [Fact]
+    public async Task AttemptRate_AdmitsAgainAfterTheWindowElapses()
+    {
+        // One token per second, so the burst is a single attempt: the bucket is empty right after the
+        // first connect and holds a whole token again once a second has passed. The window is the
+        // contract the unit test drives with a fake clock; here it runs on the real clock, where the
+        // only timing assumption is that Task.Delay never returns early.
+        using RudpListener listener = new(IPAddress.Loopback, 0);
+        ConcurrentQueue<Communication.Shared.Channels.IMessageChannel> accepted = new();
+        listener.Accepted += accepted.Enqueue;
+        listener.Start(new RudpTransportOptions
+        {
+            AllowInsecurePlaintextDefaults = true,
+            ConnectionAttemptsPerSecond = 1,
+        });
+        int port = listener.LocalPort;
+
+        RudpConnector first = new();
+        Assert.True(await first.ConnectAsync(Loopback, port, PlainOptions()));
+        await WaitUntilAsync(() => accepted.Count == 1, 5000);
+
+        await Task.Delay(1200);
+
+        RudpConnector second = new();
+        Assert.True(
+            await second.ConnectAsync(Loopback, port, PlainOptions()),
+            "a token must have refilled once the one-second window elapsed, so the attempt is admitted");
+        await WaitUntilAsync(() => accepted.Count == 2, 5000);
+        Assert.Equal(2, accepted.Count);
+
+        first.Channel?.Dispose();
+        second.Channel?.Dispose();
+        while (accepted.TryDequeue(out Communication.Shared.Channels.IMessageChannel? done))
+        {
+            done.Dispose();
+        }
+    }
 }
