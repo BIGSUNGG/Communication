@@ -10,6 +10,10 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — CI 잡에 `timeout-minutes: 20` 추가
+
+`.github/workflows/ci.yml`의 `build-test`(ubuntu·windows 두 레그)와 `.github/workflows/nuget-publish.yml`의 `verify` 잡에 `timeout-minutes: 20`을 걸었다. 이 두 잡은 전체 스위트와 소켓을 여는 셀프테스트 5종을 돌리는데, 상한이 없으면 멈춘 소켓 테스트가 GitHub 기본값(360분)까지 러너를 잡는다. 로컬 전체 스위트가 약 1분이고 셀프테스트까지 몇 초이므로 20분은 정지 감지용 여유이고, 정상 실행 시간을 제약하지 않는다. YAML 파싱으로 두 잡의 스텝 수(각 10개)가 그대로임을 확인했다.
+
 ## 2026-12-01 — 트러블슈팅 가이드에 `connect.rejected` 사유 9종 표 추가
 
 `Document/04-Guides/Troubleshooting.md`의 §3은 "대량 거절" 한 줄에 사유 5개만 나열해, 모니터링에 뜨는 나머지 4개(`dtls_handshake`·`key_mismatch`·`not_server`·`peer_credentials`)를 설명하지 못했다. 코드의 `RecordConnectRejected` 호출을 전수 확인해 9종 표(사유·발생 조건·코드 위치·운영자 조치)를 §3.1로 추가했다. 거절 **순서**도 함께 적었다 — `not_server`(진입 즉시) → `rate_limited_per_ip`(주소 예약 전) → `max_connections`/`max_connections_per_ip`(예약·슬롯 계상 직후, 즉시 반환) → `key_mismatch`(`AcceptIfKey` 실패 후 예약·슬롯 반환), TLS에서만 나오는 `handshake_limit`·`dtls_handshake`는 수락된 피어를 폐기한다. §3 표의 해당 셀은 새 표를 가리키게 바꿨다.

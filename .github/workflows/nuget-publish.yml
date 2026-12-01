@@ -14,6 +14,8 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    # Same suite and selftests as CI — bound a hung socket test instead of burning the runner.
+    timeout-minutes: 20
     steps:
       - name: Checkout
         # actions/checkout v6.1.0
