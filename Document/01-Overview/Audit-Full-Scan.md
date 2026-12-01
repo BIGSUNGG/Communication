@@ -3,7 +3,7 @@ project: DS_Communication
 type: overview
 status: stable
 tags: [audit, full-scan, status]
-updated: 2026-09-13
+updated: 2026-12-01
 ---
 
 # Audit — 5개 영역 전수 스캔 (2026-09-09, 루프 사이클 13 시점)
@@ -19,8 +19,8 @@ updated: 2026-09-13
 
 잔여(문서화 완료·미조치 사유 명시):
 
-- **RUDP 기본 평문(DTLS 미설정시)** — 2.5.0으로 옵션 DTLS 1.2 기밀성이 들어왔다([[../05-Decisions/0009-rudp-tls-dtls|ADR 0009]]) — 이 항목의 "실 해결(DTLS급)은 범위 밖" 주장은 해소. 미설정 운용시에는 여전히 평문이므로 완화 유지: `Tls` 옵션 또는 TCP TLS/VPN([[../04-Guides/Security|Security]] ✅행).
-- **인증·권한·메시지 레벨 속도 제한** — 설계상 앱 책임(ADR 0006), 체크리스트 고지.
+- **RUDP 기본 평문(DTLS 미설정시)** — 2.5.0으로 옵션 DTLS 1.2 기밀성이 들어왔다([ADR 0009](../05-Decisions/0009-rudp-tls-dtls.md)) — 이 항목의 "실 해결(DTLS급)은 범위 밖" 주장은 해소. 미설정 운용시에는 여전히 평문이므로 완화 유지: `Tls` 옵션 또는 TCP TLS/VPN([Security](../04-Guides/Security.md) ✅행).
+- **인증·권한·메시지 레벨 속도 제한** — 설계상 앱 책임(ADR 0006), 체크리스트 고지. **2026-12-01 정정**: 연결 **시도** 레이트는 전송 계층이 옵트인으로 담당한다 — `RudpTransportOptions.ConnectionAttemptsPerSecond`(주소별 토큰 버킷, 슬롯 예약 전 거절, 기본 `null`=무제한) — [ADR 0020](../05-Decisions/0020-connection-attempt-rate-limit.md). 인증·메시지 레벨 제한은 여전히 앱 책임.
 
 ### 2. 데이터 유실·정확성 — 알려진 잔여 없음
 
@@ -37,11 +37,11 @@ updated: 2026-09-13
 
 ### 4. 코드 구조 — 처리됨
 
-완료: TCP·RUDP 3분할, LiteNetLib 타입 공개면 은닉, 송신 경로 검증·격리 통합(2.3.0). `MessagePipeline`이 최대 클래스(~600줄)나 응집적 — 추가 분할은 회귀 위험 > 이득(동작 보존 원칙상 보류).
+완료: TCP·RUDP 3분할, LiteNetLib 타입 공개면 은닉, 송신 경로 검증·격리 통합(2.3.0). **2026-12-01 정정**: `MessagePipeline`이 최대 클래스로 **1,760줄**(`Source/Communication.Shared/Messages/MessagePipeline.cs`, 다음이 `RudpNetHost.cs` 818줄·`TcpListener.cs` 679줄) — 스캔 당시 "~600줄"은 낡은 수치다. 3.1~3.3의 압축·스트리밍·레이트리밋이 이 클래스에 얹히며 커졌고, 여전히 응집적이지만 추가 분할은 회귀 위험 > 이득으로 보류한다(동작 보존 원칙).
 
 ### 5. 기능 — 의무 절차 완료
 
-[[Proposals-Upstream]] P1~P4 기록(DS_RPC 인계). 보류: TCP_IOCP(2026-09-08 사용자 결정 — 니즈·벤치마크 근거 시 재검토), IPC 전송(로드맵 이후).
+[Proposals-Upstream](Proposals-Upstream.md) P1~P4 기록(DS_RPC 인계). 보류: TCP_IOCP(2026-09-08 사용자 결정 — 니즈·벤치마크 근거 시 재검토). **2026-12-01 정정**: "IPC 전송(로드맵 이후)"은 더 이상 보류가 아니다 — 3.0.0에서 Named Pipe(`Source/Communication.IPC.Stream/IpcListener.cs:33`)와 Unix 도메인 소켓(`UdsListener.cs:45`)이 구현됐고([ADR 0013](../05-Decisions/0013-ipc-stream-named-pipe.md)·[ADR 0015](../05-Decisions/0015-uds-transport-and-mtls-rotation.md)), CI가 `--selftest`·`--uds-selftest`로 실행 검증한다.
 
 ### 기타
 
@@ -51,7 +51,7 @@ updated: 2026-09-13
 
 1. RUDP 평문(기본값 — DTLS 옵션 존재, 미설정 운용시 완화 문서화).
 2. 성능 주장의 정량 근거 부재(벤치마크 없음).
-3. 검증 파이프라인의 오래된 결과 재생([[../00-AI/PENDING|PENDING]] — 명시 실행만 신뢰 기준).
+3. 검증 파이프라인의 오래된 결과 재생([PENDING](../00-AI/PENDING.md) — 명시 실행만 신뢰 기준).
 4. 실서비스 소크(soak) 부분 완화 — 자동 청urn 소크(폭풍·RST/FIN 혼합·포트 재사용 — TCP는 TIME_WAIT 잔존 시 한도 내 재시기)는 스위트 내장(2026-09-09), 24시간+ 실트래픽 소크는 여전히 미수행.
 
 ## 결론

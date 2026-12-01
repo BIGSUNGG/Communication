@@ -10,6 +10,10 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — Audit-Full-Scan 3건 정정(낡은 스캔 수치)
+
+`Document/01-Overview/Audit-Full-Scan.md`는 2026-09-09 스캔 기준이라 세 곳이 현재 코드와 어긋났다. ①`MessagePipeline`을 "최대 클래스(~600줄)"로 적었으나 실제 **1,760줄**(`Source/Communication.Shared/Messages/MessagePipeline.cs`) — 다음이 `RudpNetHost.cs` 818줄. ②"인증·권한·메시지 레벨 속도 제한은 앱 책임"에 연결 **시도** 레이트는 전송 계층 옵트인(`RudpTransportOptions.ConnectionAttemptsPerSecond`, ADR 0020)이 담당한다는 정정 추가. ③"IPC 전송(로드맵 이후) 보류"는 3.0.0에서 이미 구현(`Source/Communication.IPC.Stream/IpcListener.cs:33`, `UdsListener.cs:45`, ADR 0013·0015, CI `--selftest`/`--uds-selftest`). 항목은 지우지 않고 정정 표시로 남겼다.
+
 ## 2026-12-01 — PENDING ③(프레이머 경계 CTS) 전제 소멸 기록
 
 `Document/00-AI/PENDING.md` ③은 "프레임이 읽기 경계를 넘을 때마다 linked CTS+타이머를 할당한다"는 전제로 보류돼 있었으나, 재사용 설계(R30)가 이미 구현돼 있어 전제가 성립하지 않는다(`Source/Communication.Shared/Framing/LengthPrefixFrameReader.cs:77-80`, `:274-296`, 재무장은 마감 종류가 바뀔 때만 `:215`). 일회용 프로브(2,000프레임·프레임당 읽기 68회) 실측: 기본 597.0 B/프레임, `FrameTimeout=5s` 578.4 B/프레임 — 마감 장치가 프레임당 할당을 늘리지 않는다. 항목은 지우지 않고 "전제 소멸(2026-12-01 실측)"로 정정하고, 왜 낡았는지와 남은 비용(페이로드·디코더 경로 ~600 B/프레임)을 함께 남겼다.
