@@ -63,6 +63,14 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 검증: 로컬 3회 exit 0. 탐지력 — 클라이언트 파이프라인만 압축을 끄는 변이에서 `compression did not run — compressedSent=0, compressedReceived=0` + **exit 1**, 원복 후 exit 0. CI(`ci.yml`·`nuget-publish.yml` verify)에 `Compression selftest (TCP)` 스텝, `README.md` 샌드박스 표, `Document/03-Reference/Configuration.md` 압축 절에 실행 명령을 추가했다.
 
+## 2026-12-01 — 압축 폭탄 경로가 실소켓에서 검증된 적이 없었다
+
+`MaxDecompressedFrameBytes`는 해제 폭탄을 막는 **보안 상한**인데(초과 시 부분 결과를 버리고 `reason=decompression_bomb` + `DisconnectReason.Error` 단절, fail-closed), 이 판정이 실제 전선에서 온 압축 프레임에 대해 도는지는 확인된 적이 없었다 — 유닛 테스트는 `FakeByteChannel`로 프레임을 직접 밀어 넣는다.
+
+`Sandbox/Chat.TCP --compression-selftest`의 두 번째 단계로 넣었다: 상한을 8KB로 낮춘 서버에 256KB 프레임을 보내 (a) `communication.messages.dropped{reason=decompression_bomb}`가 1 이상 오르고 (b) 그 프레임이 애플리케이션 핸들러에 **한 건도** 도달하지 않는지 확인한다. 실패 시 exit 1.
+
+검증: 로컬 3회 exit 0(왕복 단계 121바이트·saved 262,066, 폭탄 단계 거절 확인). 탐지력 — 서버 상한을 기본값(4MB)으로 올리는 변이에서 `a frame over MaxDecompressedFrameBytes was not refused as a bomb` + **exit 1**, 원복 exit 0. `Configuration.md` 압축 절의 실행 명령 설명과 샌드박스 헤더 주석을 함께 갱신했다.
+
 ## 2026-12-01 — 새 공개 옵션에 결정 기록(ADR)이 없었다
 
 `ConnectionAttemptsPerSecond`를 추가하면서 형제 축(수신 레이트 리밋·서킷 브레이커, ADR 0018)과 달리 **결정 기록을 남기지 않았다**. 옵트인 기본값·슬롯 예약 전 거절·주소별 버킷·추적 주소 4096 상한 같은 판단이 Changelog 한 줄과 코드 주석에만 흩어져 있었다.

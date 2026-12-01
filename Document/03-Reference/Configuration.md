@@ -66,7 +66,7 @@ updated: 2026-11-30
 | `CompressionThresholdBytes` | `512` | 아니오(압축 off면 미사용) | 미만은 압축 시도 안 함(CPU·바이트 손해 0) |
 | `MaxDecompressedFrameBytes` | `4MB` | 아니오(압축 off면 미사용) | 해제 폭탄 한도(실제 해제 바이트 수 기준), 초과 시 `Error` 단절 |
 
-**실행 가능한 검증** — `dotnet run --project Sandbox/Chat.TCP -c Release -- --compression-selftest`가 실제 TCP 소켓 위에서 256KB 반복 텍스트를 압축해 보내고(계측 `compression.sent`·`bytes_saved`), 수신 측이 바이트 단위로 같은 텍스트를 받았는지(`compression.received`)와 전선 바이트가 절반 아래로 줄었는지 확인한다. 유닛 테스트는 가짜 채널이라 이 경로(프레임 플래그·해제·계측)를 함께 돌리지 못한다.
+**실행 가능한 검증** — `dotnet run --project Sandbox/Chat.TCP -c Release -- --compression-selftest`가 실제 TCP 소켓 위에서 256KB 반복 텍스트를 압축해 보내고(계측 `compression.sent`·`bytes_saved`), 수신 측이 바이트 단위로 같은 텍스트를 받았는지(`compression.received`)와 전선 바이트가 절반 아래로 줄었는지 확인한다. 유닛 테스트는 가짜 채널이라 이 경로(프레임 플래그·해제·계측)를 함께 돌리지 못한다. 같은 실행의 두 번째 단계는 해제 폭탄 경로다 — 상한을 8KB로 낮춘 서버가 256KB 프레임을 받으면 `communication.messages.dropped{reason=decompression_bomb}`가 오르고, 그 프레임은 애플리케이션에 **한 건도 전달되지 않으며** 연결이 끊긴다(fail-closed).
 
 **호환성 계약** — (1) 압축은 **양쪽 다 켜야** 한다: 압축 프레임은 길이 접두사 최상위 비트로 표시되므로, 압축을 끈 피어는 그 프레임을 `compression_unexpected`로 거부하고 `Error` 단절한다(조용한 쓰레기 데이터 없음). (2) `SendOptions.Priority`는 **기본 1단계에서 0이 아니면 거부**된다 — 우선순위를 쓰려면 `PriorityLevels`도 같이 올린다. (3) 범주·총 바이트 예산을 켜면 직렬화 스레드가 호출자 쪽으로 올라온다(`MaxPendingBytes`와 동일한 비용).
 

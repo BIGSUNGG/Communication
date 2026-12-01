@@ -18,7 +18,7 @@ using Sandbox.Chat;
 //   Chat.TCP --selftest             — 프로세스 내 서버+클라이언트 자동 검증, 성공 시 exit 0
 //   Chat.TCP --tls-selftest         — 같은 검증을 TLS로(자기서명 인증서 핀닝), 성공 시 exit 0
 //   Chat.TCP --stream-selftest      — 스트리밍(ADR 0017) 왕복 검증: 라우트 열기·청킹·하프클로즈·에코, 성공 시 exit 0
-//   Chat.TCP --compression-selftest — 압축(3.1.0) 왕복 검증: 실제 소켓에서 압축·해제·무결성·전선 바이트 감소, 성공 시 exit 0
+//   Chat.TCP --compression-selftest — 압축(3.1.0) 검증: 실제 소켓에서 왕복(압축·해제·무결성·전선 바이트 감소)과 해제 폭탄 거절(fail-closed), 성공 시 exit 0
 
 if (args.Length > 0 && args[0] == "--selftest")
 {
@@ -395,16 +395,18 @@ static async Task<int> RunCompressionSelfTestAsync()
     long bytesSaved = 0;
     long compressedSent = 0;
     long compressedReceived = 0;
+    long droppedBomb = 0;
     using MeterListener meter = new();
     meter.InstrumentPublished = (instrument, listener) =>
     {
         if (instrument.Name is "communication.payload.bytes_sent" or "communication.compression.bytes_saved"
-            or "communication.compression.sent" or "communication.compression.received")
+            or "communication.compression.sent" or "communication.compression.received"
+            or "communication.messages.dropped")
         {
             listener.EnableMeasurementEvents(instrument);
         }
     };
-    meter.SetMeasurementEventCallback<long>((instrument, value, _, _) =>
+    meter.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
     {
         switch (instrument.Name)
         {
@@ -419,6 +421,16 @@ static async Task<int> RunCompressionSelfTestAsync()
                 break;
             case "communication.compression.received":
                 Interlocked.Add(ref compressedReceived, value);
+                break;
+            case "communication.messages.dropped":
+                foreach (KeyValuePair<string, object?> tag in tags)
+                {
+                    if (tag.Key == "reason" && tag.Value as string == "decompression_bomb")
+                    {
+                        Interlocked.Add(ref droppedBomb, value);
+                    }
+                }
+
                 break;
         }
     });
@@ -486,6 +498,78 @@ static async Task<int> RunCompressionSelfTestAsync()
         return 1;
     }
 
+    long roundTripSent = bytesSent;
+    long roundTripSaved = bytesSaved;
+    long roundTripCompressed = compressedSent;
+    long roundTripDecompressed = compressedReceived;
+
+    // 해제 폭탄은 fail-closed: 상한(8KB)을 넘긴 프레임은 부분 처리 없이 버려지고 연결이 끊긴다.
+    // 유닛 테스트는 가짜 채널이라 "전선에서 온 프레임"이 이 경로를 타는지는 확인하지 못한다.
+    ConcurrentQueue<string> bombReceived = new();
+    List<TcpSession> bombSessions = new();
+    using TcpListener bombListener = new(System.Net.IPAddress.Loopback, 0);
+    bombListener.Accepted += channel =>
+    {
+        TcpSession session = new(channel, new JsonChatConverter(), s => new SelfTestHandler(s, bombReceived),
+            new MessageQueueOptions
+            {
+                CompressionEnabled = true,
+                CompressionThresholdBytes = 512,
+                MaxDecompressedFrameBytes = 8 * 1024,
+            });
+        lock (bombSessions)
+        {
+            bombSessions.Add(session);
+        }
+    };
+    bombListener.Start();
+    int bombPort = ((System.Net.IPEndPoint)bombListener.LocalEndpoint!).Port;
+
+    TcpConnector bombConnector = new();
+    if (!await bombConnector.ConnectAsync("127.0.0.1", bombPort))
+    {
+        Console.Error.WriteLine("compression-selftest: bomb-phase connect failed");
+        return 1;
+    }
+
+    using (TcpSession bombClient = new(bombConnector.Channel!, new JsonChatConverter(), s => new SelfTestHandler(s, bombReceived), CompressionOptions()))
+    {
+        try
+        {
+            await bombClient.SendAndFlushAsync(new ChatMessage { Sender = "compression-selftest", Text = payload });
+        }
+        catch (Exception)
+        {
+            // 서버가 폭탄 프레임에서 끊는 것이 기대 동작이므로 전송 실패는 정상이다.
+        }
+
+        deadline = DateTime.UtcNow.AddSeconds(20);
+        while (Interlocked.Read(ref droppedBomb) == 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+    }
+
+    if (Interlocked.Read(ref droppedBomb) == 0)
+    {
+        Console.Error.WriteLine("compression-selftest: a frame over MaxDecompressedFrameBytes was not refused as a bomb");
+        return 1;
+    }
+
+    if (!bombReceived.IsEmpty)
+    {
+        Console.Error.WriteLine($"compression-selftest: the over-limit frame reached the application ({bombReceived.Count} message(s))");
+        return 1;
+    }
+
+    lock (bombSessions)
+    {
+        foreach (TcpSession session in bombSessions)
+        {
+            session.Dispose();
+        }
+    }
+
     clientSession.Disconnect();
     lock (serverSessions)
     {
@@ -496,7 +580,8 @@ static async Task<int> RunCompressionSelfTestAsync()
     }
 
     Console.WriteLine(
-        $"compression-selftest OK — {payloadSize} bytes round-tripped through compression (sent {bytesSent}, saved {bytesSaved}, compressed={compressedSent}, decompressed={compressedReceived})");
+        $"compression-selftest OK — {payloadSize} bytes round-tripped through compression (sent {roundTripSent}, saved {roundTripSaved}, compressed={roundTripCompressed}, decompressed={roundTripDecompressed})");
+    Console.WriteLine("compression-selftest OK — an over-limit frame was refused as a bomb (decompression_bomb) and never reached the application");
     return 0;
 }
 
