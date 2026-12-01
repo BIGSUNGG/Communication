@@ -126,7 +126,7 @@ long PendingBytes { get; }
 
 event EventHandler<DisconnectedEventArgs> Disconnected; // 세션당 1회 + 늦은 구독 즉시 재생(구독당 1회)
 // DisconnectedEventArgs.Reason: DisconnectReason { Local, Remote, Error, Timeout, FlowControl, RateLimit }
-// DisconnectedEventArgs.Exception? (Error·FlowControl·TCP 경로 Timeout일 때; RUDP 전송 기원 FlowControl은 상한 값을 담은 예외)
+// DisconnectedEventArgs.Exception? (Error·FlowControl·TCP 경로 Timeout·RateLimit(Disconnect 정책)일 때; RUDP 전송 기원 FlowControl은 상한 값을 담은 예외 / Local·Remote는 null)
 // 구독자 예외는 격리된다 — 던진 핸들러는 Trace로 남고 나머지 구독자는 그대로 호출되며, teardown(스트림 실패·수신 루프 종료)은 반드시 진행된다(2026-12-01, COM-ARCH-014)
 ```
 

@@ -179,6 +179,20 @@ ADR 0017 스트리밍은 `StreamMultiplexer` 유닛 테스트(FakeByteChannel)�
 
 ## 2026-12-01
 
+### 문서 — `DisconnectedEventArgs.Exception` 계약 정정 (RateLimit 누락)
+
+`Exception`이 언제 채워지는지가 패키지에 실리는 XML 주석
+(`Source/Communication.Shared/Connection/DisconnectedEventArgs.cs`)과
+`Document/03-Reference/Public-API.md:129`에서 **`RateLimit`을 빠뜨리고** 있었다.
+"그 밖에는 null"이라고 적혀 있어, `ReceiveLimitPolicy.Disconnect`로 끊긴 세션에서 예외를 읽으면
+문서와 다르게 동작한다고 오해할 수 있었다.
+
+- 실측 근거: `RateLimit`을 만드는 네 지점(`MessagePipeline.cs:759,805,827,1050`)이 모두
+  `InvalidOperationException`을 함께 넘기고, `Local`/`Remote`는 `null`(`Session.cs:161,210`, `:708`)이다.
+- 정정: XML 주석과 Public-API 줄을 **비-null 사유(Error·TCP 경로 Timeout·FlowControl·RateLimit)** /
+  **null 사유(Local·Remote)** 로 명시. 빌드 후 생성된 `Communication.Shared.xml`에 새 문구가 들어간 것을 확인
+  (NuGet 패키지 IntelliSense에 그대로 실린다). 코드 동작 변화 없음.
+
 ### 운영 — 트러블슈팅 가이드 신설 (`Document/04-Guides/Troubleshooting.md`)
 
 "세션이 왜 끊겼는지"를 운영자가 3분 안에 좁힐 수 있는 문서가 없었다. `DisconnectReason` 6종은
