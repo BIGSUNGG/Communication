@@ -10,6 +10,10 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — 주소별 연결 시도 레이트 상한 (3.4.3)
+
+`RudpTransportOptions.ConnectionAttemptsPerSecond`(기본 null = 무제한, 기존 동작)를 추가했다. 동시 연결 수 상한은 짧은 폭주로 슬롯을 점유·회수시키는 공격을 막지 못한다 — 시도 레이트 축이 그 앞에서 거절한다. 버킷 테이블은 4096 주소로 상한을 두고 초과 주소는 공용 버킷을 공유한다(비인증 출발지 주소로 메모리를 소진시키는 벡터 차단). 결정 기록: `Document/05-Decisions/0020-connection-attempt-rate-limit.md`.
+
 ## 2026-12-01 — 최종3 감사 3건: TLS Stop 경합의 평문 유출, 타이머 상한 미검증, 레이트 리밋 바이트 캐스트
 
 `C:/Projects/DS/.crew/audit/final3/COM/findings.md` 3건을 **3.4.2**로 반영했다. 새 공개 정적 속성 `MessageQueueOptions.MaxTimeoutLimit` 하나 외 시그니처 변경이 없고, 거부 조건만 늘어 패치다.

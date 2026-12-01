@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -17,6 +18,7 @@ using Sandbox.Chat;
 //   Chat.TCP --selftest             — 프로세스 내 서버+클라이언트 자동 검증, 성공 시 exit 0
 //   Chat.TCP --tls-selftest         — 같은 검증을 TLS로(자기서명 인증서 핀닝), 성공 시 exit 0
 //   Chat.TCP --stream-selftest      — 스트리밍(ADR 0017) 왕복 검증: 라우트 열기·청킹·하프클로즈·에코, 성공 시 exit 0
+//   Chat.TCP --compression-selftest — 압축(3.1.0) 왕복 검증: 실제 소켓에서 압축·해제·무결성·전선 바이트 감소, 성공 시 exit 0
 
 if (args.Length > 0 && args[0] == "--selftest")
 {
@@ -30,6 +32,10 @@ if (args.Length > 0 && args[0] == "--tls-selftest")
 if (args.Length > 0 && args[0] == "--stream-selftest")
 {
     return await RunStreamSelfTestAsync();
+}
+if (args.Length > 0 && args[0] == "--compression-selftest")
+{
+    return await RunCompressionSelfTestAsync();
 }
 
 int port = args.Length > 1 && int.TryParse(args[1], out int parsed) ? parsed : 32000;
@@ -374,6 +380,126 @@ static async Task RunClientAsync(int port, string name)
 }
 
 /// <summary>샘플용 메시지. 직렬화 포맷은 앱 책임(라이브러리 범위 밖).</summary>
+/// <summary>
+/// 압축(3.1.0 <c>MessageQueueOptions.CompressionEnabled</c>)을 실제 소켓 위에서 검증한다 — 유닛
+/// 테스트는 가짜 채널을 쓰므로, 프레임 플래그·해제 경로·계측이 전송과 함께 도는지는 여기서만 확인된다.
+/// 256KB 반복 텍스트를 보내 (a) 수신 측 텍스트가 바이트 단위로 같고 (b) 계측상 실제로 압축·해제됐고
+/// (c) 전선 바이트가 절반 아래로 줄었는지를 본다. 하나라도 어긋나면 exit 1.
+/// </summary>
+static async Task<int> RunCompressionSelfTestAsync()
+{
+    const int payloadSize = 256 * 1024;
+    string payload = new string('A', payloadSize);
+
+    long bytesSent = 0;
+    long bytesSaved = 0;
+    long compressedSent = 0;
+    long compressedReceived = 0;
+    using MeterListener meter = new();
+    meter.InstrumentPublished = (instrument, listener) =>
+    {
+        if (instrument.Name is "communication.payload.bytes_sent" or "communication.compression.bytes_saved"
+            or "communication.compression.sent" or "communication.compression.received")
+        {
+            listener.EnableMeasurementEvents(instrument);
+        }
+    };
+    meter.SetMeasurementEventCallback<long>((instrument, value, _, _) =>
+    {
+        switch (instrument.Name)
+        {
+            case "communication.payload.bytes_sent":
+                Interlocked.Add(ref bytesSent, value);
+                break;
+            case "communication.compression.bytes_saved":
+                Interlocked.Add(ref bytesSaved, value);
+                break;
+            case "communication.compression.sent":
+                Interlocked.Add(ref compressedSent, value);
+                break;
+            case "communication.compression.received":
+                Interlocked.Add(ref compressedReceived, value);
+                break;
+        }
+    });
+    meter.Start();
+
+    static MessageQueueOptions CompressionOptions()
+        => new() { CompressionEnabled = true, CompressionThresholdBytes = 512 };
+
+    ConcurrentQueue<string> received = new();
+    List<TcpSession> serverSessions = new();
+    using TcpListener listener = new(System.Net.IPAddress.Loopback, 0);
+    listener.Accepted += channel =>
+    {
+        TcpSession session = new(channel, new JsonChatConverter(), s => new SelfTestHandler(s, received), CompressionOptions());
+        lock (serverSessions)
+        {
+            serverSessions.Add(session);
+        }
+
+        Console.WriteLine($"compression-selftest: peer accepted ({listener.ActiveConnectionCount} active)");
+    };
+    listener.Start();
+    int serverPort = ((System.Net.IPEndPoint)listener.LocalEndpoint!).Port;
+
+    TcpConnector connector = new();
+    if (!await connector.ConnectAsync("127.0.0.1", serverPort))
+    {
+        Console.Error.WriteLine("compression-selftest: connect failed");
+        return 1;
+    }
+
+    using TcpSession clientSession = new(connector.Channel!, new JsonChatConverter(), s => new SelfTestHandler(s, received), CompressionOptions());
+    await clientSession.SendAndFlushAsync(new ChatMessage { Sender = "compression-selftest", Text = payload });
+
+    DateTime deadline = DateTime.UtcNow.AddSeconds(20);
+    while (received.Count == 0 && DateTime.UtcNow < deadline)
+    {
+        await Task.Delay(10);
+    }
+
+    if (received.Count == 0)
+    {
+        Console.Error.WriteLine("compression-selftest: the payload was not received");
+        return 1;
+    }
+
+    if (!received.TryDequeue(out string? echoed) || echoed.Length != payloadSize || echoed != payload)
+    {
+        Console.Error.WriteLine(
+            $"compression-selftest: payload mismatch — sent {payloadSize} bytes, got {(echoed is null ? "nothing" : echoed.Length.ToString())}, equal={echoed == payload}");
+        return 1;
+    }
+
+    if (compressedSent < 1 || compressedReceived < 1)
+    {
+        Console.Error.WriteLine(
+            $"compression-selftest: compression did not run — compressedSent={compressedSent}, compressedReceived={compressedReceived}");
+        return 1;
+    }
+
+    if (bytesSaved < payloadSize / 2 || bytesSent >= payloadSize / 2)
+    {
+        Console.Error.WriteLine(
+            $"compression-selftest: the wire did not shrink — payloadBytes={payloadSize}, bytesSent={bytesSent}, bytesSaved={bytesSaved}");
+        return 1;
+    }
+
+    clientSession.Disconnect();
+    lock (serverSessions)
+    {
+        foreach (TcpSession session in serverSessions)
+        {
+            session.Dispose();
+        }
+    }
+
+    Console.WriteLine(
+        $"compression-selftest OK — {payloadSize} bytes round-tripped through compression (sent {bytesSent}, saved {bytesSaved}, compressed={compressedSent}, decompressed={compressedReceived})");
+    return 0;
+}
+
 public sealed class ChatMessage
 {
     public string Sender { get; set; } = string.Empty;
