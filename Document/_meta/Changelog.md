@@ -179,6 +179,19 @@ ADR 0017 스트리밍은 `StreamMultiplexer` 유닛 테스트(FakeByteChannel)�
 
 ## 2026-12-01
 
+### 문서 — `DisconnectReason` 값 목록에서 `RateLimit` 누락 3면 정정
+
+`DisconnectReason`을 **값 전부 나열**하는 참조면 세 곳이 `RateLimit`만 빠진 채 5개로 끝나 있었다.
+앞선 두 커밋(`f9b2f0a`, `b3eb4e8`)이 XML 주석·Public-API·CONTEXT를 고친 뒤 남은 잔여다.
+
+- `Document/00-AI/GLOSSARY.md:29` — 용어 사전 표(값 조회용).
+- `Document/02-Architecture/Components.md:21` — 컴포넌트 계약 표.
+- `Document/01-Overview/Feature-Spec.md:33` — 요구사항 F2-3. 값 목록에 더해 **예외 동반 사유**에도
+  `RateLimit`(`InvalidOperationException`)을 추가했고, 기본 정책이 드롭이라 이 사유가 기본 설정에서는
+  나오지 않는다는 단서를 붙였다.
+- 검증: `Document/` 전체에서 사유를 5개 이상 나열하는 줄을 스크립트로 훑어 세 면 모두 6개가 된 것을 확인.
+  남은 미포함 줄은 이력(Changelog 과거 항목)·부분 언급(LiteNetLib 매핑 등)이라 손대지 않았다.
+
 ### 문서 — `CONTEXT.md` 진입 문서의 끊김 예외 계약·테스트 수 정정
 
 AGENTS.md가 모든 세션에 최우선으로 읽으라고 지정한 `Document/00-AI/CONTEXT.md:15`가 실제와 어긋나 있었다.
