@@ -59,7 +59,7 @@ Document vault 변경 기록 (코드 릴리스 노트 아님).
 
 구현은 내부 `AttemptRateGate`(주소별 토큰 버킷)로 분리했다. 커넥트 요청의 출발 주소는 인증 전 값이라 **주소 폭주가 곧 메모리 폭주**이므로, 추적 주소 수를 4096개로 묶고 그 이상은 오버플로 버킷 하나를 공유해 상한을 유지하면서도 레이트 제한을 계속 건다. 시계는 주입 가능해 창 경과·회복을 잠 없이 결정적으로 검증한다.
 
-검증: `AttemptRateGateTests` 5건(버스트 통과·초과 거절·1초 창 회복·주소별 독립·주소 폭주 시 표 크기 상한)과 `RudpPerIpCapTests.AttemptRate_RefusesASecondAttemptFromTheSameAddress_WithoutBookingASlot`(rate 0.001/s → 같은 창의 두 번째 시도 거절, `rate_limited_per_ip` 계상, 거절이 슬롯을 잡지 않음 확인). 되돌림 프로브: `OnConnectionRequest`의 게이트 호출을 비활성화하면 통합 테스트가 198ms에 실패하고, 원복하면 전체 429/429가 통과한다. 게이트가 없으면 `MaxConnectionsPerIp` 회귀(`RudpPerIpCapTests`)와 이 테스트가 서로 다른 축을 재는지도 함께 확인했다. 실시간 창 회복은 `RudpPerIpCapTests.AttemptRate_AdmitsAgainAfterTheWindowElapses`가 고정한다(rate 1/s — 첫 시도가 버스트를 소진하고 1.2초 뒤 토큰이 다시 차면 수락; 토큰 리필을 0으로 만드는 변이에서 이 테스트만 실패해 거절 테스트와 중복이 아님을 확인).
+검증: `AttemptRateGateTests` 5건(버스트 통과·초과 거절·1초 창 회복·주소별 독립·주소 폭주 시 표 크기 상한)과 `RudpPerIpCapTests.AttemptRate_RefusesASecondAttemptFromTheSameAddress_WithoutBookingASlot`(rate 0.001/s → 같은 창의 두 번째 시도 거절, `rate_limited_per_ip` 계상, 거절이 슬롯을 잡지 않음 확인). 되돌림 프로브: `OnConnectionRequest`의 게이트 호출을 비활성화하면 통합 테스트가 198ms에 실패하고, 원복하면 전체 429/429가 통과한다. 게이트가 없으면 `MaxConnectionsPerIp` 회귀(`RudpPerIpCapTests`)와 이 테스트가 서로 다른 축을 재는지도 함께 확인했다. README의 "Bounded resources" 항목에도 이 축을 한 줄로 올렸다(패키지 README가 NuGet에 실리므로 소비자가 보는 목록). 실시간 창 회복은 `RudpPerIpCapTests.AttemptRate_AdmitsAgainAfterTheWindowElapses`가 고정한다(rate 1/s — 첫 시도가 버스트를 소진하고 1.2초 뒤 토큰이 다시 차면 수락; 토큰 리필을 0으로 만드는 변이에서 이 테스트만 실패해 거절 테스트와 중복이 아님을 확인).
 
 ## 2026-12-01 — RUDP 전송 가이드가 공개 옵션 11개 중 7개만 문서화하고 있었다
 
