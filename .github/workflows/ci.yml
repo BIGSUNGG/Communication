@@ -75,6 +75,8 @@ jobs:
           dotnet run --project Sandbox/Chat.TCP -c Release -- --stream-selftest
 
       - name: Compression selftest (TCP)
-        run: |
-          dotnet run --project Sandbox/Chat.TCP -c Release -- \
-            --compression-selftest
+        # One line on purpose: this step runs under pwsh on windows-latest,
+        # where a trailing backslash is not a line continuation.
+        run: >
+          dotnet run --project Sandbox/Chat.TCP -c Release --
+          --compression-selftest
