@@ -10,6 +10,10 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — 트러블슈팅 가이드에 `connect.rejected` 사유 9종 표 추가
+
+`Document/04-Guides/Troubleshooting.md`의 §3은 "대량 거절" 한 줄에 사유 5개만 나열해, 모니터링에 뜨는 나머지 4개(`dtls_handshake`·`key_mismatch`·`not_server`·`peer_credentials`)를 설명하지 못했다. 코드의 `RecordConnectRejected` 호출을 전수 확인해 9종 표(사유·발생 조건·코드 위치·운영자 조치)를 §3.1로 추가했다. 거절 **순서**도 함께 적었다 — `not_server`(진입 즉시) → `rate_limited_per_ip`(주소 예약 전) → `max_connections`/`max_connections_per_ip`(예약·슬롯 계상 직후, 즉시 반환) → `key_mismatch`(`AcceptIfKey` 실패 후 예약·슬롯 반환), TLS에서만 나오는 `handshake_limit`·`dtls_handshake`는 수락된 피어를 폐기한다. §3 표의 해당 셀은 새 표를 가리키게 바꿨다.
+
 ## 2026-12-01 — 표 안 위키링크 별칭 14건을 마크다운 링크로
 
 볼트 표 행 안의 `[[경로|별칭]]`은 셀 구분자로 파싱돼 열이 밀리고(MD056/MD060) 비-Obsidian 렌더러에서 별칭이 별도 열로 보인다. 7개 문서의 14건을 `[별칭](상대경로.md)`로 바꿨다 — `Document/00-AI/CONTEXT.md:50`(2), `Document/01-Overview/Feature-Spec.md:68,69,70(2),106,110`, `Document/02-Architecture/Components.md:63`, `Document/02-Architecture/Overview.md:66`, `Document/03-Reference/Configuration.md:151`, `Document/03-Reference/Observability.md:34`, `Document/04-Guides/Security.md:46(2),48`. 상대 경로는 각 파일 위치 기준으로 계산했고 해석 스크립트로 미해결 0건을 확인했다. 셀 안의 열거형 `\|`(예: `DisconnectReason` 값 목록)는 그대로 둔다 — 이스케이프된 파이프는 셀을 나누지 않는다.
