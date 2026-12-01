@@ -10,6 +10,10 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — PENDING ③(프레이머 경계 CTS) 전제 소멸 기록
+
+`Document/00-AI/PENDING.md` ③은 "프레임이 읽기 경계를 넘을 때마다 linked CTS+타이머를 할당한다"는 전제로 보류돼 있었으나, 재사용 설계(R30)가 이미 구현돼 있어 전제가 성립하지 않는다(`Source/Communication.Shared/Framing/LengthPrefixFrameReader.cs:77-80`, `:274-296`, 재무장은 마감 종류가 바뀔 때만 `:215`). 일회용 프로브(2,000프레임·프레임당 읽기 68회) 실측: 기본 597.0 B/프레임, `FrameTimeout=5s` 578.4 B/프레임 — 마감 장치가 프레임당 할당을 늘리지 않는다. 항목은 지우지 않고 "전제 소멸(2026-12-01 실측)"로 정정하고, 왜 낡았는지와 남은 비용(페이로드·디코더 경로 ~600 B/프레임)을 함께 남겼다.
+
 ## 2026-12-01 — NuGet 게시 잡에도 실행 상한(15분)
 
 `.github/workflows/nuget-publish.yml`의 `publish-shared`·`publish-tcp`·`publish-rudp`·`publish-ipc` 잡에 `timeout-minutes: 15`를 걸었다. 이 잡들은 `verify`가 끝난 뒤 `dotnet pack`과 `dotnet nuget push`만 하므로 테스트 스위트가 없지만, 피드가 응답하지 않으면 기본 360분까지 러너를 잡는다. YAML 파싱으로 다섯 잡 모두 상한(verify 20, publish 15)이 걸린 것을 확인했고, 스텝 수는 그대로(각 5개)다.
