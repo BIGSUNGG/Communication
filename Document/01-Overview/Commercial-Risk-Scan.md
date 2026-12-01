@@ -54,7 +54,7 @@ updated: 2026-11-30
 | R31 | 구조 | 낮음 | 내부 유틸 `SignalGate`가 public 표면에 노출 | `SignalGate.cs:16` [수용] — 공개 API 삭제 금지 경계를 지켜 public 유지. 커스텀 전송 저자용 공개 유틸로 문서화([Shared 가이드](../../skills/communication-shared/SKILL.md)) 앱 가이드: [Shared 스킬](../../skills/communication-shared/SKILL.md) |
 | R32 | 보안 | 중간 | **TCP TLS fail-open** — `Tls` 설정 + `ServerCertificate` null이면 경고 없이 평문 수락 | `TcpListener.cs:60` [해결] — `Start`가 `InvalidOperationException`으로 기동 거부 |
 | R33 | 속도 | 중간 | DTLS 송신마다 대여 버킷 16KB 전체 소거(100B 메시지 = 160배 memset) | `RudpTlsChannel.cs:158` [해결] — 기록 구간(high-water)만 `Array.Clear` 후 반납 |
-| R34 | 구조 | 중간 | 바이트 채널 경로가 `MaxPendingReceiveBytes`를 계수하지 않는데 주석·문서는 전 경로 상한으로 서술 | `MessagePipeline.cs:488` [해결] — 적용 범위(메시지 지향 채널) 명시 + 주석 정정 |
+| R34 | 구조 | 중간 | 바이트 채널 경로가 `MaxPendingReceiveBytes`를 계수하지 않는데 주석·문서는 전 경로 상한으로 서술 | `MessagePipeline.cs:488` [해결] — 적용 범위(메시지 지향 채널) 명시 + 주석 정정. **2026-12-01 재정정**: 그때의 범위 표기가 `Document/03-Reference/Configuration.md:18`·`Document/02-Architecture/Pipeline.md:47`에는 반영되지 않아 두 문서가 다시 "전 경로 상한"으로 서술하고 있었다 — 두 곳을 실제 회계 경로(`MessagePipeline.cs:1135-1155`)와 맞추고 미결정 사항(바이트 스트림 경로에 예산 적용)을 명시 |
 | R35 | 구조 | 중간 | 디스패치 루프와 종료 드레인이 45줄 중복(round-2 회귀 원인), 드레인 무테스트 | `MessagePipeline.cs:576` [해결] — `TryDeserializeReceived`/`DispatchInline` 단일화 + 드레인 테스트 |
 | R36 | 구조 | 중간 | 종료 드레인이 `Disconnected` 통지와 경합 — 통지 후에도 핸들러가 실행될 수 있었다 | `MessagePipeline.cs:186` [해결] — 계약을 "teardown은 드레인을 기다리지 않는다"로 확정하고 회귀 테스트 `MessagePipelineTests.Dispose_DoesNotBlockOnAnInFlightHandler`로 고정(공유 폴링 스레드 정지 방지, R39와 동일 수정) |
 | R37 | 구조 | 중간 | 주석이 실제 동작과 반대(RUDP pump 버퍼 "ciphertext", 폴링 스레드 "deserializes here") — 평문 소거 제거·스레드 계약 오해 유발 | `RudpTlsChannel.cs:230`, `RudpNetHost.cs:707` [해결] — 평문 복호 위치·디스패치 워커 변환을 주석에 정정 |

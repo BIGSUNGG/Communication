@@ -10,6 +10,14 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — 위험 스캔 R34 재정정 기록(해결 표기가 문서에 안 붙었다)
+
+`Document/01-Overview/Commercial-Risk-Scan.md`의 R34는 "바이트 채널 경로가 `MaxPendingReceiveBytes`를 계수하지 않는데 문서는 전 경로 상한으로 서술"을 `[해결]`로 닫았지만, 그 정정이 `Configuration.md`·`Pipeline.md`에는 반영되지 않아 두 문서가 다시 잘못된 서술을 갖고 있었다(같은 날 두 문서를 고쳤다). R34 행에 재정정 사실과 실제 회계 경로(`Source/Communication.Shared/Messages/MessagePipeline.cs:1135-1155`)를 남겨, 다음 스캔이 같은 항목을 다시 열지 않게 했다.
+
+## 2026-12-01 — Pipeline.md 수신 바이트 예산 표기에 적용 범위 명시
+
+`Document/02-Architecture/Pipeline.md:47`이 `MaxPendingReceiveBytes`를 범위 없이 "수신 바이트 예산"으로만 나열해, 바이트 스트림(TCP·IPC) 경로에도 걸린다는 오해를 남겼다(실제로는 원시 프레임 큐 경로 한정 — `Source/Communication.Shared/Messages/MessagePipeline.cs:1135-1155`). 같은 날 정정한 `Configuration.md` 서술과 맞추어 적용 범위를 한정하고 링크를 걸었다.
+
 ## 2026-12-01 — `MaxPendingReceiveBytes` 적용 범위 서술 정정
 
 `Document/03-Reference/Configuration.md`의 `MaxPendingReceiveBytes` 행이 "바이트 스트림 채널(TCP·IPC)은 수신 루프가 디스패치를 인라인 대기하므로 큐 깊이가 1을 넘지 않는다"고 적었으나, 이는 `InlineDispatch = true`일 때만 참이고 **기본값은 `false`**다. 코드 확인: 바이트 회계 `_pendingReceiveBytes`(`Source/Communication.Shared/Messages/MessagePipeline.cs:66`)는 원시 프레임 큐 경로(`:1135-1155`)에서만 갱신되고, 바이트 스트림 경로(`:1125`)는 개수 상한만 적용한다. 실제 적용 범위와 남은 한계(기본 설정 TCP/IPC는 최대 `MaxPendingMessages`건 보유, 메모리는 프레임 크기 비례)를 문서에 적고, 바이트 스트림 경로에 바이트 예산을 적용하는 것은 미결정 변경으로 표시했다.
