@@ -3,12 +3,27 @@ project: DS_Communication
 type: guide
 status: draft
 tags: [guide, usage, examples]
-updated: 2026-11-29
+updated: 2026-12-01
 ---
 
 # Getting Started — 사용 예시
 
-[[../03-Reference/Public-API|Public-API]], [[0006-session-ownership-and-converter]], [[0003-connection-lifecycle-options]].
+[Public-API](../03-Reference/Public-API.md), [ADR 0006](../05-Decisions/0006-session-ownership-and-converter.md), [ADR 0003](../05-Decisions/0003-connection-lifecycle-options.md).
+
+## 0. 설치
+
+패키지는 NuGet에 있고 대상 프레임워크는 `netstandard2.1`이다(`Source/Directory.Build.props:3`) — .NET(6 이상)과 Unity에서 같은 패키지를 쓴다. 필요한 쪽만 받는다:
+
+```bash
+dotnet add package Communication.Shared                 # 세션·파이프라인·프레이밍(모든 전송의 공통)
+dotnet add package Communication.Network.TCP.Server     # TCP 서버
+dotnet add package Communication.Network.TCP.Client     # TCP 클라이언트
+dotnet add package Communication.Network.RUDP.Server    # RUDP 서버
+dotnet add package Communication.Network.RUDP.Client    # RUDP 클라이언트
+dotnet add package Communication.IPC.Stream             # 같은 머신 IPC(파이프·UDS)
+```
+
+`Server`/`Client`는 각각 짝이 되는 `.Shared` 패키지를 전이 의존으로 끌어온다. 버전을 고정하려면 `--version <x.y.z>`를 붙인다 — 현재 게시 버전은 [Packages](../03-Reference/Packages.md) 표가 기준이다(예: IPC.Stream의 3.x는 아직 미게시). README의 동일 목록은 영문이며 NuGet 패키지 페이지에 그대로 실린다.
 
 ## 1. Converter · Handler
 
@@ -133,7 +148,7 @@ listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
 listener.Start();
 ```
 
-계측 이름·태그·의미 전체는 [[../03-Reference/Observability|Observability]]. 계측을 구독하지 않아도 `ISession.SentCount`·`PendingBytes` 같은 **읽기 전용 집계**를 직접 읽을 수 있다.
+계측 이름·태그·의미 전체는 [Observability](../03-Reference/Observability.md). 계측을 구독하지 않아도 `ISession.SentCount`·`PendingBytes` 같은 **읽기 전용 집계**를 직접 읽을 수 있다.
 
 ## 5. RUDP
 
@@ -166,7 +181,7 @@ await session.SendAndFlushAsync(important, new RudpSendOptions(RudpDeliveryMetho
 - 옵션을 넘기지 않으면 **`ReliableOrdered`**로 간다.
 - 분할 불가 방식(`Sequenced`·`ReliableSequenced`·`Unreliable`)으로 MTU 초과 payload를 보내면 `ArgumentException`이 나고 **세션이 `Disconnected(Error)`로 끊긴다** — 큰 메시지는 `ReliableOrdered`/`ReliableUnordered`로.
 - 클라이언트는 세션(또는 채널)만 Dispose하면 내부 폴링 스레드·NetManager까지 정리된다. 서버는 `listener.Stop()`이 접속 중 peer에 끊김 메시지를 보낸다.
-- 접속 수와 무관하게 호스트당 폴링 스레드 1개 — [[../05-Decisions/0007-rudp-three-way-split-and-polling|ADR 0007]].
+- 접속 수와 무관하게 호스트당 폴링 스레드 1개 — [ADR 0007](../05-Decisions/0007-rudp-three-way-split-and-polling.md).
 - 실행 검증: `dotnet run --project Sandbox/Chat.RUDP -- --selftest` (5개 전송 방식 왕복 후 exit 0), 채팅은 `server [port]` / `client [port] [이름]` — `'!'` 접두 줄은 Unreliable로 전송.
 
 ## 6. 전송 보안 옵션 — TCP TLS · RUDP TLS · RUDP CRC32c
@@ -194,7 +209,7 @@ await connector.ConnectAsync("127.0.0.1", port, new RudpTransportOptions
 ```
 
 - 실행 검증: `dotnet run --project Sandbox/Chat.RUDP -- --tls-selftest`(핀닝 연결·전 방식 왕복·청킹 후 exit 0), 성능 게이트: `--bench [--tls] [크기] [횟수]`
-- 상세 계약: [[../05-Decisions/0009-rudp-tls-dtls|ADR 0009]] · [[Security|Security & Production Checklist]]
+- 상세 계약: [ADR 0009](../05-Decisions/0009-rudp-tls-dtls.md) · [Security & Production Checklist](Security.md)
 
 ### TCP TLS (SslStream)
 
@@ -216,7 +231,7 @@ bool ok = await connector.ConnectAsync("game.example.com", 32000, new TcpTranspo
 - 개발용 자체 서명 인증서는 `RemoteCertificateValidation` 콜백에서 수용(지문 검사 권장) — **무조건 통과 콜백 금지(중간자 공격)**.
 - TLS 1.3 주의: 클라이언트가 인증서를 거부해도 서버 쪽 핸드셰이크는 완료돼 `Accepted`가 발생할 수 있다 — 수용 핸들러는 언제나처럼 채널(세션)을 소유·정리.
 - 실행 검증: `dotnet run --project Sandbox/Chat.TCP -- --tls-selftest`(자기서명 인증서를 지문으로 핀닝한 TLS 왕복 3회, 실패 시 exit 1), 평문 경로는 `--selftest`.
-- 상세 계약: [[../05-Decisions/0008-tcp-tls-sslstream|ADR 0008]] · [[Security|Security & Production Checklist]]
+- 상세 계약: [ADR 0008](../05-Decisions/0008-tcp-tls-sslstream.md) · [Security & Production Checklist](Security.md)
 
 ### RUDP 패킷 무결성 (CRC32c)
 
@@ -235,4 +250,4 @@ bool ok = await connector.ConnectAsync("127.0.0.1", 32000, options);
 
 ## 관련
 
-- [[../03-Reference/Configuration|Configuration]] · [[../03-Reference/Public-API|Public-API]] · [[Implementation-Roadmap]]
+- [Configuration](../03-Reference/Configuration.md) · [Public-API](../03-Reference/Public-API.md) · [Implementation-Roadmap](../02-Architecture/Implementation-Roadmap.md)

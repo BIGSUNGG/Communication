@@ -10,6 +10,10 @@ updated: 2026-12-01
 
 Document vault 변경 기록 (코드 릴리스 노트 아님).
 
+## 2026-12-01 — Getting-Started에 설치 절 추가
+
+진입 가이드인 `Document/04-Guides/Getting-Started.md`가 곧바로 코드 예시(§1 Converter·Handler)로 시작해, 무엇을 설치해야 하는지가 빠져 있었다. §0을 추가해 패키지 6종 `dotnet add package` 명령·대상 프레임워크(`netstandard2.1`, `Source/Directory.Build.props:3`)·전이 의존(`Server`/`Client`→`.Shared`)·버전 고정 방법을 적고, 현재 게시 버전은 [Packages] 표를 기준으로 삼았다(IPC.Stream 3.x 미게시 주의 포함). 같은 파일의 남은 위키링크 9건도 마크다운 링크로 바꿨다(타깃 누락 0).
+
 ## 2026-12-01 — Implementation-Roadmap: UDS "추후" 표기 정정
 
 `Document/02-Architecture/Implementation-Roadmap.md:31`이 "UDS는 필요 시 추후 전송으로 추가"라고 적고 있었으나, 3.0.0에서 Unix 도메인 소켓이 구현됐다(`Source/Communication.IPC.Stream/UdsListener.cs:45`, ADR 0015). 해당 문장을 현재 상태로 정정하고 남은 위키링크 6건을 마크다운 링크로 바꿨다(코드 블록 안 3건은 링크가 렌더되지 않으므로 "ADR 0005/0007/0013" 텍스트로). frontmatter `updated`도 2026-12-01로.
